@@ -2,10 +2,12 @@ import http from 'node:http';
 import Anthropic from '@anthropic-ai/sdk';
 import { betaZodOutputFormat } from '@anthropic-ai/sdk/helpers/beta/zod';
 import { ReceiptSchema, PROMPT, checkReceipt } from './receipt.js';
+import { RoomClaudeError, RoomRequestSchema, askRoomQuestions, generateRoomDesign } from './room.js';
 
 const ALLOWED_ORIGIN = 'https://dozer1986.github.io';
 const ALLOWED_USER = 'kamotec';
 const MAX_BYTES = 10 * 1024 * 1024; // the app sends at most a 2000px JPEG or a 5 MB PDF
+const MAX_ROOM_BYTES = 25 * 1024 * 1024;
 const MAX_PER_HOUR = 30; // a leaked login can't run up the Anthropic bill; a big shopping day is ~10 receipts
 const IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'] as const;
 
@@ -29,15 +31,31 @@ async function isTrackerLogin(couchUrl: string, authorization: string | undefine
   return body.userCtx?.name === ALLOWED_USER;
 }
 
-async function readBody(req: http.IncomingMessage): Promise<Buffer> {
+async function readBody(req: http.IncomingMessage, maxBytes = MAX_BYTES, tooBig = 'The file is too big (over 10 MB).'): Promise<Buffer> {
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of req) {
     size += (chunk as Buffer).length;
-    if (size > MAX_BYTES) throw new HttpError(413, 'The file is too big (over 10 MB).');
+    if (size > maxBytes) throw new HttpError(413, tooBig);
     chunks.push(chunk as Buffer);
   }
   return Buffer.concat(chunks);
+}
+
+async function readRoomRequest(req: http.IncomingMessage) {
+  let json: unknown;
+  try {
+    json = JSON.parse((await readBody(req, MAX_ROOM_BYTES, 'The request is too big (over 25 MB).')).toString('utf8'));
+  } catch (err) {
+    if (err instanceof HttpError) throw err;
+    throw new HttpError(400, 'Send the room as valid JSON.');
+  }
+  if (Array.isArray((json as { photos?: unknown })?.photos) && (json as { photos: unknown[] }).photos.length > 20) {
+    throw new HttpError(413, 'Send at most 20 room photos.');
+  }
+  const parsed = RoomRequestSchema.safeParse(json);
+  if (!parsed.success) throw new HttpError(400, 'The room request is invalid.');
+  return parsed.data;
 }
 
 /** The uploaded file (the raw body) and its type. */
@@ -91,25 +109,35 @@ export function createServer({ client, couchUrl }: ServerOptions): http.Server {
         return;
       }
       if (req.method === 'GET' && req.url === '/health') return send(200, { ok: true, key: client !== null });
-      if (req.method !== 'POST' || req.url !== '/extract') return send(404, { error: 'Not found' });
-      if (!client) return send(503, { error: 'The receipt reader has no Anthropic API key.' });
+      const isExtract = req.method === 'POST' && req.url === '/extract';
+      const isQuestions = req.method === 'POST' && req.url === '/room/questions';
+      const isDesign = req.method === 'POST' && req.url === '/room/design';
+      if (!isExtract && !isQuestions && !isDesign) return send(404, { error: 'Not found' });
+      if (!client) return send(503, { error: isExtract ? 'The receipt reader has no Anthropic API key.' : 'The room designer has no Anthropic API key.' });
       // Before reading the file or calling Claude: each call costs money
       if (!(await isTrackerLogin(couchUrl, req.headers.authorization))) return send(401, { error: 'Login rejected.' });
       const now = Date.now();
       while (recent.length && recent[0]! < now - 3_600_000) recent.shift();
-      if (recent.length >= MAX_PER_HOUR) return send(429, { error: `Over ${MAX_PER_HOUR} receipts this hour. Try again later or enter it by hand.` });
+      if (recent.length >= MAX_PER_HOUR) return send(429, { error: isExtract
+        ? `Over ${MAX_PER_HOUR} receipts this hour. Try again later or enter it by hand.`
+        : `Over ${MAX_PER_HOUR} Claude calls this hour. Try again later.` });
       recent.push(now);
-      send(200, { receipt: await extract(client, await readUpload(req)) });
+      if (isExtract) return send(200, { receipt: await extract(client, await readUpload(req)) });
+      const roomRequest = await readRoomRequest(req);
+      if (isQuestions) return send(200, await askRoomQuestions(client, roomRequest));
+      return send(200, await generateRoomDesign(client, roomRequest));
     } catch (err) {
       if (err instanceof HttpError) return send(err.status, { error: err.message });
+      if (err instanceof RoomClaudeError) return send(err.status, { error: err.message });
       if (err instanceof Anthropic.APIError) {
         // The API's own reason (e.g. "credit balance is too low") tells the user what to fix
         const reason = (err.error as { error?: { message?: string } } | undefined)?.error?.message;
         console.error(`claude: API error ${err.status} ${reason ?? ''}`);
         return send(502, { error: `Claude is unavailable (${err.status ?? 'no connection'}): ${reason ?? 'try again in a minute.'}` });
       }
-      console.error('extract failed:', err instanceof Error ? err.message : err);
-      send(500, { error: 'The receipt reader failed.' });
+      const receipt = req.url === '/extract';
+      console.error(receipt ? 'extract failed:' : 'room request failed:', err instanceof Error ? err.message : err);
+      send(500, { error: receipt ? 'The receipt reader failed.' : 'The room designer failed.' });
     }
   });
 }

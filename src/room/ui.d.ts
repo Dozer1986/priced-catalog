@@ -1,9 +1,11 @@
-import type { JobDoc, RoomDoc } from '../tracker/types';
+import type { JobDoc, RoomDesignResult, RoomDoc, RoomQuestion } from '../tracker/types';
 
 export interface RoomStore {
   save(id: string, change: (current: RoomDoc | undefined) => RoomDoc | undefined): Promise<void>;
   remove(id: string): Promise<void>;
   getAttachment(id: string, name: string): Promise<Blob>;
+  askQuestions(room: RoomDoc): Promise<RoomQuestion[]>;
+  generateDesign(room: RoomDoc): Promise<{ model: string; design: RoomDesignResult }>;
   onSyncStatus(listener: (status: string) => void): void;
   refresh(): void;
 }

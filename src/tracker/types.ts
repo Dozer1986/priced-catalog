@@ -273,7 +273,41 @@ export interface RoomDecision {
   date: string; // 'YYYY-MM-DD'
 }
 
-export interface RoomDesign {
+export interface RoomQuestion {
+  id: string;
+  question: string;
+  why: string;
+  choices: string[];
+  allowOther: boolean;
+}
+
+export interface RoomDesignPlacement {
+  catalogId: string;
+  x: number;
+  y: number;
+  rotation: RoomItemRotation;
+  w: number;
+  d: number;
+  note: string;
+}
+
+export interface RoomDesignResult {
+  concept: string;
+  zones: { name: string; purpose: string }[];
+  placements: RoomDesignPlacement[];
+  elevations: { wall: number; svg: string }[];
+  lighting: {
+    fixtures: { catalogId?: string; name?: string; x: number; y: number; note: string }[];
+    scenes: { name: string; settings: string }[];
+  };
+  electrical: string[];
+  finishes: { area: string; material: string; color: string; note: string }[];
+  parts: { item: string; qty: number; unit: string; note: string }[];
+  labor: { task: string; hours: number }[];
+  openQuestions: string[];
+}
+
+export interface RoomDesign extends RoomDesignResult {
   model: string;
   date: string; // ISO timestamp
 }

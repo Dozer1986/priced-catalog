@@ -1,6 +1,8 @@
 import { db, mergeConflictRows, removeDoc, saveDoc, subscribeSyncStatus } from '../tracker/db';
 import type { JobDoc, RoomDoc } from '../tracker/types';
 import { alertUnhandled } from '../tracker/unhandled';
+import { requestRoomDesign, requestRoomQuestions } from '../tracker/reader';
+import { buildRoomRequest } from './claude';
 import { start, update } from './ui.js';
 
 if (import.meta.env.PROD && 'serviceWorker' in navigator) {
@@ -28,6 +30,14 @@ start({
   save: (id, change) => saveDoc<RoomDoc>(id, change),
   remove: removeDoc,
   getAttachment: async (id, name) => (await db.getAttachment(id, name)) as Blob,
+  askQuestions: async (room) => requestRoomQuestions(await buildRoomRequest(
+    room,
+    async (name) => (await db.getAttachment(room._id, name)) as Blob,
+  )),
+  generateDesign: async (room) => requestRoomDesign(await buildRoomRequest(
+    room,
+    async (name) => (await db.getAttachment(room._id, name)) as Blob,
+  )),
   onSyncStatus: subscribeSyncStatus,
   refresh: reload,
 });

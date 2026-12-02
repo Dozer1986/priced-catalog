@@ -4,6 +4,7 @@ import { formatRoomLength, parseRoomLength, placeOpening, roomAreaSqFt, wallPath
 import { ROOM_CATALOG, catalogItem } from './catalog';
 import { checkPlan, normalizeDesignPlan, placeCatalogItem, planWallSegments, rotatePlacement, snapInches } from './design';
 import { prepareFile } from '../tracker/reader';
+import { appendDecision, designPlacements, svgImageSrc } from './claude';
 
 let store, rooms = [], jobs = [], tab = 'existing', saving = 0, stale = false;
 let queue = Promise.resolve();
@@ -12,6 +13,7 @@ const photoUrls = new Map();
 const undoStacks = new Map();
 let designTool = 'select', selectedDesignId = '', designView = null, designViewRoom = '', dragState = null;
 const designPointers = new Map();
+let roomQuestions = [], questionsRoom = '', questionsBusy = false, designBusy = false;
 const room = () => rooms.find((item) => item._id === currentId);
 const today = () => new Date().toLocaleDateString('en-CA');
 const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
@@ -210,6 +212,67 @@ function deletePoint(index) { edit((doc) => doc.existing.points.splice(index, 1)
 function addRequirement() { edit((doc) => doc.requirements.push('')); }
 function deleteRequirement(index) { edit((doc) => doc.requirements.splice(index, 1)); }
 
+async function askClaude() {
+  const current = room();
+  if (!current || questionsBusy) return;
+  questionsBusy = true;
+  render();
+  try {
+    const questions = await store.askQuestions(current);
+    if (room()?._id === current._id) {
+      roomQuestions = questions;
+      questionsRoom = current._id;
+    }
+  } catch (error) {
+    alert(`Questions not generated: ${error instanceof Error ? error.message : String(error)}`);
+  } finally {
+    questionsBusy = false;
+    render();
+  }
+}
+
+function answerQuestion(questionIndex, choiceIndex) {
+  if (questionsRoom !== currentId) return;
+  const question = roomQuestions[questionIndex];
+  if (!question) return;
+  const answer = choiceIndex >= 0
+    ? question.choices[choiceIndex]
+    : document.getElementById(`other-answer-${questionIndex}`)?.value.trim();
+  if (!answer) {
+    alert('Enter an answer first.');
+    return;
+  }
+  roomQuestions.splice(questionIndex, 1);
+  edit((doc) => { doc.decisions = appendDecision(doc, question.question, answer, today()).decisions; });
+}
+
+async function generateClaudeDesign() {
+  const current = room();
+  if (!current?.proposed || designBusy) return;
+  designBusy = true;
+  render();
+  try {
+    const generated = await store.generateDesign(current);
+    if (room()?._id === current._id) {
+      edit((doc) => { doc.design = { model: generated.model, date: new Date().toISOString(), ...generated.design }; });
+    }
+  } catch (error) {
+    alert(`Design not generated: ${error instanceof Error ? error.message : String(error)}`);
+  } finally {
+    designBusy = false;
+    render();
+  }
+}
+
+function copyClaudePlacements() {
+  const current = room();
+  if (!current?.proposed || !current.design) return;
+  const placements = designPlacements(current.design.placements);
+  edit((doc) => {
+    if (doc.proposed) doc.proposed.items = structuredClone(placements);
+  });
+}
+
 async function addPhoto(input) {
   const picked = input.files?.[0];
   input.value = '';
@@ -395,9 +458,19 @@ async function loadThumbnails() {
 }
 
 function requirementsScreen(doc) {
+  if (questionsRoom !== doc._id) roomQuestions = [];
+  const questionCards = roomQuestions.map((question, questionIndex) => `<div class="card question"><h3>${esc(question.question)}</h3><p class="muted">${esc(question.why)}</p>
+    <div class="actions">${question.choices.map((choice, choiceIndex) => `<button onclick="answerQuestion(${questionIndex}, ${choiceIndex})">${esc(choice)}</button>`).join('')}</div>
+    ${question.allowOther ? `<div class="other-answer"><input id="other-answer-${questionIndex}" placeholder="Other answer"><button onclick="answerQuestion(${questionIndex}, -1)">Save other</button></div>` : ''}</div>`).join('');
+  const decisions = doc.decisions.length
+    ? doc.decisions.map((decision) => `<div class="card"><strong>${esc(decision.question)}</strong><p>${esc(decision.answer)}</p><span class="muted">${esc(decision.date)}</span></div>`).join('')
+    : '<p class="muted">No decisions recorded yet.</p>';
   return `${jobSection(doc)}<section><h2>Requirements</h2><p class="muted">Write one must-have or constraint per line.</p>
     ${doc.requirements.map((requirement, index) => `<div class="card"><div class="row-title"><label style="flex:1;margin:0">Requirement ${index + 1}${textInput(`requirements.${index}`, requirement, 'placeholder="For example: conference table for 4-6"')}</label><button class="del" onclick="deleteRequirement(${index})">Delete</button></div></div>`).join('')}
-    <button class="primary" onclick="addRequirement()">+ Add requirement</button></section>`;
+    <button class="primary" onclick="addRequirement()">+ Add requirement</button></section>
+    <section><div class="row-title"><div><h2>Design questions</h2><p class="muted">Claude uses the room, requirements, earlier decisions, and inspiration photos.</p></div><button class="primary" onclick="askClaude()" ${questionsBusy ? 'disabled' : ''}>Ask Claude</button></div>
+      ${questionsBusy ? '<p class="progress">Choosing the next questions…</p>' : questionCards || '<p class="muted">Ask Claude when the room details are ready.</p>'}</section>
+    <section><h2>Decisions</h2>${decisions}</section>`;
 }
 
 function designBounds(plan) {
@@ -421,15 +494,15 @@ function ensureDesignView(plan) {
   return bounds;
 }
 
-function designSvg(plan, warnings) {
-  ensureDesignView(plan);
+function designSvg(plan, warnings, readOnly = false) {
+  const view = readOnly ? designBounds(plan) : (ensureDesignView(plan), designView);
   const badItems = new Set(warnings.flatMap((warning) => warning.itemIds));
   const badWalls = new Set(warnings.flatMap((warning) => warning.wallIds || []));
-  const floors = plan.flooringAreas.map((area) => `<g data-floor="${esc(area.id)}" onclick="selectDesign('${esc(area.id)}')">
+  const floors = plan.flooringAreas.map((area) => `<g ${readOnly ? '' : `data-floor="${esc(area.id)}" onclick="selectDesign('${esc(area.id)}')"`}>
     <rect x="${area.x}" y="${area.y}" width="${area.width}" height="${area.depth}" fill="${area.catalogId === 'carpet-area' ? '#927c5b44' : '#b9855244'}" stroke="#b0bec5" stroke-width="1" stroke-dasharray="3 2"/>
     <text x="${area.x + 3}" y="${area.y + 10}" font-size="8">${esc(catalogItem(area.catalogId).name)}</text></g>`).join('');
   const walls = planWallSegments(plan.walls).map(({ wall, start, end }) => {
-    const removed = wall.status === 'removed', selected = wall.id === selectedDesignId;
+    const removed = wall.status === 'removed', selected = !readOnly && wall.id === selectedDesignId;
     const color = badWalls.has(wall.id) ? '#ff6b6b' : wall.status === 'new' ? '#00e5a0' : '#b0bec5';
     return `<line data-wall="${esc(wall.id)}" x1="${start[0]}" y1="${start[1]}" x2="${end[0]}" y2="${end[1]}" stroke="${color}" stroke-width="${selected ? 7 : 4}" ${removed ? 'stroke-dasharray="8 5" opacity=".65"' : ''}><title>${removed ? 'Removed wall' : wall.status === 'new' ? 'New stud wall' : 'Wall'} · ${esc(formatRoomLength(wall.length))}</title></line>`;
   }).join('');
@@ -442,12 +515,34 @@ function designSvg(plan, warnings) {
     } catch { return []; }
   }).join('');
   const items = plan.items.map((item) => {
-    const selected = item.id === selectedDesignId, bad = badItems.has(item.id);
-    return `<g data-item="${esc(item.id)}" style="cursor:move"><rect x="${item.x}" y="${item.y}" width="${item.width}" height="${item.depth}" rx="2" fill="${selected ? '#00e5a055' : '#5a6a7e66'}" stroke="${bad ? '#ff6b6b' : selected ? '#00e5a0' : '#e8edf2'}" stroke-width="${bad || selected ? 3 : 1.5}"/>
+    const selected = !readOnly && item.id === selectedDesignId, bad = badItems.has(item.id);
+    return `<g ${readOnly ? '' : `data-item="${esc(item.id)}" style="cursor:move"`}><rect x="${item.x}" y="${item.y}" width="${item.width}" height="${item.depth}" rx="2" fill="${selected ? '#00e5a055' : '#5a6a7e66'}" stroke="${bad ? '#ff6b6b' : selected ? '#00e5a0' : '#e8edf2'}" stroke-width="${bad || selected ? 3 : 1.5}"/>
       <text x="${item.x + item.width / 2}" y="${item.y + item.depth / 2}" text-anchor="middle" dominant-baseline="middle" font-size="8" style="pointer-events:none">${esc(item.name)}</text></g>`;
   }).join('');
-  return `<svg id="design-svg" class="design-svg" viewBox="${designView.x} ${designView.y} ${designView.width} ${designView.height}" aria-label="Proposed floor-plan editor" onpointerdown="designPointerDown(event)" onpointermove="designPointerMove(event)" onpointerup="designPointerUp(event)" onpointercancel="designPointerUp(event)" onwheel="designWheel(event)">
+  const controls = readOnly ? '' : 'onpointerdown="designPointerDown(event)" onpointermove="designPointerMove(event)" onpointerup="designPointerUp(event)" onpointercancel="designPointerUp(event)" onwheel="designWheel(event)"';
+  return `<svg id="${readOnly ? 'claude-plan-svg' : 'design-svg'}" class="design-svg${readOnly ? ' read-only' : ''}" viewBox="${view.x} ${view.y} ${view.width} ${view.height}" aria-label="${readOnly ? "Claude's plan" : 'Proposed floor-plan editor'}" ${controls}>
     <rect data-canvas="true" x="-10000" y="-10000" width="20000" height="20000" fill="var(--paper)"/>${floors}${walls}${openings}${items}<line id="design-draft" visibility="hidden" stroke="#ffd166" stroke-width="2" stroke-dasharray="5 3"/><rect id="floor-draft" visibility="hidden" fill="#ffd16622" stroke="#ffd166" stroke-width="2" stroke-dasharray="5 3"/></svg>`;
+}
+
+const list = (items) => items.length ? `<ul>${items.map((item) => `<li>${esc(item)}</li>`).join('')}</ul>` : '<p class="muted">None.</p>';
+
+function generatedDesign(doc) {
+  const design = doc.design;
+  if (!design || !doc.proposed) return '';
+  const plan = normalizeDesignPlan(doc.proposed);
+  plan.items = designPlacements(design.placements);
+  const elevations = design.elevations.map((elevation) => `<div class="elevation"><h3>Wall ${elevation.wall + 1}</h3><img alt="Wall ${elevation.wall + 1} elevation" src="${svgImageSrc(elevation.svg)}"></div>`).join('');
+  return `<section><div class="row-title"><div><h2>Claude's design</h2><p class="muted">${esc(design.model)} · ${esc(new Date(design.date).toLocaleString())}</p></div></div>
+    <h3>Concept</h3><p>${esc(design.concept)}</p>
+    <h3>Zones</h3>${design.zones.length ? `<ul>${design.zones.map((zone) => `<li><strong>${esc(zone.name)}:</strong> ${esc(zone.purpose)}</li>`).join('')}</ul>` : '<p class="muted">None.</p>'}</section>
+    <section><div class="row-title"><h2>Claude's plan</h2><button onclick="copyClaudePlacements()">Copy placements into proposed</button></div>${designSvg(plan, [], true)}</section>
+    <section><h2>Wall elevations</h2>${elevations || '<p class="muted">None.</p>'}</section>
+    <section><h2>Lighting</h2><h3>Fixtures</h3>${list(design.lighting.fixtures.map((fixture) => `${fixture.catalogId || fixture.name || 'Fixture'} at ${fixture.x}, ${fixture.y} in: ${fixture.note}`))}<h3>Scenes</h3>${list(design.lighting.scenes.map((scene) => `${scene.name}: ${scene.settings}`))}</section>
+    <section><h2>Electrical</h2>${list(design.electrical)}</section>
+    <section><h2>Finishes</h2>${list(design.finishes.map((finish) => `${finish.area}: ${finish.material}, ${finish.color}. ${finish.note}`))}</section>
+    <section><h2>Parts</h2>${list(design.parts.map((part) => `${part.qty} ${part.unit} ${part.item}${part.note ? `. ${part.note}` : ''}`))}</section>
+    <section><h2>Labor</h2>${list(design.labor.map((labor) => `${labor.task}: ${labor.hours} hours`))}</section>
+    <section><h2>Open questions</h2>${list(design.openQuestions)}</section>`;
 }
 
 function catalogPanel() {
@@ -483,7 +578,8 @@ function designScreen(doc) {
   return `${jobSection(doc)}<section><div class="row-title"><div><h2>Proposed plan</h2><p class="muted">Snap: 1 inch · wheel or pinch to zoom · drag the empty plan to pan</p></div><button onclick="undoDesign()" ${undoCount ? '' : 'disabled'}>Undo (${undoCount})</button></div>
     <div class="actions design-tools"><button class="${designTool === 'select' ? 'on' : ''}" onclick="setDesignTool('select')">Select / move</button><button class="${designTool === 'remove-wall' ? 'on' : ''}" onclick="setDesignTool('remove-wall')">Remove / restore wall</button><button class="${designTool === 'add-wall' ? 'on' : ''}" onclick="setDesignTool('add-wall')">Add stud wall</button><button class="${designTool === 'move-opening' ? 'on' : ''}" onclick="setDesignTool('move-opening')">Move opening</button></div>
     <div class="design-layout"><div class="design-canvas">${designSvg(plan, warnings)}</div>${catalogPanel()}</div></section>
-    <section><h2>Clearance checks</h2>${warnings.length ? `<ul class="warnings">${warnings.map((warning) => `<li>${esc(warning.message)}</li>`).join('')}</ul>` : '<p class="ok">No clearance warnings.</p>'}</section>${designSelectionEditor(plan)}`;
+    <section><h2>Clearance checks</h2>${warnings.length ? `<ul class="warnings">${warnings.map((warning) => `<li>${esc(warning.message)}</li>`).join('')}</ul>` : '<p class="ok">No clearance warnings.</p>'}</section>${designSelectionEditor(plan)}
+    <section><div class="row-title"><div><h2>Generate design</h2><p class="muted">Claude will use the measured room, proposed plan, decisions, requirements, and photos.</p></div><button class="primary" onclick="generateClaudeDesign()" ${designBusy ? 'disabled' : ''}>Generate design</button></div>${designBusy ? '<p class="progress">Generating the design… This can take several minutes.</p>' : ''}</section>${generatedDesign(doc)}`;
 }
 
 function selectDesign(itemId) {
@@ -707,6 +803,7 @@ export function start(nextStore) {
   Object.assign(window, {
     newRoom, deleteRoom, set, setLength, addWall, deleteWall, addOpening, deleteOpening, addPoint, deletePoint,
     addPhoto, deletePhoto, addRequirement, deleteRequirement, render, startProposed, undoDesign, setDesignTool,
+    askClaude, answerQuestion, generateClaudeDesign, copyClaudePlacements,
     rotateSelected, deleteSelected, setSelectedItemSize, setSelectedWallLength, setSelectedOpeningOffset, selectDesign,
     designPointerDown, designPointerMove, designPointerUp, designWheel,
   });

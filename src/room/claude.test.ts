@@ -10,6 +10,12 @@ describe('Claude room helpers', () => {
     expect(decodeURIComponent(escape(atob(src.split(',')[1]!)))).toBe(svg);
   });
 
+  it('adds the SVG namespace when Claude omits it, so the <img> can render it', () => {
+    const src = svgImageSrc('<svg viewBox="0 0 10 10"><rect width="5" height="5"/></svg>');
+    const decoded = decodeURIComponent(escape(atob(src.split(',')[1]!)));
+    expect(decoded).toBe('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="5" height="5"/></svg>');
+  });
+
   it('appends an answered question without replacing earlier decisions', () => {
     const room = { decisions: [{ question: 'Keep the desk?', answer: 'Yes', date: '2026-12-01' }] } as RoomDoc;
 

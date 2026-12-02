@@ -19,9 +19,13 @@ export function appendDecision(room: RoomDoc, question: string, answer: string, 
   return { ...room, decisions: [...room.decisions, { question, answer, date }] };
 }
 
-/** Claude's SVG as an <img> data URL: an image can't run scripts or load anything, so no sanitizer is needed. */
+/**
+ * Claude's SVG as an <img> data URL: an image can't run scripts or load anything, so no sanitizer is needed.
+ * An <img> only renders SVG that declares its namespace, which Claude often leaves out, so add it.
+ */
 export function svgImageSrc(svg: string): string {
-  return `data:image/svg+xml;base64,${btoa(unescape(encodeURIComponent(svg)))}`;
+  const namespaced = /<svg\b[^>]*\sxmlns\s*=/i.test(svg) ? svg : svg.replace(/<svg\b/i, '<svg xmlns="http://www.w3.org/2000/svg"');
+  return `data:image/svg+xml;base64,${btoa(unescape(encodeURIComponent(namespaced)))}`;
 }
 
 async function blobBase64(blob: Blob): Promise<string> {

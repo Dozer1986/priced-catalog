@@ -85,7 +85,7 @@ Rules:
 - Placement x and y coordinates and w and d dimensions are inches in the same coordinate system as RoomDoc.proposed.
 - x and y are the top-left corner of the item's footprint, not its centre. w and d are the footprint after rotation: at rotation 90 or 270 give the catalog depth as w and the catalog width as d.
 - An item's front faces -x at rotation 0, -y at 90, +x at 180 and +y at 270 (y grows downward); keep its front clearance open.
-- SVG elevations must be simple line drawings with feet-inch labels. Do not include scripts or external references.`;
+- SVG elevations must be simple line drawings with feet-inch labels. Each root <svg> must declare xmlns="http://www.w3.org/2000/svg". Do not include scripts or external references.`;
 
 export class RoomClaudeError extends Error {
   readonly status = 422;

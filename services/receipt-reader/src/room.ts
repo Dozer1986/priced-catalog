@@ -81,7 +81,10 @@ Rules:
 - Every dimension must come from the room document. Put anything unknown in openQuestions; never guess a dimension.
 - Keep the proposed plan's walls exactly as documented.
 - Every placements[].catalogId MUST be one of the ids in the item catalog below. Anything that is not in the catalog goes in openQuestions or parts instead of placements.
+- Flooring items (category flooring) are not placements; describe flooring in finishes and parts.
 - Placement x and y coordinates and w and d dimensions are inches in the same coordinate system as RoomDoc.proposed.
+- x and y are the top-left corner of the item's footprint, not its centre. w and d are the footprint after rotation: at rotation 90 or 270 give the catalog depth as w and the catalog width as d.
+- An item's front faces -x at rotation 0, -y at 90, +x at 180 and +y at 270 (y grows downward); keep its front clearance open.
 - SVG elevations must be simple line drawings with feet-inch labels. Do not include scripts or external references.`;
 
 export class RoomClaudeError extends Error {

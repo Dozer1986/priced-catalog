@@ -268,9 +268,7 @@ function copyClaudePlacements() {
   const current = room();
   if (!current?.proposed || !current.design) return;
   const { items } = designPlacements(current.design.placements);
-  edit((doc) => {
-    if (doc.proposed) doc.proposed.items = structuredClone(items);
-  });
+  editProposed((plan) => { plan.items = structuredClone(items); });
 }
 
 async function addPhoto(input) {

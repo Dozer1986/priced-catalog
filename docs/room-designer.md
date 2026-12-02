@@ -1,6 +1,6 @@
 # Room Designer (KAMO Services) - spec
 
-Status: draft for Aaron's review, 2026-11-30. Phases 1-3 built; phases 4-5 (quote, homepage tile) not yet.
+Status: draft for Aaron's review, 2026-11-30. Phases 1-4 built; phase 5 (homepage tile) not yet.
 First real job: Ryan's Barffice (`~/sites/smith-home/projects/ryans-barffice/`).
 
 ## Goal
@@ -41,6 +41,7 @@ in a 2D editor, have Claude write the full design, then turn it into a KAMO Serv
    comfortable size; phone works for small edits.
 6. Generate design: Claude writes the full design from the room doc.
 7. Quote: "Make quote" turns the design's parts and labor lines into a draft `quote:` doc (existing quote screen).
+   The room must be linked to a job. Parts become materials lines at $0 marked "price needed"; Aaron prices them there.
 
 ## Item catalog
 Plain TS data file (like `src/data/services.ts`): name, category, default W x D x H, clearance needs.

@@ -6,7 +6,7 @@ only user `kamotec` gets past the login check, which runs before any Claude call
 answers 429 until the oldest of them is an hour old. `GET /health` reports
 `{"ok": true, "key": <API key loaded>}`. CORS allows only `https://dozer1986.github.io`.
 
-`POST /room/questions` and `POST /room/design` take a room document and up to 20 base64 photos as JSON. They use
+`POST /room/questions` and `POST /room/design` take the item catalog, a room document and up to 20 base64 photos as JSON. They use
 the same login and share the 30-call hourly limit with receipt extraction. Room request bodies are limited to 25 MB.
 
 The API key is read at startup from `/root/.config/kamo-services/anthropic-api-key` (`KEY_FILE`). The container runs as

@@ -6,7 +6,7 @@ import Anthropic from '@anthropic-ai/sdk';
 import { betaZodOutputFormat } from '@anthropic-ai/sdk/helpers/beta/zod';
 import { createServer } from './server.js';
 import { ReceiptSchema } from './receipt.js';
-import { designFixture } from './room.test.js';
+import { designFixture } from './room.fixture.js';
 
 const GOOD = `Basic ${Buffer.from('kamotec:secret').toString('base64')}`;
 const OTHER = `Basic ${Buffer.from('admin:secret').toString('base64')}`;
@@ -66,7 +66,8 @@ const room = {
   existing: { walls: [], openings: [], ceiling: { kind: 'drywall', height: 96 }, floorKind: 'carpet', points: [] },
   proposed: null, inspiration: [], requirements: ['Seat six'], decisions: [], design: null, createdAt: '2026-12-02T12:00:00Z',
 };
-const roomBody = (photos: unknown[] = []) => ({ room, photos });
+const catalog = [{ id: 'counter-table-72', name: 'Counter-height table, seats 6', category: 'furniture', w: 72, d: 36, h: 36 }];
+const roomBody = (photos: unknown[] = []) => ({ catalog, room, photos });
 const roomPost = (body: unknown, authorization = GOOD) => ({
   method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: authorization }, body: JSON.stringify(body),
 });
@@ -205,6 +206,23 @@ describe('room designer', () => {
       model: 'claude-opus-5-5', fallbacks: 'default', betas: ['server-side-fallback-2026-07-01'],
       output_config: { effort: 'medium' },
     });
+    reader.close();
+  });
+
+  it('sends the catalog to Claude in both room prompts and rejects a request without one', async () => {
+    const stream = vi.fn().mockReturnValue({ finalMessage: vi.fn().mockResolvedValue({ model: 'claude-fable-5-2', stop_reason: 'end_turn', usage: {}, parsed_output: designFixture, content: [] }) });
+    const parse = vi.fn();
+    const reader = await startRoomReader(parse, stream);
+
+    await fetch(`${reader.url}/room/design`, roomPost(roomBody()));
+    const blocks = stream.mock.calls[0]![0].messages[0].content as { type: string; text?: string }[];
+    const text = blocks.find((block) => block.type === 'text')!.text!;
+    expect(text).toContain(JSON.stringify(catalog));
+    expect(text).toMatch(/catalogId MUST be one of the ids/);
+
+    const missing = await fetch(`${reader.url}/room/design`, roomPost({ room, photos: [] }));
+    expect(missing.status).toBe(400);
+    expect(stream).toHaveBeenCalledOnce();
     reader.close();
   });
 

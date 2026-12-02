@@ -44,7 +44,17 @@ export const DesignSchema = z.object({
 export type RoomQuestions = z.infer<typeof QuestionsSchema>;
 export type RoomDesign = z.infer<typeof DesignSchema>;
 
+export const CatalogEntrySchema = z.object({
+  id: z.string().max(100),
+  name: z.string().max(200),
+  category: z.string().max(50),
+  w: z.number(),
+  d: z.number(),
+  h: z.number(),
+});
+
 export const RoomRequestSchema = z.object({
+  catalog: z.array(CatalogEntrySchema).min(1).max(200),
   room: z.record(z.string(), z.unknown()),
   photos: z.array(z.object({
     type: z.enum(['image/jpeg', 'image/png', 'image/webp', 'image/gif']),
@@ -70,6 +80,7 @@ export const DESIGN_PROMPT = `Write the contractor's full design for this room.
 Rules:
 - Every dimension must come from the room document. Put anything unknown in openQuestions; never guess a dimension.
 - Keep the proposed plan's walls exactly as documented.
+- Every placements[].catalogId MUST be one of the ids in the item catalog below. Anything that is not in the catalog goes in openQuestions or parts instead of placements.
 - Placement x and y coordinates and w and d dimensions are inches in the same coordinate system as RoomDoc.proposed.
 - SVG elevations must be simple line drawings with feet-inch labels. Do not include scripts or external references.`;
 
@@ -87,7 +98,7 @@ function content(request: RoomRequest, prompt: string): Anthropic.Beta.BetaConte
   delete room._attachments;
   return [...photos, {
     type: 'text',
-    text: `${prompt}\n\nRoom document:\n${JSON.stringify(room)}\n\nPhoto metadata, in image order:\n${JSON.stringify(photoNotes)}`,
+    text: `${prompt}\n\nRoom document:\n${JSON.stringify(room)}\n\nItem catalog (id, name, category, w, d, h in inches):\n${JSON.stringify(request.catalog)}\n\nPhoto metadata, in image order:\n${JSON.stringify(photoNotes)}`,
   }];
 }
 

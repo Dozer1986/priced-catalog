@@ -267,9 +267,9 @@ async function generateClaudeDesign() {
 function copyClaudePlacements() {
   const current = room();
   if (!current?.proposed || !current.design) return;
-  const placements = designPlacements(current.design.placements);
+  const { items } = designPlacements(current.design.placements);
   edit((doc) => {
-    if (doc.proposed) doc.proposed.items = structuredClone(placements);
+    if (doc.proposed) doc.proposed.items = structuredClone(items);
   });
 }
 
@@ -530,12 +530,13 @@ function generatedDesign(doc) {
   const design = doc.design;
   if (!design || !doc.proposed) return '';
   const plan = normalizeDesignPlan(doc.proposed);
-  plan.items = designPlacements(design.placements);
+  const { items, unplaced } = designPlacements(design.placements);
+  plan.items = items;
   const elevations = design.elevations.map((elevation) => `<div class="elevation"><h3>Wall ${elevation.wall + 1}</h3><img alt="Wall ${elevation.wall + 1} elevation" src="${svgImageSrc(elevation.svg)}"></div>`).join('');
   return `<section><div class="row-title"><div><h2>Claude's design</h2><p class="muted">${esc(design.model)} · ${esc(new Date(design.date).toLocaleString())}</p></div></div>
     <h3>Concept</h3><p>${esc(design.concept)}</p>
     <h3>Zones</h3>${design.zones.length ? `<ul>${design.zones.map((zone) => `<li><strong>${esc(zone.name)}:</strong> ${esc(zone.purpose)}</li>`).join('')}</ul>` : '<p class="muted">None.</p>'}</section>
-    <section><div class="row-title"><h2>Claude's plan</h2><button onclick="copyClaudePlacements()">Copy placements into proposed</button></div>${designSvg(plan, [], true)}</section>
+    <section><div class="row-title"><h2>Claude's plan</h2><button onclick="copyClaudePlacements()">Copy placements into proposed</button></div>${designSvg(plan, [], true)}${unplaced.length ? `<p class="muted">Not placed (not in catalog): ${esc(unplaced.join(', '))}</p>` : ''}</section>
     <section><h2>Wall elevations</h2>${elevations || '<p class="muted">None.</p>'}</section>
     <section><h2>Lighting</h2><h3>Fixtures</h3>${list(design.lighting.fixtures.map((fixture) => `${fixture.catalogId || fixture.name || 'Fixture'} at ${fixture.x}, ${fixture.y} in: ${fixture.note}`))}<h3>Scenes</h3>${list(design.lighting.scenes.map((scene) => `${scene.name}: ${scene.settings}`))}</section>
     <section><h2>Electrical</h2>${list(design.electrical)}</section>

@@ -5,6 +5,7 @@ import { readerUrl, requestRoomDesign, requestRoomQuestions } from './reader';
 vi.mock('./db', () => ({ getStoredSyncCredentials: vi.fn() }));
 
 const payload = {
+  catalog: [],
   room: {
     _id: 'room:smith' as const,
     type: 'room' as const,

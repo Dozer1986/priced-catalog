@@ -32,11 +32,21 @@ describe('Claude room helpers', () => {
     const request = await buildRoomRequest(room, async () => new Blob(['photo'], { type: 'image/jpeg' }));
 
     expect(request.room).not.toHaveProperty('_attachments');
+    expect(request.catalog).toContainEqual({ id: 'counter-table-72', name: 'Counter-height table, seats 6', category: 'furniture', w: 72, d: 36, h: 36 });
     expect(request.photos).toEqual([{ type: 'image/jpeg', data: 'cGhvdG8=', tag: 'design', note: 'Cabinet shape', referenceOnly: true }]);
   });
 
   it('turns Claude placements into plan items using Claude dimensions', () => {
-    expect(designPlacements([{ catalogId: 'counter-table-72', x: 12, y: 24, rotation: 90, w: 36, d: 72, note: 'Work zone' }]))
+    expect(designPlacements([{ catalogId: 'counter-table-72', x: 12, y: 24, rotation: 90, w: 36, d: 72, note: 'Work zone' }]).items)
       .toEqual([expect.objectContaining({ catalogId: 'counter-table-72', x: 12, y: 24, width: 36, depth: 72, height: 36, rotation: 90 })]);
+  });
+
+  it('drops placements whose catalog id does not exist and reports them', () => {
+    const { items, unplaced } = designPlacements([
+      { catalogId: 'sofa', x: 0, y: 0, rotation: 0, w: 80, d: 36, note: '' },
+      { catalogId: 'side-table', x: 5, y: 5, rotation: 0, w: 20, d: 20, note: '' },
+    ]);
+    expect(items.map((item) => item.catalogId)).toEqual(['side-table']);
+    expect(unplaced).toEqual(['sofa']);
   });
 });

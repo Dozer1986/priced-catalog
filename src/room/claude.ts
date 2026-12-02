@@ -10,6 +10,7 @@ export interface RoomPhotoPayload {
 }
 
 export interface RoomClaudeRequest {
+  catalog: { id: string; name: string; category: string; w: number; d: number; h: number }[];
   room: Omit<RoomDoc, '_attachments'>;
   photos: RoomPhotoPayload[];
 }
@@ -42,23 +43,31 @@ export async function buildRoomRequest(
     const blob = await getAttachment(attachmentName);
     return { type: blob.type, data: await blobBase64(blob), tag, note, referenceOnly };
   }));
-  return { room: roomData, photos };
+  const catalog = ROOM_CATALOG.map(({ id, name, category, size }) => ({ id, name, category, w: size.width, d: size.depth, h: size.height }));
+  return { catalog, room: roomData, photos };
 }
 
-export function designPlacements(placements: RoomDesignPlacement[]): RoomPlacedItem[] {
-  return placements.map((placement) => {
+export function designPlacements(placements: RoomDesignPlacement[]): { items: RoomPlacedItem[]; unplaced: string[] } {
+  const items: RoomPlacedItem[] = [];
+  const unplaced: string[] = [];
+  for (const placement of placements) {
     const catalog = ROOM_CATALOG.find((item) => item.id === placement.catalogId);
-    return {
+    if (!catalog) {
+      unplaced.push(placement.catalogId);
+      continue;
+    }
+    items.push({
       id: crypto.randomUUID(),
-      catalogId: placement.catalogId,
-      name: catalog?.name ?? placement.catalogId,
-      category: catalog?.category ?? 'furniture',
+      catalogId: catalog.id,
+      name: catalog.name,
+      category: catalog.category,
       x: placement.x,
       y: placement.y,
       width: placement.w,
       depth: placement.d,
-      height: catalog?.size.height ?? 0,
+      height: catalog.size.height,
       rotation: placement.rotation,
-    };
-  });
+    });
+  }
+  return { items, unplaced };
 }

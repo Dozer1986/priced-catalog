@@ -6,7 +6,6 @@ export interface CatalogItem {
   category: RoomItemCategory;
   size: { width: number; depth: number; height: number };
   clearance: { front: number; sides: number };
-  defaultPriceCents?: number;
 }
 
 export const ROOM_CATALOG: readonly CatalogItem[] = [

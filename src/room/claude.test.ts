@@ -55,4 +55,13 @@ describe('Claude room helpers', () => {
     expect(items.map((item) => item.catalogId)).toEqual(['side-table']);
     expect(unplaced).toEqual(['sofa']);
   });
+
+  it('reports flooring ids as unplaced instead of making them plan items', () => {
+    const { items, unplaced } = designPlacements([
+      { catalogId: 'carpet-area', x: 0, y: 0, rotation: 0, w: 120, d: 120, note: '' },
+      { catalogId: 'side-table', x: 5, y: 5, rotation: 0, w: 20, d: 20, note: '' },
+    ]);
+    expect(items.map((item) => item.catalogId)).toEqual(['side-table']);
+    expect(unplaced).toEqual(['carpet-area']);
+  });
 });

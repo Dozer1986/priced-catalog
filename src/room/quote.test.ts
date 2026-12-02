@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { addDays, nextQuoteNumber, quoteTotals } from '../tracker/billing';
 import type { JobDoc, RoomDesignResult, RoomDoc, SettingsDoc } from '../tracker/types';
-import { ROOM_CATALOG, type CatalogItem } from './catalog';
 import { designToQuote } from './quote';
 
 const settings: SettingsDoc = {
@@ -70,17 +69,11 @@ const sampleDesign: RoomDesignResult = {
   ],
 };
 
-const pricedCatalog: readonly CatalogItem[] = ROOM_CATALOG.map((item) => {
-  if (item.id === 'counter-stool') return { ...item, defaultPriceCents: 18500 };
-  if (item.id === 'recessed-can-light') return { ...item, defaultPriceCents: 4500 };
-  return item;
-});
-
 describe('designToQuote', () => {
-  it('computes totals matching labor hours * rate + parts qty * price + tax via billing helpers', () => {
+  it('computes totals from labor hours * rate, with every part left at $0 until priced', () => {
     const today = '2026-12-02';
     const quoteNumber = nextQuoteNumber(['Q-2026-001', 'Q-2026-003'], today);
-    const quote = designToQuote(sampleRoom, sampleDesign, sampleJob, settings, quoteNumber, today, pricedCatalog);
+    const quote = designToQuote(sampleRoom, sampleDesign, sampleJob, settings, quoteNumber, today);
 
     expect(quote).toMatchObject({
       type: 'quote',
@@ -101,25 +94,24 @@ describe('designToQuote', () => {
 
     const totals = quoteTotals(quote);
     // Labor: (5.5 + 8) = 13.5 hrs * $110/hr = $1,485.00 (148500 cents)
-    // Items: 4 * $185.00 (74000) + 6 * $45.00 (27000) + 1 * $0 (0) = $1,010.00 (101000 cents)
-    // Tax: 7% of 101000 = 7070 cents (labor untaxed)
-    // Due: 148500 + 101000 + 7070 = 256570 cents
+    // Items: every part is $0 until priced on the quote
+    // Due: 148500 cents
     expect(totals).toEqual({
       equipmentCents: 0,
-      materialsCents: 101000,
+      materialsCents: 0,
       laborHours: 13.5,
       laborCents: 148500,
-      subtotalCents: 249500,
-      taxCents: 7070,
-      dueCents: 256570,
+      subtotalCents: 148500,
+      taxCents: 0,
+      dueCents: 148500,
     });
   });
 
-  it('marks unpriced parts and catalog items without default prices as $0 with "price needed"', () => {
+  it('emits every part as $0 with "price needed", even one named like a catalog id', () => {
     const design: RoomDesignResult = {
       ...sampleDesign,
       parts: [
-        { item: 'led-strip', qty: 2, unit: 'roll', note: 'Under-cabinet 2700K' },
+        { item: 'counter-stool', qty: 2, unit: 'roll', note: 'Under-cabinet 2700K' },
         { item: 'Custom walnut countertop', qty: 18, unit: 'sq ft', note: '1.5 in thick' },
       ],
     };
@@ -129,7 +121,7 @@ describe('designToQuote', () => {
     expect(quote.items).toEqual([
       {
         kind: 'materials',
-        description: 'led-strip (roll) — Under-cabinet 2700K — price needed',
+        description: 'counter-stool (roll) — Under-cabinet 2700K — price needed',
         qty: 2,
         unitPriceCents: 0,
       },
@@ -145,10 +137,10 @@ describe('designToQuote', () => {
   it('continues the quote number sequence and makes distinct drafts without overwriting', () => {
     const today = '2026-12-02';
     const firstNumber = nextQuoteNumber(['Q-2026-002', 'Q-2026-009'], today);
-    const first = designToQuote(sampleRoom, sampleDesign, sampleJob, settings, firstNumber, today, pricedCatalog);
+    const first = designToQuote(sampleRoom, sampleDesign, sampleJob, settings, firstNumber, today);
 
     const secondNumber = nextQuoteNumber(['Q-2026-002', 'Q-2026-009', first.number], today);
-    const second = designToQuote(sampleRoom, sampleDesign, sampleJob, settings, secondNumber, today, pricedCatalog);
+    const second = designToQuote(sampleRoom, sampleDesign, sampleJob, settings, secondNumber, today);
 
     expect(first.number).toBe('Q-2026-010');
     expect(second.number).toBe('Q-2026-011');

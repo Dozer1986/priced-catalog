@@ -561,7 +561,7 @@ function generatedDesign(doc) {
     ${quoteLinks}
     <h3>Concept</h3><p>${esc(design.concept)}</p>
     <h3>Zones</h3>${design.zones.length ? `<ul>${design.zones.map((zone) => `<li><strong>${esc(zone.name)}:</strong> ${esc(zone.purpose)}</li>`).join('')}</ul>` : '<p class="muted">None.</p>'}</section>
-    <section><div class="row-title"><h2>Claude's plan</h2><button onclick="copyClaudePlacements()">Copy placements into proposed</button></div>${designSvg(plan, [], true)}${unplaced.length ? `<p class="muted">Not placed (not in catalog): ${esc(unplaced.join(', '))}</p>` : ''}</section>
+    <section><div class="row-title"><h2>Claude's plan</h2><button onclick="copyClaudePlacements()">Copy placements into proposed</button></div>${designSvg(plan, [], true)}${unplaced.length ? `<p class="muted">Not placed (not a catalog furniture item): ${esc(unplaced.join(', '))}</p>` : ''}</section>
     <section><h2>Wall elevations</h2>${elevations || '<p class="muted">None.</p>'}</section>
     <section><h2>Lighting</h2><h3>Fixtures</h3>${list(design.lighting.fixtures.map((fixture) => `${fixture.catalogId || fixture.name || 'Fixture'} at ${fixture.x}, ${fixture.y} in: ${fixture.note}`))}<h3>Scenes</h3>${list(design.lighting.scenes.map((scene) => `${scene.name}: ${scene.settings}`))}</section>
     <section><h2>Electrical</h2>${list(design.electrical)}</section>

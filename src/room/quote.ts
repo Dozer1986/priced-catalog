@@ -1,6 +1,5 @@
 import { addDays } from '../tracker/billing';
 import type { InvoiceLineItem, JobDoc, QuoteDoc, RoomDesignResult, RoomDoc, SettingsDoc } from '../tracker/types';
-import { ROOM_CATALOG, type CatalogItem } from './catalog';
 
 const MAX_SUMMARY_LENGTH = 280;
 
@@ -13,18 +12,7 @@ function trimSummary(concept: string, maxLength = MAX_SUMMARY_LENGTH): string {
   return `${cut.trimEnd()}…`;
 }
 
-function findCatalogPart(name: string, catalog: readonly CatalogItem[]): CatalogItem | undefined {
-  const key = name.trim().toLowerCase();
-  if (!key) return undefined;
-  return catalog.find((entry) => entry.id.toLowerCase() === key || entry.name.toLowerCase() === key);
-}
-
-function partToLineItem(
-  part: RoomDesignResult['parts'][number],
-  catalog: readonly CatalogItem[],
-): InvoiceLineItem {
-  const match = findCatalogPart(part.item, catalog);
-  const hasPrice = match?.defaultPriceCents !== undefined;
+function partToLineItem(part: RoomDesignResult['parts'][number]): InvoiceLineItem {
   const title = part.item.trim() || 'Item';
   const unit = part.unit.trim();
   const note = part.note.trim();
@@ -33,9 +21,9 @@ function partToLineItem(
 
   return {
     kind: 'materials',
-    description: hasPrice ? withNote : `${withNote} — price needed`,
+    description: `${withNote} — price needed`,
     qty: part.qty,
-    unitPriceCents: hasPrice ? match.defaultPriceCents! : 0,
+    unitPriceCents: 0,
   };
 }
 
@@ -53,7 +41,6 @@ export function designToQuote(
   settings: SettingsDoc,
   nextNumber: string,
   today: string,
-  catalog: readonly CatalogItem[] = ROOM_CATALOG,
 ): QuoteDoc {
   if (!room.jobId || !job || job._id !== room.jobId) {
     throw new Error('Link a KAMO Services job to this room before making a quote.');
@@ -79,7 +66,7 @@ export function designToQuote(
     labor: design.labor
       .map((row) => ({ task: row.task.trim(), hours: row.hours }))
       .filter((row) => row.task || row.hours > 0),
-    items: design.parts.map((part) => partToLineItem(part, catalog)),
+    items: design.parts.map(partToLineItem),
     createdAt: new Date().toISOString(),
   };
 }

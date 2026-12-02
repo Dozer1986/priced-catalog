@@ -43,8 +43,8 @@ in a 2D editor, have Claude write the full design, then turn it into a KAMO Serv
 7. Quote: "Make quote" turns the design's parts and labor lines into a draft `quote:` doc (existing quote screen).
 
 ## Item catalog
-Plain TS data file (like `src/data/services.ts`): name, category, default W x D x H, clearance needs,
-optional default price. Starts with what the Barffice needs (high-top table, stools, lounge chair, TV,
+Plain TS data file (like `src/data/services.ts`): name, category, default W x D x H, clearance needs.
+Starts with what the Barffice needs (high-top table, stools, lounge chair, TV,
 under-counter fridge, base/upper cabinets, file drawers, can lights, LED strip, dimmer). Grows per job.
 
 ## Claude

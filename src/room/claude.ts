@@ -56,7 +56,7 @@ export function designPlacements(placements: RoomDesignPlacement[]): { items: Ro
   const unplaced: string[] = [];
   for (const placement of placements) {
     const catalog = ROOM_CATALOG.find((item) => item.id === placement.catalogId);
-    if (!catalog) {
+    if (!catalog || catalog.category === 'flooring') {
       unplaced.push(placement.catalogId);
       continue;
     }

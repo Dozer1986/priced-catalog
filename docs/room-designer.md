@@ -1,6 +1,6 @@
 # Room Designer (KAMO Services) - spec
 
-Status: draft for Aaron's review, 2026-11-30. Nothing built yet.
+Status: draft for Aaron's review, 2026-11-30. Phases 1-3 built; phases 4-5 (quote, homepage tile) not yet.
 First real job: Ryan's Barffice (`~/sites/smith-home/projects/ryans-barffice/`).
 
 ## Goal

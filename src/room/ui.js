@@ -6,14 +6,14 @@ import { checkPlan, normalizeDesignPlan, placeCatalogItem, planWallSegments, rot
 import { prepareFile } from '../tracker/reader';
 import { appendDecision, designPlacements, svgImageSrc } from './claude';
 
-let store, rooms = [], jobs = [], tab = 'existing', saving = 0, stale = false;
+let store, rooms = [], jobs = [], quotes = [], tab = 'existing', saving = 0, stale = false;
 let queue = Promise.resolve();
 let currentId = localStorage.getItem('room-design-current') || '';
 const photoUrls = new Map();
 const undoStacks = new Map();
 let designTool = 'select', selectedDesignId = '', designView = null, designViewRoom = '', dragState = null;
 const designPointers = new Map();
-let roomQuestions = [], questionsRoom = '', questionsBusy = false, designBusy = false;
+let roomQuestions = [], questionsRoom = '', questionsBusy = false, designBusy = false, quoteBusy = false;
 const room = () => rooms.find((item) => item._id === currentId);
 const today = () => new Date().toLocaleDateString('en-CA');
 const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
@@ -269,6 +269,26 @@ function copyClaudePlacements() {
   if (!current?.proposed || !current.design) return;
   const { items } = designPlacements(current.design.placements);
   editProposed((plan) => { plan.items = structuredClone(items); });
+}
+
+async function makeQuote() {
+  const current = room();
+  if (!current?.design || quoteBusy) return;
+  if (!current.jobId || !jobs.some((job) => job._id === current.jobId)) {
+    alert('Link a KAMO Services job to this room first.');
+    return;
+  }
+  quoteBusy = true;
+  render();
+  try {
+    const quote = await store.makeQuote(current);
+    if (!quotes.some((item) => item._id === quote._id)) quotes = [...quotes, quote];
+  } catch (error) {
+    alert(`Quote not created: ${error instanceof Error ? error.message : String(error)}`);
+  } finally {
+    quoteBusy = false;
+    render();
+  }
 }
 
 async function addPhoto(input) {
@@ -531,7 +551,14 @@ function generatedDesign(doc) {
   const { items, unplaced } = designPlacements(design.placements);
   plan.items = items;
   const elevations = design.elevations.map((elevation) => `<div class="elevation"><h3>Wall ${elevation.wall + 1}</h3><img alt="Wall ${elevation.wall + 1} elevation" src="${svgImageSrc(elevation.svg)}"></div>`).join('');
-  return `<section><div class="row-title"><div><h2>Claude's design</h2><p class="muted">${esc(design.model)} · ${esc(new Date(design.date).toLocaleString())}</p></div></div>
+  const jobQuotes = doc.jobId
+    ? quotes.filter((quote) => quote.jobId === doc.jobId).sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+    : [];
+  const quoteLinks = jobQuotes.length
+    ? `<p class="muted">Quotes for this job: ${jobQuotes.map((quote) => `<a href="tracker.html#/quote/${esc(quote._id)}">${esc(quote.number)} (${esc(quote.status)})</a>`).join(' · ')}</p>`
+    : '';
+  return `<section><div class="row-title"><div><h2>Claude's design</h2><p class="muted">${esc(design.model)} · ${esc(new Date(design.date).toLocaleString())}</p></div><button class="primary" onclick="makeQuote()" ${quoteBusy ? 'disabled' : ''}>${quoteBusy ? 'Making quote…' : 'Make quote'}</button></div>
+    ${quoteLinks}
     <h3>Concept</h3><p>${esc(design.concept)}</p>
     <h3>Zones</h3>${design.zones.length ? `<ul>${design.zones.map((zone) => `<li><strong>${esc(zone.name)}:</strong> ${esc(zone.purpose)}</li>`).join('')}</ul>` : '<p class="muted">None.</p>'}</section>
     <section><div class="row-title"><h2>Claude's plan</h2><button onclick="copyClaudePlacements()">Copy placements into proposed</button></div>${designSvg(plan, [], true)}${unplaced.length ? `<p class="muted">Not placed (not in catalog): ${esc(unplaced.join(', '))}</p>` : ''}</section>
@@ -789,10 +816,11 @@ function render() {
 }
 
 /** Called on load and whenever this device or sync changes the database. */
-export function update(nextRooms, nextJobs) {
+export function update(nextRooms, nextJobs, nextQuotes = []) {
   if (saving) { stale = true; return; }
   rooms = nextRooms.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   jobs = nextJobs;
+  quotes = nextQuotes;
   if (document.activeElement?.matches('input, select, textarea')) stale = true;
   else render();
 }
@@ -802,7 +830,7 @@ export function start(nextStore) {
   Object.assign(window, {
     newRoom, deleteRoom, set, setLength, addWall, deleteWall, addOpening, deleteOpening, addPoint, deletePoint,
     addPhoto, deletePhoto, addRequirement, deleteRequirement, render, startProposed, undoDesign, setDesignTool,
-    askClaude, answerQuestion, generateClaudeDesign, copyClaudePlacements,
+    askClaude, answerQuestion, generateClaudeDesign, copyClaudePlacements, makeQuote,
     rotateSelected, deleteSelected, setSelectedItemSize, setSelectedWallLength, setSelectedOpeningOffset, selectDesign,
     designPointerDown, designPointerMove, designPointerUp, designWheel,
   });

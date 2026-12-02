@@ -261,6 +261,7 @@ export interface RoomDoc {
   date: string; // 'YYYY-MM-DD'
   existing: RoomPlan;
   proposed: RoomPlan | null; // populated by the phase 2 configurator
+  // shortcut: inspiration and requirements merge as whole fields, so photos or requirements added offline on two devices keep only the later save's list (orphaned photo blobs stay on the doc); merge by id if two people ever edit one room offline
   inspiration: RoomInspiration[];
   requirements: string[];
   decisions: RoomDecision[];

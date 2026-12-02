@@ -59,8 +59,9 @@ export function placeOpening(
   const a = points[index]!;
   const b = points[index + 1]!;
   const wall = walls[index]!;
-  const dx = (b[0] - a[0]) / wall.length;
-  const dy = (b[1] - a[1]) / wall.length;
+  const length = wall.length || 1;
+  const dx = (b[0] - a[0]) / length;
+  const dy = (b[1] - a[1]) / length;
   return {
     start: [a[0] + dx * opening.offset, a[1] + dy * opening.offset],
     end: [a[0] + dx * (opening.offset + opening.width), a[1] + dy * (opening.offset + opening.width)],

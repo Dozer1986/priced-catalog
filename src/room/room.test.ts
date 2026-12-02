@@ -37,6 +37,14 @@ describe('room floor-plan geometry', () => {
 
     expect(closet).toEqual({ start: [144, 24], end: [144, 60] });
   });
+
+  it('collapses an opening on a zero-length wall to a point instead of NaN', () => {
+    const walls = [{ ...smithWalls[0]!, length: 0 }, ...smithWalls.slice(1)];
+    const placed = placeOpening(walls, { wallId: walls[0]!.id, offset: 12, width: 36 });
+
+    expect(placed.start).toEqual(placed.end);
+    expect([...placed.start, ...placed.end].every(Number.isFinite)).toBe(true);
+  });
 });
 
 describe('room conflict merge', () => {

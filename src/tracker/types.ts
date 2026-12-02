@@ -189,7 +189,9 @@ export interface RoomWall {
   turn: RoomTurn; // 90 degrees after this wall
   kind: RoomWallKind;
   note: string;
-  status?: 'existing' | 'new' | 'removed'; // used by the proposed-room editor in a later phase
+  status?: 'existing' | 'new' | 'removed';
+  start?: [number, number]; // independent proposed wall, in room inches
+  end?: [number, number];
 }
 
 export interface RoomOpening {
@@ -227,6 +229,33 @@ export interface RoomPlan {
   ceiling: RoomCeiling;
   floorKind: string;
   points: RoomPoint[];
+  items?: RoomPlacedItem[];
+  flooringAreas?: RoomFlooringArea[];
+}
+
+export type RoomItemCategory = 'furniture' | 'built-in' | 'electronics' | 'lighting' | 'electrical' | 'flooring';
+export type RoomItemRotation = 0 | 90 | 180 | 270;
+
+export interface RoomPlacedItem {
+  id: string;
+  catalogId: string;
+  name: string;
+  category: RoomItemCategory;
+  x: number;
+  y: number;
+  width: number;
+  depth: number;
+  height: number;
+  rotation: RoomItemRotation;
+}
+
+export interface RoomFlooringArea {
+  id: string;
+  catalogId: string;
+  x: number;
+  y: number;
+  width: number;
+  depth: number;
 }
 
 export interface RoomInspiration {
@@ -260,7 +289,7 @@ export interface RoomDoc {
   site: string;
   date: string; // 'YYYY-MM-DD'
   existing: RoomPlan;
-  proposed: RoomPlan | null; // populated by the phase 2 configurator
+  proposed: RoomPlan | null;
   // shortcut: inspiration and requirements merge as whole fields, so photos or requirements added offline on two devices keep only the later save's list (orphaned photo blobs stay on the doc); merge by id if two people ever edit one room offline
   inspiration: RoomInspiration[];
   requirements: string[];

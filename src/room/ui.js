@@ -1,12 +1,17 @@
 // Room Designer UI: one RoomDoc per room, saved and synced through the tracker's PouchDB.
 // Geometry and tape-length conversion live in geometry.ts; types are in ui.d.ts.
 import { formatRoomLength, parseRoomLength, placeOpening, roomAreaSqFt, wallPath } from './geometry';
+import { ROOM_CATALOG, catalogItem } from './catalog';
+import { checkPlan, normalizeDesignPlan, placeCatalogItem, planWallSegments, rotatePlacement, snapInches } from './design';
 import { prepareFile } from '../tracker/reader';
 
 let store, rooms = [], jobs = [], tab = 'existing', saving = 0, stale = false;
 let queue = Promise.resolve();
 let currentId = localStorage.getItem('room-design-current') || '';
 const photoUrls = new Map();
+const undoStacks = new Map();
+let designTool = 'select', selectedDesignId = '', designView = null, designViewRoom = '', dragState = null;
+const designPointers = new Map();
 const room = () => rooms.find((item) => item._id === currentId);
 const today = () => new Date().toLocaleDateString('en-CA');
 const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
@@ -74,6 +79,107 @@ function setLength(path, value) {
   }
   set(path, inches);
   render();
+}
+
+function pushUndo(plan) {
+  const stack = undoStacks.get(currentId) || [];
+  stack.push(structuredClone(plan));
+  if (stack.length > 20) stack.shift();
+  undoStacks.set(currentId, stack);
+}
+
+function editProposed(change, remember = true) {
+  const current = room();
+  if (!current?.proposed) return;
+  if (remember) pushUndo(current.proposed);
+  edit((doc) => {
+    if (!doc.proposed) return;
+    const proposed = normalizeDesignPlan(doc.proposed);
+    change(proposed);
+    doc.proposed = proposed;
+  });
+}
+
+function startProposed() {
+  const current = room();
+  if (!current) return;
+  undoStacks.set(current._id, []);
+  selectedDesignId = '';
+  designView = null;
+  edit((doc) => { doc.proposed = normalizeDesignPlan(doc.existing); });
+}
+
+function undoDesign() {
+  const stack = undoStacks.get(currentId);
+  const previous = stack?.pop();
+  if (!previous) return;
+  selectedDesignId = '';
+  edit((doc) => { doc.proposed = previous; });
+}
+
+function setDesignTool(tool) {
+  designTool = tool;
+  selectedDesignId = '';
+  render();
+}
+
+function selectedItem(plan) { return plan.items.find((item) => item.id === selectedDesignId); }
+function selectedWall(plan) { return plan.walls.find((wall) => wall.id === selectedDesignId); }
+function selectedOpening(plan) { return plan.openings.find((opening) => opening.id === selectedDesignId); }
+
+function rotateSelected() {
+  editProposed((plan) => {
+    const index = plan.items.findIndex((item) => item.id === selectedDesignId);
+    if (index >= 0) plan.items[index] = rotatePlacement(plan.items[index]);
+  });
+}
+
+function deleteSelected() {
+  editProposed((plan) => {
+    plan.items = plan.items.filter((item) => item.id !== selectedDesignId);
+    plan.flooringAreas = plan.flooringAreas.filter((area) => area.id !== selectedDesignId);
+    const wall = plan.walls.find((candidate) => candidate.id === selectedDesignId);
+    if (wall?.status === 'new') plan.walls = plan.walls.filter((candidate) => candidate.id !== selectedDesignId);
+  });
+  selectedDesignId = '';
+}
+
+function setSelectedItemSize(field, value) {
+  const inches = parseRoomLength(value);
+  if (inches == null || Number.isNaN(inches) || inches <= 0) {
+    alert('Enter a positive length like 3\' 6".'); render(); return;
+  }
+  editProposed((plan) => {
+    const item = selectedItem(plan);
+    if (item) item[field] = inches;
+  });
+}
+
+function setSelectedWallLength(value) {
+  const inches = parseRoomLength(value);
+  if (inches == null || Number.isNaN(inches) || inches <= 0) {
+    alert('Enter a positive wall length.'); render(); return;
+  }
+  editProposed((plan) => {
+    const wall = selectedWall(plan);
+    if (!wall?.start || !wall.end) return;
+    const dx = wall.end[0] - wall.start[0], dy = wall.end[1] - wall.start[1];
+    const length = Math.hypot(dx, dy) || 1;
+    wall.length = inches;
+    wall.end = [snapInches(wall.start[0] + dx / length * inches), snapInches(wall.start[1] + dy / length * inches)];
+  });
+}
+
+function setSelectedOpeningOffset(value) {
+  const inches = parseRoomLength(value);
+  if (inches == null || Number.isNaN(inches)) {
+    alert('Enter a wall offset.'); render(); return;
+  }
+  editProposed((plan) => {
+    const opening = selectedOpening(plan);
+    const wall = opening && plan.walls.find((candidate) => candidate.id === opening.wallId);
+    if (opening && wall) opening.offset = Math.max(0, Math.min(snapInches(inches), wall.length - opening.width));
+  });
 }
 
 function addWall() {
@@ -294,6 +400,281 @@ function requirementsScreen(doc) {
     <button class="primary" onclick="addRequirement()">+ Add requirement</button></section>`;
 }
 
+function designBounds(plan) {
+  const basePoints = wallPath(plan.walls.filter((wall) => !wall.start || !wall.end));
+  const points = [...basePoints];
+  for (const wall of plan.walls) if (wall.start && wall.end) points.push(wall.start, wall.end);
+  for (const item of plan.items) points.push([item.x, item.y], [item.x + item.width, item.y + item.depth]);
+  for (const area of plan.flooringAreas) points.push([area.x, area.y], [area.x + area.width, area.y + area.depth]);
+  const xs = points.map((point) => point[0]), ys = points.map((point) => point[1]);
+  const minX = Math.min(0, ...xs), maxX = Math.max(120, ...xs), minY = Math.min(0, ...ys), maxY = Math.max(120, ...ys);
+  const pad = Math.max(24, Math.max(maxX - minX, maxY - minY) * 0.12);
+  return { x: minX - pad, y: minY - pad, width: maxX - minX + pad * 2, height: maxY - minY + pad * 2 };
+}
+
+function ensureDesignView(plan) {
+  const bounds = designBounds(plan);
+  if (!designView || designViewRoom !== currentId) {
+    designView = bounds;
+    designViewRoom = currentId;
+  }
+  return bounds;
+}
+
+function designSvg(plan, warnings) {
+  ensureDesignView(plan);
+  const badItems = new Set(warnings.flatMap((warning) => warning.itemIds));
+  const badWalls = new Set(warnings.flatMap((warning) => warning.wallIds || []));
+  const floors = plan.flooringAreas.map((area) => `<g data-floor="${esc(area.id)}" onclick="selectDesign('${esc(area.id)}')">
+    <rect x="${area.x}" y="${area.y}" width="${area.width}" height="${area.depth}" fill="${area.catalogId === 'carpet-area' ? '#927c5b44' : '#b9855244'}" stroke="#b0bec5" stroke-width="1" stroke-dasharray="3 2"/>
+    <text x="${area.x + 3}" y="${area.y + 10}" font-size="8">${esc(catalogItem(area.catalogId).name)}</text></g>`).join('');
+  const walls = planWallSegments(plan.walls).map(({ wall, start, end }) => {
+    const removed = wall.status === 'removed', selected = wall.id === selectedDesignId;
+    const color = badWalls.has(wall.id) ? '#ff6b6b' : wall.status === 'new' ? '#00e5a0' : '#b0bec5';
+    return `<line data-wall="${esc(wall.id)}" x1="${start[0]}" y1="${start[1]}" x2="${end[0]}" y2="${end[1]}" stroke="${color}" stroke-width="${selected ? 7 : 4}" ${removed ? 'stroke-dasharray="8 5" opacity=".65"' : ''}><title>${removed ? 'Removed wall' : wall.status === 'new' ? 'New stud wall' : 'Wall'} · ${esc(formatRoomLength(wall.length))}</title></line>`;
+  }).join('');
+  const baseWalls = plan.walls.filter((wall) => !wall.start || !wall.end);
+  const openings = plan.openings.flatMap((opening) => {
+    try {
+      const segment = placeOpening(baseWalls, opening);
+      return [`<g data-opening="${esc(opening.id)}"><line x1="${segment.start[0]}" y1="${segment.start[1]}" x2="${segment.end[0]}" y2="${segment.end[1]}" stroke="var(--paper)" stroke-width="9"/>
+        <line x1="${segment.start[0]}" y1="${segment.start[1]}" x2="${segment.end[0]}" y2="${segment.end[1]}" stroke="${opening.id === selectedDesignId ? '#ffd166' : '#00e5a0'}" stroke-width="4" stroke-dasharray="5 3"><title>${esc(opening.kind)} · drag along wall</title></line></g>`];
+    } catch { return []; }
+  }).join('');
+  const items = plan.items.map((item) => {
+    const selected = item.id === selectedDesignId, bad = badItems.has(item.id);
+    return `<g data-item="${esc(item.id)}" style="cursor:move"><rect x="${item.x}" y="${item.y}" width="${item.width}" height="${item.depth}" rx="2" fill="${selected ? '#00e5a055' : '#5a6a7e66'}" stroke="${bad ? '#ff6b6b' : selected ? '#00e5a0' : '#e8edf2'}" stroke-width="${bad || selected ? 3 : 1.5}"/>
+      <text x="${item.x + item.width / 2}" y="${item.y + item.depth / 2}" text-anchor="middle" dominant-baseline="middle" font-size="8" style="pointer-events:none">${esc(item.name)}</text></g>`;
+  }).join('');
+  return `<svg id="design-svg" class="design-svg" viewBox="${designView.x} ${designView.y} ${designView.width} ${designView.height}" aria-label="Proposed floor-plan editor" onpointerdown="designPointerDown(event)" onpointermove="designPointerMove(event)" onpointerup="designPointerUp(event)" onpointercancel="designPointerUp(event)" onwheel="designWheel(event)">
+    <rect data-canvas="true" x="-10000" y="-10000" width="20000" height="20000" fill="var(--paper)"/>${floors}${walls}${openings}${items}<line id="design-draft" visibility="hidden" stroke="#ffd166" stroke-width="2" stroke-dasharray="5 3"/><rect id="floor-draft" visibility="hidden" fill="#ffd16622" stroke="#ffd166" stroke-width="2" stroke-dasharray="5 3"/></svg>`;
+}
+
+function catalogPanel() {
+  const categories = ['furniture', 'built-in', 'electronics', 'lighting', 'electrical', 'flooring'];
+  return `<aside class="catalog"><h2>Item catalog</h2>${categories.map((category) => `<h3>${esc(category)}</h3>${ROOM_CATALOG.filter((item) => item.category === category).map((item) => {
+    const tool = item.category === 'flooring' ? `floor:${item.id}` : `place:${item.id}`;
+    return `<button class="${designTool === tool ? 'on' : ''}" onclick="setDesignTool('${tool}')">${esc(item.name)}<br><span class="muted">${esc(formatRoomLength(item.size.width))} × ${esc(formatRoomLength(item.size.depth))}</span></button>`;
+  }).join('')}`).join('')}</aside>`;
+}
+
+function designSelectionEditor(plan) {
+  const item = selectedItem(plan);
+  if (item) return `<section><div class="row-title"><h2>Selected item</h2><button class="del" onclick="deleteSelected()">Delete</button></div><p>${esc(item.name)}</p><div class="grid desktop-3">
+    <label>Width <input value="${esc(formatRoomLength(item.width))}" onchange="setSelectedItemSize('width', this.value)"></label>
+    <label>Depth <input value="${esc(formatRoomLength(item.depth))}" onchange="setSelectedItemSize('depth', this.value)"></label>
+    <label>Height <input value="${esc(formatRoomLength(item.height))}" onchange="setSelectedItemSize('height', this.value)"></label></div>
+    <button onclick="rotateSelected()">Rotate 90°</button></section>`;
+  const wall = selectedWall(plan);
+  if (wall?.status === 'new') return `<section><div class="row-title"><h2>New stud wall</h2><button class="del" onclick="deleteSelected()">Delete</button></div>
+    <label>Length <input value="${esc(formatRoomLength(wall.length))}" onchange="setSelectedWallLength(this.value)"></label></section>`;
+  const opening = selectedOpening(plan);
+  if (opening) return `<section><h2>Selected opening</h2><label>From wall start <input value="${esc(formatRoomLength(opening.offset))}" onchange="setSelectedOpeningOffset(this.value)"></label></section>`;
+  const floor = plan.flooringAreas.find((area) => area.id === selectedDesignId);
+  if (floor) return `<section><div class="row-title"><h2>${esc(catalogItem(floor.catalogId).name)}</h2><button class="del" onclick="deleteSelected()">Delete</button></div><p class="muted">${esc(formatRoomLength(floor.width))} × ${esc(formatRoomLength(floor.depth))}</p></section>`;
+  return '';
+}
+
+function designScreen(doc) {
+  if (!doc.proposed) return `${jobSection(doc)}<section><h2>Proposed plan</h2><p>Start with a copy of the measured room, then edit only the proposal.</p><button class="primary" onclick="startProposed()">Start from existing room</button></section>`;
+  const plan = normalizeDesignPlan(doc.proposed);
+  const warnings = checkPlan(plan);
+  const undoCount = undoStacks.get(doc._id)?.length || 0;
+  return `${jobSection(doc)}<section><div class="row-title"><div><h2>Proposed plan</h2><p class="muted">Snap: 1 inch · wheel or pinch to zoom · drag the empty plan to pan</p></div><button onclick="undoDesign()" ${undoCount ? '' : 'disabled'}>Undo (${undoCount})</button></div>
+    <div class="actions design-tools"><button class="${designTool === 'select' ? 'on' : ''}" onclick="setDesignTool('select')">Select / move</button><button class="${designTool === 'remove-wall' ? 'on' : ''}" onclick="setDesignTool('remove-wall')">Remove / restore wall</button><button class="${designTool === 'add-wall' ? 'on' : ''}" onclick="setDesignTool('add-wall')">Add stud wall</button><button class="${designTool === 'move-opening' ? 'on' : ''}" onclick="setDesignTool('move-opening')">Move opening</button></div>
+    <div class="design-layout"><div class="design-canvas">${designSvg(plan, warnings)}</div>${catalogPanel()}</div></section>
+    <section><h2>Clearance checks</h2>${warnings.length ? `<ul class="warnings">${warnings.map((warning) => `<li>${esc(warning.message)}</li>`).join('')}</ul>` : '<p class="ok">No clearance warnings.</p>'}</section>${designSelectionEditor(plan)}`;
+}
+
+function selectDesign(itemId) {
+  selectedDesignId = itemId;
+  designTool = 'select';
+  render();
+}
+
+function designPoint(event) {
+  const svg = document.getElementById('design-svg');
+  const point = svg.createSVGPoint();
+  point.x = event.clientX; point.y = event.clientY;
+  const transformed = point.matrixTransform(svg.getScreenCTM().inverse());
+  return [transformed.x, transformed.y];
+}
+
+function showDraft(start, end, floor = false) {
+  const line = document.getElementById('design-draft');
+  const rect = document.getElementById('floor-draft');
+  if (floor) {
+    rect.setAttribute('visibility', 'visible');
+    rect.setAttribute('x', Math.min(start[0], end[0])); rect.setAttribute('y', Math.min(start[1], end[1]));
+    rect.setAttribute('width', Math.abs(end[0] - start[0])); rect.setAttribute('height', Math.abs(end[1] - start[1]));
+  } else {
+    line.setAttribute('visibility', 'visible');
+    line.setAttribute('x1', start[0]); line.setAttribute('y1', start[1]); line.setAttribute('x2', end[0]); line.setAttribute('y2', end[1]);
+  }
+}
+
+function projectOpening(plan, openingId, point) {
+  const opening = plan.openings.find((candidate) => candidate.id === openingId);
+  const segment = opening && planWallSegments(plan.walls).find(({ wall }) => wall.id === opening.wallId);
+  if (!opening || !segment) return null;
+  const dx = segment.end[0] - segment.start[0], dy = segment.end[1] - segment.start[1];
+  const lengthSquared = dx * dx + dy * dy;
+  const offset = lengthSquared ? ((point[0] - segment.start[0]) * dx + (point[1] - segment.start[1]) * dy) / Math.sqrt(lengthSquared) : 0;
+  return Math.max(0, Math.min(snapInches(offset - opening.width / 2), segment.wall.length - opening.width));
+}
+
+function designPointerDown(event) {
+  event.preventDefault();
+  const current = room();
+  if (!current?.proposed) return;
+  const plan = normalizeDesignPlan(current.proposed);
+  const point = designPoint(event);
+  const svg = event.currentTarget;
+  designPointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+  svg.setPointerCapture?.(event.pointerId);
+  if (designPointers.size === 2) {
+    const pointers = [...designPointers.values()];
+    dragState = { type: 'pinch', distance: Math.hypot(pointers[1].x - pointers[0].x, pointers[1].y - pointers[0].y), view: { ...designView } };
+    return;
+  }
+  if (designTool.startsWith('place:')) {
+    const catalogId = designTool.slice(6), item = catalogItem(catalogId);
+    const placed = placeCatalogItem(catalogId, point[0] - item.size.width / 2, point[1] - item.size.depth / 2, id());
+    editProposed((next) => next.items.push(structuredClone(placed)));
+    return;
+  }
+  if (designTool.startsWith('floor:')) {
+    dragState = { type: 'floor', catalogId: designTool.slice(6), start: point, last: point };
+    return;
+  }
+  if (designTool === 'add-wall') {
+    dragState = { type: 'wall', start: point, last: point };
+    return;
+  }
+  const wallElement = event.target.closest?.('[data-wall]');
+  if (wallElement) {
+    const wallId = wallElement.dataset.wall;
+    if (designTool === 'remove-wall') {
+      selectedDesignId = wallId;
+      editProposed((next) => {
+        const wall = next.walls.find((candidate) => candidate.id === wallId);
+        if (wall) wall.status = wall.status === 'removed' ? (wall.start ? 'new' : 'existing') : 'removed';
+      });
+    } else {
+      selectedDesignId = wallId; designTool = 'select'; render();
+    }
+    return;
+  }
+  const openingElement = event.target.closest?.('[data-opening]');
+  if (openingElement) {
+    selectedDesignId = openingElement.dataset.opening;
+    if (designTool === 'move-opening') dragState = { type: 'opening', openingId: selectedDesignId, last: point };
+    else { designTool = 'select'; render(); }
+    return;
+  }
+  const itemElement = event.target.closest?.('[data-item]');
+  if (itemElement && designTool === 'select') {
+    selectedDesignId = itemElement.dataset.item;
+    const item = selectedItem(plan);
+    if (item) dragState = { type: 'item', itemId: item.id, start: point, origin: [item.x, item.y], last: [item.x, item.y], element: itemElement };
+    return;
+  }
+  const floorElement = event.target.closest?.('[data-floor]');
+  if (floorElement && designTool === 'select') {
+    selectedDesignId = floorElement.dataset.floor; render(); return;
+  }
+  if (event.target.dataset.canvas) dragState = { type: 'pan', start: [event.clientX, event.clientY], view: { ...designView } };
+}
+
+function designPointerMove(event) {
+  if (designPointers.has(event.pointerId)) designPointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+  if (!dragState) return;
+  event.preventDefault();
+  const svg = document.getElementById('design-svg');
+  if (dragState.type === 'pinch' && designPointers.size >= 2) {
+    const pointers = [...designPointers.values()];
+    const distance = Math.hypot(pointers[1].x - pointers[0].x, pointers[1].y - pointers[0].y) || 1;
+    const factor = dragState.distance / distance;
+    const width = dragState.view.width * factor, height = dragState.view.height * factor;
+    designView = { x: dragState.view.x + (dragState.view.width - width) / 2, y: dragState.view.y + (dragState.view.height - height) / 2, width, height };
+    svg.setAttribute('viewBox', `${designView.x} ${designView.y} ${designView.width} ${designView.height}`);
+    return;
+  }
+  if (dragState.type === 'pan') {
+    const rect = svg.getBoundingClientRect();
+    designView = { ...dragState.view, x: dragState.view.x - (event.clientX - dragState.start[0]) * dragState.view.width / rect.width, y: dragState.view.y - (event.clientY - dragState.start[1]) * dragState.view.height / rect.height };
+    svg.setAttribute('viewBox', `${designView.x} ${designView.y} ${designView.width} ${designView.height}`);
+    return;
+  }
+  const point = designPoint(event);
+  if (dragState.type === 'item') {
+    dragState.last = [snapInches(dragState.origin[0] + point[0] - dragState.start[0]), snapInches(dragState.origin[1] + point[1] - dragState.start[1])];
+    dragState.element.setAttribute('transform', `translate(${dragState.last[0] - dragState.origin[0]} ${dragState.last[1] - dragState.origin[1]})`);
+  } else if (dragState.type === 'wall' || dragState.type === 'floor') {
+    dragState.last = [snapInches(point[0]), snapInches(point[1])];
+    showDraft(dragState.start, dragState.last, dragState.type === 'floor');
+  } else if (dragState.type === 'opening') {
+    dragState.last = point;
+    const current = room();
+    const plan = normalizeDesignPlan(current.proposed);
+    const opening = plan.openings.find((candidate) => candidate.id === dragState.openingId);
+    const offset = projectOpening(plan, dragState.openingId, point);
+    if (opening && offset != null) {
+      const preview = placeOpening(plan.walls.filter((wall) => !wall.start || !wall.end), { ...opening, offset });
+      document.querySelectorAll(`[data-opening="${dragState.openingId}"] line`).forEach((line) => {
+        line.setAttribute('x1', preview.start[0]); line.setAttribute('y1', preview.start[1]); line.setAttribute('x2', preview.end[0]); line.setAttribute('y2', preview.end[1]);
+      });
+    }
+  }
+}
+
+function designPointerUp(event) {
+  const finished = dragState;
+  designPointers.delete(event.pointerId);
+  if (!finished) return;
+  if (finished.type === 'pinch') { if (!designPointers.size) dragState = null; return; }
+  dragState = null;
+  if (finished.type === 'item') {
+    if (finished.last[0] === finished.origin[0] && finished.last[1] === finished.origin[1]) { render(); return; }
+    editProposed((plan) => { const item = plan.items.find((candidate) => candidate.id === finished.itemId); if (item) [item.x, item.y] = finished.last; });
+  } else if (finished.type === 'wall') {
+    const start = finished.start.map(snapInches), end = finished.last.map(snapInches);
+    const length = Math.hypot(end[0] - start[0], end[1] - start[1]);
+    if (length >= 1) {
+      const wallId = id(); selectedDesignId = wallId;
+      const wall = { id: wallId, length, turn: 'right', kind: 'stud', note: '', status: 'new', start, end };
+      editProposed((plan) => plan.walls.push(structuredClone(wall)));
+    } else render();
+  } else if (finished.type === 'floor') {
+    const x = snapInches(Math.min(finished.start[0], finished.last[0])), y = snapInches(Math.min(finished.start[1], finished.last[1]));
+    const width = snapInches(Math.abs(finished.last[0] - finished.start[0])), depth = snapInches(Math.abs(finished.last[1] - finished.start[1]));
+    if (width >= 1 && depth >= 1) {
+      const area = { id: id(), catalogId: finished.catalogId, x, y, width, depth };
+      editProposed((plan) => plan.flooringAreas.push(structuredClone(area)));
+    }
+    else render();
+  } else if (finished.type === 'opening') {
+    const current = room(), plan = normalizeDesignPlan(current.proposed);
+    const offset = projectOpening(plan, finished.openingId, finished.last);
+    if (offset != null) editProposed((next) => { const opening = next.openings.find((candidate) => candidate.id === finished.openingId); if (opening) opening.offset = offset; });
+    else render();
+  }
+}
+
+function designWheel(event) {
+  event.preventDefault();
+  const current = room(); if (!current?.proposed) return;
+  const bounds = ensureDesignView(normalizeDesignPlan(current.proposed));
+  const svg = event.currentTarget, rect = svg.getBoundingClientRect();
+  const px = (event.clientX - rect.left) / rect.width, py = (event.clientY - rect.top) / rect.height;
+  const factor = Math.exp(event.deltaY * 0.001);
+  const width = Math.max(bounds.width / 4, Math.min(bounds.width * 4, designView.width * factor));
+  const height = width * designView.height / designView.width;
+  const anchorX = designView.x + px * designView.width, anchorY = designView.y + py * designView.height;
+  designView = { x: anchorX - px * width, y: anchorY - py * height, width, height };
+  svg.setAttribute('viewBox', `${designView.x} ${designView.y} ${designView.width} ${designView.height}`);
+}
+
 function renderRoomList() {
   document.getElementById('rooms').innerHTML = rooms.length
     ? rooms.map((item) => `<option value="${esc(item._id)}" ${item._id === currentId ? 'selected' : ''}>${esc(item.name)}</option>`).join('')
@@ -307,7 +688,7 @@ function render() {
   document.querySelectorAll('.need-room').forEach((button) => { button.disabled = !room(); });
   const current = room();
   document.getElementById('app').innerHTML = current
-    ? { existing: existingScreen, inspiration: inspirationScreen, requirements: requirementsScreen }[tab](current)
+    ? { existing: existingScreen, inspiration: inspirationScreen, requirements: requirementsScreen, design: designScreen }[tab](current)
     : '<section><h2>No rooms yet</h2><p>Tap New room to start one.</p></section>';
   if (tab === 'inspiration') void loadThumbnails();
 }
@@ -323,7 +704,12 @@ export function update(nextRooms, nextJobs) {
 
 export function start(nextStore) {
   store = nextStore;
-  Object.assign(window, { newRoom, deleteRoom, set, setLength, addWall, deleteWall, addOpening, deleteOpening, addPoint, deletePoint, addPhoto, deletePhoto, addRequirement, deleteRequirement, render });
+  Object.assign(window, {
+    newRoom, deleteRoom, set, setLength, addWall, deleteWall, addOpening, deleteOpening, addPoint, deletePoint,
+    addPhoto, deletePhoto, addRequirement, deleteRequirement, render, startProposed, undoDesign, setDesignTool,
+    rotateSelected, deleteSelected, setSelectedItemSize, setSelectedWallLength, setSelectedOpeningOffset, selectDesign,
+    designPointerDown, designPointerMove, designPointerUp, designWheel,
+  });
   document.getElementById('rooms').onchange = (event) => { setCurrent(event.target.value); render(); };
   document.querySelectorAll('.tabs button').forEach((button) => { button.onclick = () => { tab = button.dataset.tab; render(); }; });
   document.addEventListener('focusout', () => setTimeout(() => {

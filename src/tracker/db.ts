@@ -205,15 +205,16 @@ function revHistory(doc: { _revisions?: { start: number; ids: string[] } }): str
  * only one side. This folds the other sides into it (see mergeEdits) and deletes them.
  */
 async function mergeConflicts(id: string): Promise<void> {
-  const winner = await db.get(id, { conflicts: true, revs: true });
+  // Attachment bodies are needed here: a stub from a losing revision cannot be saved onto the winner.
+  const winner = await db.get(id, { conflicts: true, revs: true, attachments: true, binary: true });
   const losers = winner._conflicts ?? [];
   const history = new Set(revHistory(winner));
   let merged: TrackerDoc = winner;
   for (const rev of losers) {
-    const loser = await db.get(id, { rev, revs: true });
+    const loser = await db.get(id, { rev, revs: true, attachments: true, binary: true });
     const baseRev = revHistory(loser).find((r) => history.has(r));
     const base = baseRev
-      ? await db.get(id, { rev: baseRev }).catch((err: { status?: number }) => {
+      ? await db.get(id, { rev: baseRev, attachments: true, binary: true }).catch((err: { status?: number }) => {
           if (err.status === 404) return undefined; // body compacted away: merge without it
           throw err;
         })
@@ -223,8 +224,7 @@ async function mergeConflicts(id: string): Promise<void> {
   // Skip a no-op save: two devices merging at once would otherwise make a new conflict every round
   if (!sameData(merged, winner)) {
     try {
-      // _attachments is not data to merge, but a put without it would delete the receipt photo
-      await db.put({ ...merged, _attachments: winner._attachments, _rev: winner._rev });
+      await db.put({ ...merged, _rev: winner._rev });
     } catch (err: unknown) {
       if ((err as { status?: number }).status === 409) return; // changed meanwhile; that change merges again
       throw err;

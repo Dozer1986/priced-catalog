@@ -180,7 +180,96 @@ export interface MeasureDoc {
   createdAt: string;
 }
 
-export type TrackerDoc = SettingsDoc | JobDoc | EntryDoc | InvoiceDoc | QuoteDoc | ReceiptDoc | ListsDoc | MeasureDoc;
+export type RoomWallKind = 'stud' | 'block' | 'stair';
+export type RoomTurn = 'left' | 'right';
+
+export interface RoomWall {
+  id: string;
+  length: number; // inches
+  turn: RoomTurn; // 90 degrees after this wall
+  kind: RoomWallKind;
+  note: string;
+  status?: 'existing' | 'new' | 'removed'; // used by the proposed-room editor in a later phase
+}
+
+export interface RoomOpening {
+  id: string;
+  wallId: string;
+  kind: 'door' | 'closet' | 'window' | 'pass-through';
+  offset: number; // inches from the start of the wall
+  width: number; // inches
+  height: number; // inches
+  swing?: 'left-in' | 'right-in' | 'left-out' | 'right-out';
+}
+
+export interface RoomCeiling {
+  kind: 'drop' | 'drywall' | 'sloped';
+  height: number; // inches; the level height, or the typical height for a sloped ceiling
+  lowHeight?: number; // inches, sloped ceilings only
+  highHeight?: number; // inches, sloped ceilings only
+}
+
+export interface RoomPoint {
+  id: string;
+  kind: 'outlet' | 'switch' | 'light' | 'hvac-vent';
+  surface: 'wall' | 'ceiling';
+  wallId?: string;
+  offset?: number; // inches from wall start
+  height?: number; // inches above floor
+  x?: number; // inches, ceiling points only
+  y?: number; // inches, ceiling points only
+  note: string;
+}
+
+export interface RoomPlan {
+  walls: RoomWall[];
+  openings: RoomOpening[];
+  ceiling: RoomCeiling;
+  floorKind: string;
+  points: RoomPoint[];
+}
+
+export interface RoomInspiration {
+  id: string;
+  attachmentName: string;
+  tag: 'design' | 'furniture' | 'color' | 'material' | 'other';
+  note: string;
+  referenceOnly: boolean;
+  addedAt: string;
+}
+
+export interface RoomDecision {
+  question: string;
+  answer: string;
+  date: string; // 'YYYY-MM-DD'
+}
+
+export interface RoomDesign {
+  model: string;
+  date: string; // ISO timestamp
+}
+
+/** One room-remodel design job. All measurements are stored in inches. */
+export interface RoomDoc {
+  _id: `room:${string}`;
+  _rev?: string;
+  updatedAt?: string;
+  type: 'room';
+  jobId: string; // references job._id, '' when not linked
+  name: string;
+  site: string;
+  date: string; // 'YYYY-MM-DD'
+  existing: RoomPlan;
+  proposed: RoomPlan | null; // populated by the phase 2 configurator
+  inspiration: RoomInspiration[];
+  requirements: string[];
+  decisions: RoomDecision[];
+  design: RoomDesign | null;
+  createdAt: string;
+  _attachments?: PouchDB.Core.Attachments;
+}
+
+export type TrackerDoc = SettingsDoc | JobDoc | EntryDoc | InvoiceDoc | QuoteDoc | ReceiptDoc | ListsDoc | MeasureDoc | RoomDoc;
 
 export interface SyncCredentials {
   url: string;

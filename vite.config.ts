@@ -15,6 +15,7 @@ function trackerServiceWorkerPlugin(): Plugin {
       emittedFiles.add('tracker.html');
       emittedFiles.add('tracker.webmanifest');
       emittedFiles.add('handrail-measure.html');
+      emittedFiles.add('room-design.html');
       emittedFiles.add('icon-180.png');
       emittedFiles.add('icon-192.png');
       emittedFiles.add('icon-512.png');
@@ -93,6 +94,7 @@ export default defineConfig({
         sources: resolve(__dirname, 'sources.html'),
         tracker: resolve(__dirname, 'tracker.html'),
         measure: resolve(__dirname, 'handrail-measure.html'),
+        room: resolve(__dirname, 'room-design.html'),
       },
     },
   },

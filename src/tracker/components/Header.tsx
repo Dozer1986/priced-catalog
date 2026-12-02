@@ -93,6 +93,12 @@ export function Header({ currentPath, syncStatus }: HeaderProps) {
               Measure
             </a>
             <a
+              href="room-design.html"
+              className="rounded px-2.5 py-1 text-sm font-medium text-ink-2 transition-colors hover:text-ink"
+            >
+              Rooms
+            </a>
+            <a
               href="#/settings"
               className={`rounded px-2.5 py-1 text-sm font-medium transition-colors ${
                 isNavActive('#/settings')

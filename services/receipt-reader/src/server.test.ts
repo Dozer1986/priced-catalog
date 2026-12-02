@@ -6,6 +6,7 @@ import Anthropic from '@anthropic-ai/sdk';
 import { betaZodOutputFormat } from '@anthropic-ai/sdk/helpers/beta/zod';
 import { createServer } from './server.js';
 import { ReceiptSchema } from './receipt.js';
+import { designFixture } from './room.fixture.js';
 
 const GOOD = `Basic ${Buffer.from('kamotec:secret').toString('base64')}`;
 const OTHER = `Basic ${Buffer.from('admin:secret').toString('base64')}`;
@@ -52,6 +53,24 @@ async function startReader(parse?: ReturnType<typeof vi.fn>) {
   const url = await listen(server);
   return { url, close: () => server.close() };
 }
+
+async function startRoomReader(parse: ReturnType<typeof vi.fn>, stream = vi.fn()) {
+  const client = { beta: { messages: { parse, stream } } } as unknown as Anthropic;
+  const server = createServer({ client, couchUrl });
+  const url = await listen(server);
+  return { url, close: () => server.close() };
+}
+
+const room = {
+  _id: 'room:smith', type: 'room', jobId: '', name: 'Barffice', site: 'Smith home', date: '2026-12-02',
+  existing: { walls: [], openings: [], ceiling: { kind: 'drywall', height: 96 }, floorKind: 'carpet', points: [] },
+  proposed: null, inspiration: [], requirements: ['Seat six'], decisions: [], design: null, createdAt: '2026-12-02T12:00:00Z',
+};
+const catalog = [{ id: 'counter-table-72', name: 'Counter-height table, seats 6', category: 'furniture', w: 72, d: 36, h: 36 }];
+const roomBody = (photos: unknown[] = []) => ({ catalog, room, photos });
+const roomPost = (body: unknown, authorization = GOOD) => ({
+  method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: authorization }, body: JSON.stringify(body),
+});
 
 const jpeg = { method: 'POST', headers: { 'Content-Type': 'image/jpeg', Authorization: GOOD }, body: Buffer.from('fake jpeg') };
 
@@ -154,6 +173,128 @@ describe('receipt reader', () => {
     const res = await fetch(`${reader.url}/extract`, jpeg);
     expect(res.status).toBe(502);
     expect((await res.json()).error).toMatch(/credit balance is too low/);
+    reader.close();
+  });
+});
+
+describe('room designer', () => {
+  it('requires the tracker login before a room Claude call', async () => {
+    const parse = vi.fn();
+    const reader = await startRoomReader(parse);
+
+    const res = await fetch(`${reader.url}/room/questions`, roomPost(roomBody(), OTHER));
+
+    expect(res.status).toBe(401);
+    expect(parse).not.toHaveBeenCalled();
+    reader.close();
+  });
+
+  it('asks 3-5 questions with Opus, medium effort and fallback enabled', async () => {
+    const questions = { questions: [
+      { id: 'a', question: 'A?', why: 'Why A', choices: ['1', '2'], allowOther: true },
+      { id: 'b', question: 'B?', why: 'Why B', choices: ['1', '2'], allowOther: false },
+      { id: 'c', question: 'C?', why: 'Why C', choices: ['1', '2'], allowOther: true },
+    ] };
+    const parse = vi.fn().mockResolvedValue({ model: 'claude-opus-5-5', stop_reason: 'end_turn', usage: {}, parsed_output: questions });
+    const reader = await startRoomReader(parse);
+
+    const res = await fetch(`${reader.url}/room/questions`, roomPost(roomBody([{ type: 'image/jpeg', data: 'ZmFrZQ==', tag: 'design', note: '', referenceOnly: true }])));
+
+    expect(res.status).toBe(200);
+    expect((await res.json()).questions).toEqual(questions.questions);
+    expect(parse.mock.calls[0]![0]).toMatchObject({
+      model: 'claude-opus-5-5', fallbacks: 'default', betas: ['server-side-fallback-2026-07-01'],
+      output_config: { effort: 'medium' },
+    });
+    reader.close();
+  });
+
+  it('sends the catalog to Claude in both room prompts and rejects a request without one', async () => {
+    const stream = vi.fn().mockReturnValue({ finalMessage: vi.fn().mockResolvedValue({ model: 'claude-fable-5-2', stop_reason: 'end_turn', usage: {}, parsed_output: designFixture, content: [] }) });
+    const parse = vi.fn();
+    const reader = await startRoomReader(parse, stream);
+
+    await fetch(`${reader.url}/room/design`, roomPost(roomBody()));
+    const blocks = stream.mock.calls[0]![0].messages[0].content as { type: string; text?: string }[];
+    const text = blocks.find((block) => block.type === 'text')!.text!;
+    expect(text).toContain(JSON.stringify(catalog));
+    expect(text).toMatch(/catalogId MUST be one of the ids/);
+
+    const missing = await fetch(`${reader.url}/room/design`, roomPost({ room, photos: [] }));
+    expect(missing.status).toBe(400);
+    expect(stream).toHaveBeenCalledOnce();
+    reader.close();
+  });
+
+  it('streams a Fable design with high effort and no thinking option', async () => {
+    const finalMessage = vi.fn().mockResolvedValue({ model: 'claude-fable-5-2', stop_reason: 'end_turn', usage: {}, parsed_output: designFixture, content: [] });
+    const stream = vi.fn().mockReturnValue({ finalMessage });
+    const reader = await startRoomReader(vi.fn(), stream);
+
+    const res = await fetch(`${reader.url}/room/design`, roomPost(roomBody()));
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ model: 'claude-fable-5-2', design: designFixture });
+    const params = stream.mock.calls[0]![0];
+    expect(params).toMatchObject({
+      model: 'claude-fable-5-2', max_tokens: 64000, fallbacks: 'default', betas: ['server-side-fallback-2026-07-01'],
+      output_config: { effort: 'high' },
+    });
+    expect(params).not.toHaveProperty('thinking');
+    expect(finalMessage).toHaveBeenCalledOnce();
+    reader.close();
+  });
+
+  it('parses and validates the design text when the stream has no parsed output', async () => {
+    const stream = vi.fn().mockReturnValue({ finalMessage: vi.fn().mockResolvedValue({
+      model: 'claude-fable-5-2', stop_reason: 'end_turn', usage: {}, parsed_output: null,
+      content: [{ type: 'text', text: JSON.stringify(designFixture) }],
+    }) });
+    const reader = await startRoomReader(vi.fn(), stream);
+
+    const res = await fetch(`${reader.url}/room/design`, roomPost(roomBody()));
+
+    expect(res.status).toBe(200);
+    expect((await res.json()).design).toEqual(designFixture);
+    reader.close();
+  });
+
+  it('rejects more than 20 room photos with 413 before calling Claude', async () => {
+    const parse = vi.fn();
+    const reader = await startRoomReader(parse);
+    const photo = { type: 'image/jpeg', data: 'ZmFrZQ==', tag: 'design', note: '', referenceOnly: false };
+
+    const res = await fetch(`${reader.url}/room/questions`, roomPost(roomBody(Array.from({ length: 21 }, () => photo))));
+
+    expect(res.status).toBe(413);
+    expect(parse).not.toHaveBeenCalled();
+    reader.close();
+  });
+
+  it('answers 422 when room questions are refused, truncated or missing', async () => {
+    const parse = vi.fn()
+      .mockResolvedValueOnce({ model: 'm', stop_reason: 'refusal', usage: {}, parsed_output: null })
+      .mockResolvedValueOnce({ model: 'm', stop_reason: 'max_tokens', usage: {}, parsed_output: null })
+      .mockResolvedValueOnce({ model: 'm', stop_reason: 'end_turn', usage: {}, parsed_output: null });
+    const reader = await startRoomReader(parse);
+
+    for (let i = 0; i < 3; i++) {
+      const res = await fetch(`${reader.url}/room/questions`, roomPost(roomBody()));
+      expect(res.status).toBe(422);
+      expect((await res.json()).error).toMatch(/Claude/);
+    }
+    reader.close();
+  });
+
+  it('rejects a room body over 25 MB with 413 before calling Claude', async () => {
+    const parse = vi.fn();
+    const reader = await startRoomReader(parse);
+    const oversized = roomPost(roomBody([{ type: 'image/jpeg', data: 'x'.repeat(25 * 1024 * 1024), tag: 'design', note: '', referenceOnly: false }]));
+
+    const res = await fetch(`${reader.url}/room/questions`, oversized);
+
+    expect(res.status).toBe(413);
+    expect(parse).not.toHaveBeenCalled();
     reader.close();
   });
 });

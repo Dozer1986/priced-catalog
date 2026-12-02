@@ -1,5 +1,7 @@
 import { getStoredSyncCredentials } from './db';
 import type { ExtractedReceipt } from './receipt';
+import type { RoomClaudeRequest } from '../room/claude';
+import type { RoomDesignResult, RoomQuestion } from './types';
 
 const MAX_EDGE = 2000;
 const MAX_PDF_BYTES = 5 * 1024 * 1024;
@@ -28,28 +30,47 @@ export async function prepareFile(file: File): Promise<{ blob: Blob; ext: 'jpg' 
 }
 
 /** The reader service sits on the sync URL's host, port 8446. */
-export function readerUrl(syncUrl: string): string {
+export function readerUrl(syncUrl: string, path = '/extract'): string {
   const u = new URL(syncUrl);
-  return `${u.protocol}//${u.hostname}:8446/extract`;
+  return `${u.protocol}//${u.hostname}:8446${path}`;
+}
+
+async function readerFetch(path: string, body: BodyInit, contentType: string, service = 'receipt reader'): Promise<Response> {
+  const creds = getStoredSyncCredentials();
+  if (!creds || !creds.url.trim()) throw new Error(`Set up sync in Settings first; the ${service} uses the same login.`);
+  try {
+    const login = Array.from(new TextEncoder().encode(`${creds.username}:${creds.password}`), (b) => String.fromCharCode(b)).join('');
+    return await fetch(readerUrl(creds.url.trim(), path), {
+      method: 'POST',
+      headers: { Authorization: `Basic ${btoa(login)}`, 'Content-Type': contentType },
+      body,
+    });
+  } catch {
+    throw new Error(`Could not reach the ${service}. Are you on the tailnet?`);
+  }
 }
 
 /** Sends the receipt to the reader service (10-40 s). Throws a message fit to show. */
 export async function extractReceipt(blob: Blob): Promise<ExtractedReceipt> {
-  const creds = getStoredSyncCredentials();
-  if (!creds || !creds.url.trim()) throw new Error('Set up sync in Settings first; the receipt reader uses the same login.');
-  let res: Response;
-  try {
-    const login = Array.from(new TextEncoder().encode(`${creds.username}:${creds.password}`), (b) => String.fromCharCode(b)).join('');
-    res = await fetch(readerUrl(creds.url.trim()), {
-      method: 'POST',
-      headers: { Authorization: `Basic ${btoa(login)}`, 'Content-Type': blob.type },
-      body: blob,
-    });
-  } catch {
-    throw new Error('Could not reach the receipt reader. Are you on the tailnet?');
-  }
+  const res = await readerFetch('/extract', blob, blob.type);
   if (res.status === 401) throw new Error('The receipt reader rejected the sync login.');
   const body = (await res.json().catch(() => null)) as { receipt?: ExtractedReceipt; error?: string } | null;
   if (!res.ok || !body?.receipt) throw new Error(body?.error ?? `The receipt reader failed (${res.status}).`);
   return body.receipt;
+}
+
+async function roomReader<T>(path: '/room/questions' | '/room/design', request: RoomClaudeRequest): Promise<T> {
+  const res = await readerFetch(path, JSON.stringify(request), 'application/json', 'room designer');
+  if (res.status === 401) throw new Error('The room designer rejected the sync login.');
+  const body = (await res.json().catch(() => null)) as (T & { error?: string }) | null;
+  if (!res.ok || !body) throw new Error(body?.error ?? `The room designer failed (${res.status}).`);
+  return body;
+}
+
+export async function requestRoomQuestions(request: RoomClaudeRequest): Promise<RoomQuestion[]> {
+  return (await roomReader<{ questions: RoomQuestion[] }>('/room/questions', request)).questions;
+}
+
+export function requestRoomDesign(request: RoomClaudeRequest): Promise<{ model: string; design: RoomDesignResult }> {
+  return roomReader('/room/design', request);
 }

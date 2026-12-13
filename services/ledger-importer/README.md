@@ -18,6 +18,14 @@ The tests below still use the admin login, because they create and delete a thro
     docker build -t kamo-ledger-importer .
     docker run --rm --network host ... kamo-ledger-importer --dry-run   # see kamo-ledger-importer.service for the mounts
 
+It runs as the unprivileged `kamo-importer` (UID/GID 62100, set in the Dockerfile and `--user` in the unit), not root.
+One-time setup on CT100 (the unit copies the two root-only credentials into a 0750 runtime directory on each run):
+
+    groupadd --gid 62100 kamo-importer; useradd --uid 62100 --gid 62100 --no-create-home --shell /usr/sbin/nologin kamo-importer
+    L=/opt/docker/syncthing/data/Documents/KAMOTec
+    setfacl -R -m u:62100:rwX "$L" && setfacl -R -d -m u:62100:rwX "$L"   # default ACL covers files Syncthing creates later
+
+
 Tests (a copy of the ledger, a throwaway `kamotec-test-*` database, a fake Syncthing):
 
     cp "/opt/docker/syncthing/data/Documents/KAMOTec/KAMOTec Expenses.ods" /root/ledger-copy.ods

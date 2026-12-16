@@ -12,6 +12,7 @@ RuntimeDirectory=kamo-ledger-importer
 RuntimeDirectoryMode=0750
 ExecStartPre=/usr/bin/install -m 0640 -o root -g 62100 /root/.config/kamo-services/importer-couch.env /run/kamo-ledger-importer/couch.env
 ExecStartPre=/usr/bin/install -m 0640 -o root -g 62100 /opt/docker/syncthing/config/config.xml /run/kamo-ledger-importer/config.xml
+ExecStartPre=/usr/bin/setfacl -R -m u:62100:rwX,d:u:62100:rwX /opt/docker/syncthing/data/Documents/KAMOTec
 # Paths inside the container match the host paths, so the importer's defaults apply.
 ExecStart=/usr/bin/docker run --rm --name kamo-ledger-importer --network host --user 62100:62100 \
   -v /opt/docker/syncthing/data/Documents/KAMOTec:/opt/docker/syncthing/data/Documents/KAMOTec \

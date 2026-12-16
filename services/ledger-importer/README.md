@@ -16,19 +16,19 @@ Its login is `/root/.config/kamo-services/importer-couch.env` (`COUCHDB_USER=`/`
 The tests below still use the admin login, because they create and delete a throwaway database.
 
     docker build -t kamo-ledger-importer .
-    docker run --rm --network host ... kamo-ledger-importer --dry-run   # see kamo-ledger-importer.service for the mounts
+    docker run --rm --network host --user 0 ... kamo-ledger-importer --dry-run   # mounts as in the .service, from the original root-only files
 
 It runs as the unprivileged `kamo-importer` (UID/GID 62100, set in the Dockerfile and `--user` in the unit), not root.
 One-time setup on CT100 (the unit copies the two root-only credentials into a 0750 runtime directory on each run):
 
     groupadd --gid 62100 kamo-importer; useradd --uid 62100 --gid 62100 --no-create-home --shell /usr/sbin/nologin kamo-importer
-    L=/opt/docker/syncthing/data/Documents/KAMOTec
-    setfacl -R -m u:62100:rwX "$L" && setfacl -R -d -m u:62100:rwX "$L"   # default ACL covers files Syncthing creates later
 
+Before each run the unit also runs `setfacl` to give `u:62100` `rwX` on the whole `KAMOTec` folder (plus the
+default ACL on directories): the modes Syncthing sets on what it syncs would otherwise mask that access out.
 
 Tests (a copy of the ledger, a throwaway `kamotec-test-*` database, a fake Syncthing):
 
     cp "/opt/docker/syncthing/data/Documents/KAMOTec/KAMOTec Expenses.ods" /root/ledger-copy.ods
-    docker run --rm --network host --entrypoint python3 -v "$PWD":/app \
+    docker run --rm --network host --user 0 --entrypoint python3 -v "$PWD":/app \
       -v /root/ledger-copy.ods:/src/ledger.ods:ro -v /opt/beihl-ai/obsidian-livesync/.env:/run/couch.env:ro \
       -e LEDGER_SOURCE=/src/ledger.ods kamo-ledger-importer -m pytest -q -p no:cacheprovider /app/test_importer.py

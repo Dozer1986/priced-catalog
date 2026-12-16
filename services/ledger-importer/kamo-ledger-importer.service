@@ -5,9 +5,17 @@ Requires=docker.service
 
 [Service]
 Type=oneshot
+# The container runs as the unprivileged UID/GID 62100 (kamo-importer). It needs no root-only file: the two
+# root-only credentials are placed fresh on every run in a root-owned runtime directory, readable by that
+# group only, and removed afterwards. The ledger tree grants it rwX by ACL (README.md).
+RuntimeDirectory=kamo-ledger-importer
+RuntimeDirectoryMode=0750
+ExecStartPre=/usr/bin/install -m 0640 -o root -g 62100 /root/.config/kamo-services/importer-couch.env /run/kamo-ledger-importer/couch.env
+ExecStartPre=/usr/bin/install -m 0640 -o root -g 62100 /opt/docker/syncthing/config/config.xml /run/kamo-ledger-importer/config.xml
+ExecStartPre=/usr/bin/setfacl -R -m u:62100:rwX,d:u:62100:rwX /opt/docker/syncthing/data/Documents/KAMOTec
 # Paths inside the container match the host paths, so the importer's defaults apply.
-ExecStart=/usr/bin/docker run --rm --name kamo-ledger-importer --network host \
+ExecStart=/usr/bin/docker run --rm --name kamo-ledger-importer --network host --user 62100:62100 \
   -v /opt/docker/syncthing/data/Documents/KAMOTec:/opt/docker/syncthing/data/Documents/KAMOTec \
-  -v /root/.config/kamo-services/importer-couch.env:/run/couch.env:ro -e COUCH_ENV_FILE=/run/couch.env \
-  -v /opt/docker/syncthing/config/config.xml:/opt/docker/syncthing/config/config.xml:ro \
+  -v /run/kamo-ledger-importer/couch.env:/run/couch.env:ro -e COUCH_ENV_FILE=/run/couch.env \
+  -v /run/kamo-ledger-importer/config.xml:/opt/docker/syncthing/config/config.xml:ro \
   kamo-ledger-importer

@@ -99,6 +99,12 @@ export function Header({ currentPath, syncStatus }: HeaderProps) {
               Rooms
             </a>
             <a
+              href="backsplash.html"
+              className="rounded px-2.5 py-1 text-sm font-medium text-ink-2 transition-colors hover:text-ink"
+            >
+              Backsplash
+            </a>
+            <a
               href="#/settings"
               className={`rounded px-2.5 py-1 text-sm font-medium transition-colors ${
                 isNavActive('#/settings')

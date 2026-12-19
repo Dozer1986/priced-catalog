@@ -1,3 +1,4 @@
+import type { BsArea, BsCutout, BsSpec } from '../backsplash/layout';
 import type { MeasureFlight, MeasureSettings } from './measure';
 export interface SettingsDoc {
   _id: 'settings';
@@ -333,7 +334,24 @@ export interface RoomDoc {
   _attachments?: PouchDB.Core.Attachments;
 }
 
-export type TrackerDoc = SettingsDoc | JobDoc | EntryDoc | InvoiceDoc | QuoteDoc | ReceiptDoc | ListsDoc | MeasureDoc | RoomDoc;
+/** A backsplash tile layout from the Backsplash page (backsplash.html). Lengths in inches. */
+export interface BacksplashDoc {
+  _id: `backsplash:${string}`;
+  _rev?: string;
+  updatedAt?: string;
+  type: 'backsplash';
+  name: string;
+  site: string;
+  spec: BsSpec;
+  look: { tileColor: string; groutColor: string; grout: string; caulk: string; trim: string };
+  // shortcut: areas and cutouts merge as one field each, so two devices sketching offline keep only the later save; merge by id if two people ever sketch at once
+  areas: BsArea[];
+  cutouts: BsCutout[];
+  notes: string;
+  createdAt: string;
+}
+
+export type TrackerDoc = SettingsDoc | JobDoc | EntryDoc | InvoiceDoc | QuoteDoc | ReceiptDoc | ListsDoc | MeasureDoc | RoomDoc | BacksplashDoc;
 
 export interface SyncCredentials {
   url: string;

@@ -8,7 +8,7 @@ import { alertUnhandled } from './tracker/unhandled';
 if (import.meta.env.PROD && 'serviceWorker' in navigator) {
   window.addEventListener('load', () => {
     // A scope is a URL prefix, so each standalone tool needs its own registration to open offline.
-    for (const scope of ['tracker', 'handrail-measure.html', 'room-design.html']) {
+    for (const scope of ['tracker', 'handrail-measure.html', 'room-design.html', 'backsplash.html']) {
       navigator.serviceWorker
         .register(`${import.meta.env.BASE_URL}tracker-sw.js`, {
           scope: `${import.meta.env.BASE_URL}${scope}`,

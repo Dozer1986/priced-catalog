@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#0a0e14" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <link rel="apple-touch-icon" href="./icon-180.png" />
+    <link rel="manifest" href="./tracker.webmanifest" />
+    <title>Backsplash · KAMO Services</title>
+    <style>
+      :root{color-scheme:dark;--ink:#e8edf2;--ink-2:#b0bec5;--paper:#0a0e14;--field:#151b24;--rule:#5a6a7e;--mark:#00e5a0;--on-mark:#0a0e14;--bad:#ff6b6b}
+      *{box-sizing:border-box}body{font:15px/1.4 system-ui,sans-serif;margin:0;background:var(--paper);color:var(--ink)}a{color:var(--mark)}
+      header{background:var(--paper);border-bottom:1px solid var(--rule);padding:10px 12px;position:sticky;top:0;z-index:2}
+      header h1{font-size:17px;margin:0 0 6px}header select,header button{font-size:14px;margin:2px 2px 2px 0}
+      main{padding:10px;max-width:1100px;margin:auto}section{background:var(--field);border:1px solid var(--rule);border-radius:8px;padding:10px 12px;margin:0 0 12px}
+      h2{font-size:16px;margin:4px 0 8px}label{display:block;margin:6px 0;font-size:14px}
+      input,select,textarea{font:inherit;padding:6px;width:100%;border:1px solid var(--rule);border-radius:5px;background:var(--paper);color:var(--ink)}
+      input[type=checkbox]{width:auto;transform:scale(1.25);margin-right:6px}input[type=color]{padding:2px;height:36px}
+      .checks label{display:inline-block;margin-right:14px}
+      button{font-size:14px;padding:7px 10px;border-radius:5px;border:1px solid var(--rule);background:var(--field);color:var(--ink)}
+      button.on,button.primary{background:var(--mark);border-color:var(--mark);color:var(--on-mark);font-weight:700}button.del{color:var(--bad)}
+      .grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 10px}.actions{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}
+      .muted{color:var(--ink-2);font-size:13px}.bad{color:var(--bad)}
+      svg{display:block;width:100%;height:auto;background:var(--paper);border:1px solid var(--rule);border-radius:5px}
+      #sketch{touch-action:none;cursor:crosshair;max-height:60vh}#final{background:#fff;max-height:70vh}
+      table{border-collapse:collapse;width:100%;margin:6px 0}td,th{border-bottom:1px solid var(--rule);padding:4px 6px;text-align:left}th{color:var(--ink-2);font-size:13px}
+      ul{margin:4px 0;padding-left:20px}
+      @media(min-width:760px){.grid{grid-template-columns:repeat(4,minmax(0,1fr))}}
+      @media print{:root{color-scheme:light;--ink:#000;--ink-2:#444;--paper:#fff;--field:#fff;--rule:#999}header,.no-print,.actions{display:none}section{break-inside:avoid}}
+    </style>
+  </head>
+  <body>
+    <header>
+      <h1><a href="tracker.html" style="color:var(--mark);text-decoration:none;padding-right:10px">&lsaquo; KAMO Services</a>Backsplash</h1>
+      <select id="docs" aria-label="Backsplash"></select>
+      <button id="new">New backsplash</button>
+      <button id="delete" class="del">Delete</button>
+      <span id="sync" class="muted"></span>
+    </header>
+    <main id="app"></main>
+    <script type="module" src="/src/backsplash/main.ts"></script>
+  </body>
+</html>

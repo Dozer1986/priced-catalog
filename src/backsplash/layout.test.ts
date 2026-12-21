@@ -40,6 +40,14 @@ describe('layout', () => {
     expect(l.warnings).toHaveLength(1); // 1-1/16 is a sliver
   });
 
+  it('lists slivers once per size, and never flags a whole small tile', () => {
+    const mosaic: BsSpec = { ...spec, tileW: 0.75, tileH: 0.75, joint: 0.125, pattern: 'stacked', anchorX: 0.125 };
+    const l = layout(mosaic, [area(0, 0, 80, 80)], [], 'floor');
+    expect(l.cutPieces).toBeGreaterThan(100);
+    expect(l.warnings.length).toBeLessThanOrEqual(3);
+    expect(l.warnings.some((w) => / and \d+ more:/.test(w))).toBe(true);
+  });
+
   it('drops one full course below the counter behind the range', () => {
     const drop = -(spec.tileH + spec.joint);
     const l = layout(spec, [area(0, 0, 36, 18), area(36, drop, 30, 18 - drop, { ...noTrim, bottom: true }), area(66, 0, 36, 18)], []);

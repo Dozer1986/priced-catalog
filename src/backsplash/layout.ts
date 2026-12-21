@@ -449,9 +449,20 @@ export function layout(spec: BsSpec, areas: BsArea[], cutouts: BsCutout[], surfa
   const groutCubicInches = Math.max(0, area - tileArea) * spec.thickness * 1.2;
   const sqft = area / 144;
 
-  const warnings = cuts
-    .filter((p) => !p.notched && (p.w < MIN_W || p.h < MIN_H))
-    .map((p) => `Sliver ${fmtIn(r16(p.w))} × ${fmtIn(r16(p.h))} at x ${fmtIn(p.x)}, course ${p.course + 1}: shift the anchor or resize so cuts stay over ${fmtIn(MIN_W)} wide and ${fmtIn(MIN_H)} tall.`);
+  // Mosaic tile is narrower than MIN_W before any cut, so there a sliver is less than half a tile.
+  const minW = Math.min(MIN_W, spec.tileW / 2);
+  const minH = Math.min(MIN_H, spec.tileH / 2);
+  const slivers = new Map<string, { first: Piece; more: number }>();
+  for (const p of cuts) {
+    if (p.notched || (p.w >= minW && p.h >= minH)) continue;
+    const size = `${fmtIn(r16(p.w))} × ${fmtIn(r16(p.h))}`;
+    const seen = slivers.get(size);
+    if (seen) seen.more++;
+    else slivers.set(size, { first: p, more: 0 });
+  }
+  const warnings = [...slivers].map(([size, { first, more }]) =>
+    `Sliver ${size} at x ${fmtIn(first.x)}, course ${first.course + 1}${more ? ` and ${more} more` : ''}: shift the anchor or resize so cuts stay over ${fmtIn(minW)} wide and ${fmtIn(minH)} tall.`,
+  );
 
   return {
     pieces,

@@ -82,22 +82,38 @@ function template(surface: 'wall' | 'floor'): BacksplashDoc {
   };
 }
 
+let saving = 0;
+let saveChain: Promise<void> = Promise.resolve();
+
 /** Saves only the changed fields, so an offline edit on another device merges field by field. */
 async function save(...fields: Field[]) {
   if (!cur) return;
   const mine = cur;
-  await saveDoc<BacksplashDoc>(mine._id, (current) => {
-    const next = { ...(current ?? mine) } as Record<Field, unknown>;
-    for (const f of fields) next[f] = structuredClone(mine[f]);
-    return next as unknown as BacksplashDoc;
-  });
+  const patch = Object.fromEntries(fields.map((f) => [f, structuredClone(mine[f])])) as Partial<Pick<BacksplashDoc, Field>>;
+  saving++;
+  const nextSave = saveChain
+    .catch(() => {})
+    .then(() =>
+      saveDoc<BacksplashDoc>(mine._id, (current) => {
+        const next = { ...(current ?? mine) } as Record<Field, unknown>;
+        for (const [f, val] of Object.entries(patch) as [Field, unknown][]) next[f] = val;
+        return next as unknown as BacksplashDoc;
+      }),
+    );
+  saveChain = nextSave;
+  try {
+    await nextSave;
+  } finally {
+    saving--;
+    if (saving === 0) void reload();
+  }
 }
 
 async function reload() {
   const res = await db.allDocs({ include_docs: true, conflicts: true, startkey: 'backsplash:', endkey: 'backsplash:\ufff0' });
   mergeConflictRows(res.rows);
   docs = res.rows.map((r) => r.doc as unknown as BacksplashDoc).sort((a, b) => a.name.localeCompare(b.name));
-  if (drag) return;
+  if (drag || saving > 0) return;
   const fresh = docs.find((d) => d._id === currentId) ?? docs[0];
   // Our own save echoes back here: keep the working copy (the open editor holds its objects) and the form's focus.
   const same = fresh && cur && fresh._id === cur._id && dataOf(fresh) === dataOf(cur);

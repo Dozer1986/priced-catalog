@@ -35,7 +35,7 @@ export interface BsSpec {
   thickness: number;
   joint: number;
   pattern: 'running' | 'stacked' | 'penny';
-  /** Left edge of a tile in the first course above the counter. */
+  /** Left edge of a tile in the first course (from the counter on a wall, or bottom wall on a floor). */
   anchorX: number;
   wastePct: number;
   /** Area one penny-round mesh sheet covers in sq ft (default 1). */
@@ -47,7 +47,7 @@ export interface Piece extends Rect {
   full: boolean;
   /** Not a plain rectangle: the tile wraps an inside corner of the outline. */
   notched: boolean;
-  /** Needs a hole or notch for an outlet box. */
+  /** Needs a hole or notch for an outlet box or floor cutout. */
   cutout: boolean;
   parts: Rect[];
 }

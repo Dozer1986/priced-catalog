@@ -334,12 +334,13 @@ export interface RoomDoc {
   _attachments?: PouchDB.Core.Attachments;
 }
 
-/** A backsplash tile layout from the Backsplash page (backsplash.html). Lengths in inches. */
+/** A tile layout from the Tiling page (backsplash.html). Lengths in inches. */
 export interface BacksplashDoc {
   _id: `backsplash:${string}`;
   _rev?: string;
   updatedAt?: string;
   type: 'backsplash';
+  surface?: 'wall' | 'floor';
   name: string;
   site: string;
   spec: BsSpec;

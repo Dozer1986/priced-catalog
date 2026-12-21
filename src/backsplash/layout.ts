@@ -454,7 +454,7 @@ export function layout(spec: BsSpec, areas: BsArea[], cutouts: BsCutout[], surfa
   const minH = Math.min(MIN_H, spec.tileH / 2);
   const slivers = new Map<string, { first: Piece; more: number }>();
   for (const p of cuts) {
-    if (p.notched || (p.w >= minW && p.h >= minH)) continue;
+    if (p.notched || (p.w >= minW - EPS && p.h >= minH - EPS)) continue;
     const size = `${fmtIn(r16(p.w))} × ${fmtIn(r16(p.h))}`;
     const seen = slivers.get(size);
     if (seen) seen.more++;

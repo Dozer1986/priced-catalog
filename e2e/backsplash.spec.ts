@@ -116,6 +116,13 @@ test('tiling floor: new floor with penny tile, add cutout with angled corner, ch
   await cornerSize.press('Tab');
   await page.locator('[data-cutout="caulk"]').check();
 
+  // switching patterns swaps in a sensible size
+  const pattern = page.locator('[data-spec="pattern"]');
+  await pattern.selectOption('stacked');
+  await expect(page.locator('[data-tape="tileW"]')).toHaveValue('12');
+  await pattern.selectOption('penny');
+  await expect(page.locator('[data-tape="tileW"]')).toHaveValue('3/4');
+
   // change penny diameter
   const diameter = page.locator('[data-tape="tileW"]');
   await diameter.fill('1');

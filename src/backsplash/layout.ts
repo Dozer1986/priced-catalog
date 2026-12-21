@@ -400,7 +400,7 @@ export function layout(spec: BsSpec, areas: BsArea[], cutouts: BsCutout[], surfa
         continue;
       }
       const notched = Math.abs(w * h - parts.reduce((s, p) => s + p.w * p.h, 0)) > 1e-4;
-      const cutout = cutouts.some((c) => parts.some((p) => intersect(p, c)));
+      const cutout = cutoutPolys.some((poly) => parts.some((p) => clippedPolyArea(poly, p) > EPS));
       const full = !notched && !cutout && Math.abs(w - tileW) < FULL_TOL && Math.abs(h - tileH) < FULL_TOL;
       pieces.push({ x, y, w, h, course: k, full, notched, cutout, parts });
     }
@@ -411,7 +411,7 @@ export function layout(spec: BsSpec, areas: BsArea[], cutouts: BsCutout[], surfa
   for (const p of cuts) {
     const w = r16(p.w);
     const h = r16(p.h);
-    const note = [p.notched && 'notch at corner', p.cutout && 'cut around outlet box'].filter(Boolean).join(', ');
+    const note = [p.notched && 'notch at corner', p.cutout && (surface === 'floor' ? 'cut around fixture' : 'cut around outlet box')].filter(Boolean).join(', ');
     const key = `${w}|${h}|${note}`;
     const g = byKey.get(key) ?? { w, h, count: 0, note };
     g.count++;

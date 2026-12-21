@@ -463,8 +463,11 @@ function wire() {
   app.querySelectorAll<HTMLInputElement | HTMLSelectElement>('[data-spec]').forEach((el) => {
     el.onchange = () => {
       if (el.dataset.spec === 'pattern') {
+        const wasPenny = doc.spec.pattern === 'penny';
         doc.spec.pattern = el.value as BsSpec['pattern'];
-        if (doc.spec.pattern === 'penny' && doc.spec.sheetSqft === undefined) doc.spec.sheetSqft = 1;
+        // A tile size makes no sense as a penny diameter, or the other way round.
+        if (doc.spec.pattern === 'penny') Object.assign(doc.spec, { tileW: 0.75, tileH: 0.75, sheetSqft: doc.spec.sheetSqft ?? 1 });
+        else if (wasPenny) Object.assign(doc.spec, { tileW: 12, tileH: 12 });
         void save('spec');
         renderAll();
         return;

@@ -133,6 +133,9 @@ describe('floor & penny', () => {
     expect(withShower.pieces.length).toBeLessThan(withoutShower.pieces.length);
     expect(withShower.sqft).toBeLessThan(withoutShower.sqft);
     expect(withShower.groutCubicInches).toBeGreaterThanOrEqual(0);
+    // the tile at 36.5 .. 48.5 both ways sits in the shower's cut-off corner, clear of the 45 degree front
+    expect(withShower.pieces.find((p) => Math.abs(p.x - 36.5) < 1e-6 && Math.abs(p.y - 36.5) < 1e-6)?.full).toBe(true);
+    expect(withShower.groups.some((g) => g.note === 'cut around fixture')).toBe(true);
   });
 
   it('keeps wall layout results unchanged', () => {

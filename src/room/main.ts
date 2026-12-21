@@ -2,16 +2,13 @@ import { DEFAULT_SETTINGS, db, mergeConflictRows, removeDoc, saveDoc, subscribeS
 import type { JobDoc, QuoteDoc, RoomDoc, SettingsDoc } from '../tracker/types';
 import { getLocalDateString, nextQuoteNumber } from '../tracker/billing';
 import { alertUnhandled } from '../tracker/unhandled';
+import { registerServiceWorker } from '../tracker/serviceWorker';
 import { requestRoomDesign, requestRoomQuestions } from '../tracker/reader';
 import { buildRoomRequest } from './claude';
 import { designToQuote } from './quote';
 import { start, update } from './ui.js';
 
-if (import.meta.env.PROD && 'serviceWorker' in navigator) {
-  navigator.serviceWorker
-    .register(`${import.meta.env.BASE_URL}tracker-sw.js`, { scope: `${import.meta.env.BASE_URL}room-design.html` })
-    .catch((err) => console.error('ServiceWorker registration failed: ', err));
-}
+registerServiceWorker('room-design.html');
 
 window.addEventListener('unhandledrejection', alertUnhandled);
 

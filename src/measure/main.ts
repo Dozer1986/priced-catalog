@@ -2,13 +2,9 @@ import { db, saveDoc, removeDoc, subscribeSyncStatus, mergeConflictRows } from '
 import type { JobDoc, MeasureDoc } from '../tracker/types';
 import { start, update } from './ui.js';
 import { alertUnhandled } from '../tracker/unhandled';
+import { registerServiceWorker } from '../tracker/serviceWorker';
 
-if (import.meta.env.PROD && 'serviceWorker' in navigator) {
-  // Same worker as the tracker; this page needs its own scope to open with no signal.
-  navigator.serviceWorker
-    .register(`${import.meta.env.BASE_URL}tracker-sw.js`, { scope: `${import.meta.env.BASE_URL}handrail-measure.html` })
-    .catch((err) => console.error('ServiceWorker registration failed: ', err));
-}
+registerServiceWorker('handrail-measure.html');
 
 window.addEventListener('unhandledrejection', alertUnhandled);
 

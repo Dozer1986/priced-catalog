@@ -1,14 +1,11 @@
 import { db, mergeConflictRows, removeDoc, saveDoc, subscribeSyncStatus } from '../tracker/db';
 import type { BacksplashDoc } from '../tracker/types';
 import { alertUnhandled } from '../tracker/unhandled';
+import { registerServiceWorker } from '../tracker/serviceWorker';
 import { KERF, TRIM_STICK, cutoutPoly, fmtIn, layout, parseIn, trimHeight } from './layout';
 import type { BsArea, BsCutout, BsSpec, Layout, Rect } from './layout';
 
-if (import.meta.env.PROD && 'serviceWorker' in navigator) {
-  navigator.serviceWorker
-    .register(`${import.meta.env.BASE_URL}tracker-sw.js`, { scope: `${import.meta.env.BASE_URL}backsplash.html` })
-    .catch((err) => console.error('ServiceWorker registration failed: ', err));
-}
+registerServiceWorker('backsplash.html');
 window.addEventListener('unhandledrejection', alertUnhandled);
 
 type Field = 'name' | 'site' | 'notes' | 'surface' | 'spec' | 'look' | 'areas' | 'cutouts';

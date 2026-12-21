@@ -302,39 +302,117 @@ test('tiling floor guards: invalid sheetSqft/cornerSize rejected and round vs an
 
 test('tiling: a tap or slip only selects an area; dragging it once selected moves it', async ({ page }) => {
   page.on('dialog', (d) => d.accept(d.type() === 'prompt' ? 'Tap test' : undefined));
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(String(e)));
+
   await page.goto('/priced-catalog/backsplash.html');
   await page.getByRole('button', { name: 'New wall' }).first().click();
+  await expect(page.locator('#editor')).toContainText('Tap an area or outlet to edit it; drag a selected one to move it.');
+
   const area = page.locator('#sketch rect[data-id][fill="#00e5a0"]').last();
   const id = await area.getAttribute('data-id');
   const sel = page.locator(`#sketch rect[data-id="${id}"]`);
-  const drag = async (dy: number) => {
-    const b = (await sel.boundingBox())!;
-    await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+  const dragAt = async (loc: typeof sel, fx: number, dy: number) => {
+    const b = (await loc.boundingBox())!;
+    const x = b.x + b.width * fx;
+    const y0 = b.y + b.height / 2;
+    await page.mouse.move(x, y0);
     await page.mouse.down();
-    await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2 + dy, { steps: 5 });
+    await page.mouse.move(x, y0 + dy, { steps: 5 });
     await page.mouse.up();
   };
   const y = page.locator('#editor [data-tape="y"]');
 
-  await drag(60); // first touch with a big slip: selects only
+  // Right counter has an outlet at its center (x=84); aim at the unobstructed left quarter (fx=0.25)
+  await dragAt(sel, 0.25, 60); // first touch with a big slip: selects only
+  await expect(page.locator('#editor [data-item="label"]')).toHaveValue('Right counter');
   await expect(y).toHaveValue('0');
-  await drag(4); // selected, but a jitter under the move threshold
+  if (OUT) await page.screenshot({ path: `${OUT}/tap-select-area-unmoved.png`, fullPage: true });
+
+  await dragAt(sel, 0.25, 4); // selected, but a jitter under the move threshold
   await expect(y).toHaveValue('0');
-  await drag(60); // a deliberate drag of the selected area moves it
+
+  await dragAt(sel, 0.25, 60); // a deliberate drag of the selected area moves it
   await expect(y).not.toHaveValue('0');
+  const movedY = await y.inputValue();
+  if (OUT) await page.screenshot({ path: `${OUT}/tap-drag-area-moved.png`, fullPage: true });
 
   // a second finger during an active drag cannot clear selection, move the item, or end the drag
   const b = (await sel.boundingBox())!;
-  await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+  const px = b.x + b.width * 0.25;
+  const py = b.y + b.height / 2;
+  await page.mouse.move(px, py);
   await page.mouse.down();
-  await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2 + 40, { steps: 5 });
+  await page.mouse.move(px, py + 40, { steps: 5 });
   const midSvgY = (await sel.getAttribute('y'))!;
   await page.locator('#sketch').dispatchEvent('pointerdown', { pointerId: 2, isPrimary: false, clientX: b.x + 2, clientY: b.y + 2 });
   await page.locator('#sketch').dispatchEvent('pointermove', { pointerId: 2, isPrimary: false, clientX: b.x + 2, clientY: b.y + 120 });
   await page.locator('#sketch').dispatchEvent('pointerup', { pointerId: 2, isPrimary: false, clientX: b.x + 2, clientY: b.y + 120 });
   await expect(y).toBeVisible();
   await expect(sel).toHaveAttribute('y', midSvgY);
-  await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2 + 80, { steps: 5 });
+  await page.mouse.move(px, py + 80, { steps: 5 });
   await expect(sel).not.toHaveAttribute('y', midSvgY);
   await page.mouse.up();
+  const afterMultitouchY = await y.inputValue();
+
+  // pointercancel during an active move rolls back to the pre-drag position instead of saving
+  const b2 = (await sel.boundingBox())!;
+  const px2 = b2.x + b2.width * 0.25;
+  const py2 = b2.y + b2.height / 2;
+  const beforeCancelSvgY = (await sel.getAttribute('y'))!;
+  await page.mouse.move(px2, py2);
+  await page.mouse.down();
+  await page.mouse.move(px2, py2 + 50, { steps: 5 });
+  await expect(sel).not.toHaveAttribute('y', beforeCancelSvgY);
+  await page.locator('#sketch').dispatchEvent('pointercancel', { pointerId: 1, isPrimary: true });
+  await expect(sel).toHaveAttribute('y', beforeCancelSvgY);
+  await page.mouse.up();
+  await expect(y).toHaveValue(afterMultitouchY);
+  expect(afterMultitouchY).not.toBe(movedY);
+
+  // pointercancel during Draw area discards the in-progress box instead of adding an area
+  const areasBeforeCancel = await page.locator('#sketch rect[data-id][fill="#00e5a0"]').count();
+  await page.getByRole('button', { name: 'Draw area' }).click();
+  const sketchBox = (await page.locator('#sketch').boundingBox())!;
+  await page.mouse.move(sketchBox.x + sketchBox.width * 0.15, sketchBox.y + sketchBox.height * 0.15);
+  await page.mouse.down();
+  await page.mouse.move(sketchBox.x + sketchBox.width * 0.3, sketchBox.y + sketchBox.height * 0.3, { steps: 5 });
+  await expect(page.locator('#sketch rect[data-id][fill="#00e5a0"]')).toHaveCount(areasBeforeCancel + 1);
+  await page.locator('#sketch').dispatchEvent('pointercancel', { pointerId: 1, isPrimary: true });
+  await page.mouse.up();
+  await expect(page.locator('#sketch rect[data-id][fill="#00e5a0"]')).toHaveCount(areasBeforeCancel);
+  await page.getByRole('button', { name: 'Select / move' }).click();
+
+  // outlets follow the same tap-selects, drag-moves rule
+  const outlet = page.locator('#sketch rect[data-id][fill="#ff6b6b"]').last();
+  await dragAt(outlet, 0.5, 40);
+  await expect(page.locator('#editor [data-item="label"]')).toHaveValue('Outlet');
+  await expect(y).toHaveValue('7');
+  await dragAt(outlet, 0.5, 40);
+  await expect(y).not.toHaveValue('7');
+  const movedOutletY = await y.inputValue();
+  if (OUT) await page.screenshot({ path: `${OUT}/tap-drag-outlet-moved.png`, fullPage: true });
+
+  // moved positions survive reload
+  await page.waitForTimeout(500);
+  await page.reload();
+  await page.locator('#sketch rect[data-id][fill="#ff6b6b"]').last().click();
+  await expect(y).toHaveValue(movedOutletY);
+
+  // floor cutouts also tap-select before dragging
+  await page.getByRole('button', { name: 'New floor' }).click();
+  await expect(page.locator('#editor')).toContainText('Tap an area or cutout to edit it; drag a selected one to move it.');
+  const flange = page.locator('#sketch polygon[data-id]').first();
+  await dragAt(flange, 0.5, 40);
+  await expect(page.locator('#editor [data-item="label"]')).toHaveValue('Toilet flange');
+  await expect(y).toHaveValue('80');
+  await dragAt(flange, 0.5, 40);
+  await expect(y).not.toHaveValue('80');
+  if (OUT) await page.screenshot({ path: `${OUT}/tap-drag-floor-cutout-moved.png`, fullPage: true });
+
+  // clean up both docs
+  await page.locator('#delete').click();
+  await page.locator('#delete').click();
+  await expect(page.getByText('No tile layouts yet')).toBeVisible();
+  expect(errors).toEqual([]);
 });

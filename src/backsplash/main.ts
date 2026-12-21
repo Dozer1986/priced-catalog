@@ -553,6 +553,7 @@ function wire() {
 
 function wireSketch() {
   const wrap = document.getElementById('sketch-wrap')!;
+  wrap.ondragstart = (e) => e.preventDefault();
   const pt = (e: PointerEvent) => {
     const svg = wrap.querySelector('svg')!;
     const m = svg.getScreenCTM()!.inverse();

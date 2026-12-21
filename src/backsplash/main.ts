@@ -9,7 +9,7 @@ registerServiceWorker('backsplash.html');
 window.addEventListener('unhandledrejection', alertUnhandled);
 
 type Field = 'name' | 'site' | 'notes' | 'surface' | 'spec' | 'look' | 'areas' | 'cutouts';
-type Drag = { kind: 'new'; x0: number; y0: number; area: BsArea } | { kind: 'move'; item: Rect; dx: number; dy: number; sx: number; sy: number; x0: number; y0: number; moved: boolean };
+type Drag = { kind: 'new'; pointerId: number; x0: number; y0: number; area: BsArea } | { kind: 'move'; pointerId: number; item: Rect; dx: number; dy: number; sx: number; sy: number; x0: number; y0: number; moved: boolean };
 // Screen pixels a press must travel before it moves an already-selected item: a tap only ever selects.
 const MOVE_PX = 10;
 
@@ -560,7 +560,7 @@ function wireSketch() {
     return { x: snap(p.x), y: snap(-p.y) };
   };
   wrap.onpointerdown = (e) => {
-    if (!cur) return;
+    if (!cur || !e.isPrimary || drag) return;
     const p = pt(e);
     const id = (e.target as Element).getAttribute('data-id');
     if (mode === 'outlet') {
@@ -572,12 +572,12 @@ function wireSketch() {
       void save('cutouts');
     } else if (mode === 'area') {
       const area: BsArea = { id: uid(), label: 'Area', x: p.x, y: p.y, w: 0, h: 0, trim: { left: false, right: false, top: false, bottom: false } };
-      drag = { kind: 'new', x0: p.x, y0: p.y, area };
+      drag = { kind: 'new', pointerId: e.pointerId, x0: p.x, y0: p.y, area };
     } else {
       const it = items().find((i) => i.id === id);
       const wasSelected = !!it && it.id === selected;
       selected = it?.id ?? '';
-      if (it && wasSelected) drag = { kind: 'move', item: it, dx: p.x - it.x, dy: p.y - it.y, sx: e.clientX, sy: e.clientY, x0: it.x, y0: it.y, moved: false };
+      if (it && wasSelected) drag = { kind: 'move', pointerId: e.pointerId, item: it, dx: p.x - it.x, dy: p.y - it.y, sx: e.clientX, sy: e.clientY, x0: it.x, y0: it.y, moved: false };
     }
     if (drag) {
       frozenBox = bounds(12);
@@ -587,7 +587,7 @@ function wireSketch() {
     refresh();
   };
   wrap.onpointermove = (e) => {
-    if (!drag) return;
+    if (!drag || e.pointerId !== drag.pointerId) return;
     const p = pt(e);
     if (drag.kind === 'new') Object.assign(drag.area, { x: Math.min(p.x, drag.x0), y: Math.min(p.y, drag.y0), w: Math.abs(p.x - drag.x0), h: Math.abs(p.y - drag.y0) });
     else {
@@ -598,11 +598,11 @@ function wireSketch() {
     refresh();
   };
   wrap.onpointerup = wrap.onpointercancel = (e) => {
-    if (!drag || !cur) return;
+    if (!drag || !cur || e.pointerId !== drag.pointerId) return;
     const done = drag;
     drag = null;
     frozenBox = null;
-    if (done.kind === 'new' && done.area.w >= 1 && done.area.h >= 1) {
+    if (e.type !== 'pointercancel' && done.kind === 'new' && done.area.w >= 1 && done.area.h >= 1) {
       cur.areas.push(done.area);
       selected = done.area.id;
       void save('areas');

@@ -317,9 +317,24 @@ test('tiling: a tap or slip only selects an area; dragging it once selected move
   const y = page.locator('#editor [data-tape="y"]');
 
   await drag(60); // first touch with a big slip: selects only
-  const start = await y.inputValue();
+  await expect(y).toHaveValue('0');
   await drag(4); // selected, but a jitter under the move threshold
-  await expect(y).toHaveValue(start);
+  await expect(y).toHaveValue('0');
   await drag(60); // a deliberate drag of the selected area moves it
-  await expect(y).not.toHaveValue(start);
+  await expect(y).not.toHaveValue('0');
+
+  // a second finger during an active drag cannot clear selection, move the item, or end the drag
+  const b = (await sel.boundingBox())!;
+  await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2 + 40, { steps: 5 });
+  const midSvgY = (await sel.getAttribute('y'))!;
+  await page.locator('#sketch').dispatchEvent('pointerdown', { pointerId: 2, isPrimary: false, clientX: b.x + 2, clientY: b.y + 2 });
+  await page.locator('#sketch').dispatchEvent('pointermove', { pointerId: 2, isPrimary: false, clientX: b.x + 2, clientY: b.y + 120 });
+  await page.locator('#sketch').dispatchEvent('pointerup', { pointerId: 2, isPrimary: false, clientX: b.x + 2, clientY: b.y + 120 });
+  await expect(y).toBeVisible();
+  await expect(sel).toHaveAttribute('y', midSvgY);
+  await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2 + 80, { steps: 5 });
+  await expect(sel).not.toHaveAttribute('y', midSvgY);
+  await page.mouse.up();
 });

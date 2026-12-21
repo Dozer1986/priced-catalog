@@ -102,7 +102,7 @@ export function Header({ currentPath, syncStatus }: HeaderProps) {
               href="backsplash.html"
               className="rounded px-2.5 py-1 text-sm font-medium text-ink-2 transition-colors hover:text-ink"
             >
-              Backsplash
+              Tiling
             </a>
             <a
               href="#/settings"

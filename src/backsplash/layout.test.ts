@@ -1,5 +1,5 @@
-import { fmtIn, layout, outlineLength, pack, parseIn, tileRegion, trimHeight } from './layout';
-import type { BsArea, BsSpec } from './layout';
+import { clippedPolyArea, cutoutPoly, fmtIn, layout, outlineLength, pack, parseIn, tileRegion, trimHeight } from './layout';
+import type { BsArea, BsCutout, BsSpec } from './layout';
 
 const noTrim = { left: false, right: false, top: false, bottom: false };
 const spec: BsSpec = { tileW: 6, tileH: 2.5, thickness: 0.3125, joint: 0.1875, pattern: 'running', anchorX: 0.1875, wastePct: 10 };
@@ -68,4 +68,80 @@ it('measures the outline of joined areas', () => {
 it('picks the trim height that covers tile plus thin-set', () => {
   expect(trimHeight(0.3125)).toBe('3/8" (10 mm)');
   expect(trimHeight(0.25)).toBe('5/16" (8 mm)');
+});
+
+describe('floor & penny', () => {
+  const shower: BsCutout = {
+    id: 'shower',
+    label: 'Shower',
+    x: 0,
+    y: 0,
+    w: 41.92,
+    h: 41.92,
+    corner: { at: 'tr', size: 21.92 },
+    caulk: true,
+  };
+  const flange: BsCutout = { id: 'flange', label: 'Flange', x: 50, y: 60, w: 5, h: 5, round: true };
+
+  it('computes net area, penny sheets, shower caulk, backer, and thin-set on a floor', () => {
+    const pennySpec: BsSpec = {
+      tileW: 0.75,
+      tileH: 0.75,
+      thickness: 0.25,
+      joint: 0.125,
+      pattern: 'penny',
+      anchorX: 0,
+      wastePct: 15,
+      sheetSqft: 1,
+    };
+    const l = layout(pennySpec, [area(0, 0, 80, 80)], [shower, flange], 'floor');
+
+    // Region is pulled in 1/8" on every outer wall: (80 - 2 * 0.125)^2 = 79.75^2 = 6360.0625 in^2.
+    // Shower spans [0.125, 41.92] x [0.125, 41.92] inside region (41.795^2), minus the 21.92x21.92/2 tr corner triangle.
+    // Round 5" flange is a 48-gon with r = 2.5: 48 * 0.5 * 2.5^2 * sin(2*pi/48) = 150 * sin(pi/24).
+    const regionIn2 = 79.75 * 79.75;
+    const showerIn2 = 41.795 * 41.795 - (21.92 * 21.92) / 2;
+    const flangeIn2 = 150 * Math.sin(Math.PI / 24);
+    const expectedNet = regionIn2 - showerIn2 - flangeIn2;
+
+    expect(l.pieces).toEqual([]);
+    expect(l.groups).toEqual([]);
+    expect(l.tilesUsed).toBe(0);
+    expect(l.tilesToBuy).toBe(0);
+    expect(l.sqft).toBeCloseTo(expectedNet / 144, 6);
+    expect(l.sheetsUsed).toBe(Math.ceil(expectedNet / 144));
+    expect(l.sheetsToBuy).toBe(Math.ceil((expectedNet * 1.15) / 144));
+    expect(Math.abs(l.caulkInches - 71)).toBeLessThan(0.5);
+    expect(l.backerSheets).toBe(Math.ceil(((expectedNet / 144) * 1.1) / 15));
+    expect(l.thinsetBags).toBe(Math.ceil(expectedNet / 144 / 50 + expectedNet / 144 / 80));
+    expect(cutoutPoly(flange)).toHaveLength(48);
+    expect(clippedPolyArea(cutoutPoly(shower), l.region[0]!)).toBeCloseTo(showerIn2, 6);
+  });
+
+  it('drops stacked 12x12 tiles inside the shower cutout and uses net area', () => {
+    const stackedSpec: BsSpec = {
+      tileW: 12,
+      tileH: 12,
+      thickness: 0.25,
+      joint: 0.125,
+      pattern: 'stacked',
+      anchorX: 0.125,
+      wastePct: 15,
+    };
+    const withoutShower = layout(stackedSpec, [area(0, 0, 80, 80)], [], 'floor');
+    const withShower = layout(stackedSpec, [area(0, 0, 80, 80)], [shower], 'floor');
+    expect(withShower.pieces.length).toBeLessThan(withoutShower.pieces.length);
+    expect(withShower.sqft).toBeLessThan(withoutShower.sqft);
+    expect(withShower.groutCubicInches).toBeGreaterThanOrEqual(0);
+  });
+
+  it('keeps wall layout results unchanged', () => {
+    const wall = layout(spec, [area(0, 0, 36, 18)], [{ id: 'o', label: '', x: 10, y: 8, w: 2.25, h: 3.75 }]);
+    expect(wall.sheetsUsed).toBe(0);
+    expect(wall.sheetsToBuy).toBe(0);
+    expect(wall.backerSheets).toBe(0);
+    expect(wall.thinsetBags).toBe(0);
+    expect(wall.sqft).toBeCloseTo(((36 - 2 * spec.joint) * (18 - 2 * spec.joint)) / 144, 6);
+    expect(wall.caulkInches).toBeCloseTo(2 * (36 + 18), 6);
+  });
 });

@@ -8,11 +8,11 @@ test('backsplash: new layout from the tracker, edit it, draw an area and outlet,
   page.on('pageerror', (e) => errors.push(String(e)));
 
   await page.goto('/priced-catalog/tracker.html');
-  await page.getByRole('link', { name: 'Backsplash' }).click();
-  await expect(page).toHaveTitle(/Backsplash/);
-  await expect(page.getByText('No backsplash yet')).toBeVisible();
+  await page.getByRole('link', { name: 'Tiling' }).click();
+  await expect(page).toHaveTitle(/Tiling/);
+  await expect(page.getByText('No tile layouts yet')).toBeVisible();
 
-  await page.getByRole('button', { name: 'New backsplash' }).first().click();
+  await page.getByRole('button', { name: 'New wall' }).first().click();
   await expect(page.locator('#final')).toBeVisible();
   await expect(page.locator('#cuts')).toContainText(/buy \d+ tiles/);
   // template: 3 areas + 2 outlets
@@ -79,6 +79,72 @@ test('backsplash: new layout from the tracker, edit it, draw an area and outlet,
 
   // delete
   await page.locator('#delete').click();
-  await expect(page.getByText('No backsplash yet')).toBeVisible();
+  await expect(page.getByText('No tile layouts yet')).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test('tiling floor: new floor with penny tile, add cutout with angled corner, change diameter, save PNG, survive reload', async ({ page }) => {
+  page.on('dialog', (d) => d.accept(d.type() === 'prompt' ? 'Bathroom floor test' : undefined));
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(String(e)));
+
+  await page.goto('/priced-catalog/tracker.html');
+  await page.getByRole('link', { name: 'Tiling' }).click();
+  await expect(page).toHaveTitle(/Tiling/);
+  await expect(page.getByText('No tile layouts yet')).toBeVisible();
+
+  await page.getByRole('button', { name: 'New floor' }).first().click();
+  await expect(page.locator('#final')).toBeVisible();
+  await expect(page.locator('#cuts')).toContainText(/buy \d+ sheets/);
+  await expect(page.locator('#sketch polygon[data-id]')).toHaveCount(1);
+  if (OUT) await page.screenshot({ path: `${OUT}/floor-template.png`, fullPage: true });
+
+  const buySheets = async () => Number(/buy (\d+) sheets/.exec((await page.locator('#cuts').textContent()) ?? '')?.[1]);
+  const initialSheets = await buySheets();
+  expect(initialSheets).toBeGreaterThan(20);
+
+  // add a cutout and set an angled corner
+  await page.getByRole('button', { name: 'Place cutout' }).click();
+  const box = (await page.locator('#sketch').boundingBox())!;
+  await page.mouse.click(box.x + box.width * 0.5, box.y + box.height * 0.5);
+  await expect(page.locator('#sketch polygon[data-id]')).toHaveCount(2);
+
+  await page.locator('[data-cutout="cornerAt"]').selectOption('tr');
+  const cornerSize = page.locator('#editor [data-tape="cornerSize"]');
+  await expect(cornerSize).toBeVisible();
+  await cornerSize.fill('2');
+  await cornerSize.press('Tab');
+  await page.locator('[data-cutout="caulk"]').check();
+
+  // change penny diameter
+  const diameter = page.locator('[data-tape="tileW"]');
+  await diameter.fill('1');
+  await diameter.press('Tab');
+
+  // PNG download
+  const [dl] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Save picture (PNG)' }).click()]);
+  expect(dl.suggestedFilename()).toBe('Bathroom floor test.png');
+  if (OUT) {
+    await dl.saveAs(`${OUT}/floor-download.png`);
+    await page.screenshot({ path: `${OUT}/floor-edited.png`, fullPage: true });
+  }
+
+  // survive reload
+  await page.waitForTimeout(500);
+  await page.reload();
+  await expect(page.locator('#sketch polygon[data-id]')).toHaveCount(2);
+  await expect(page.locator('[data-tape="tileW"]')).toHaveValue('1');
+  await expect(page.locator('#docs option')).toHaveText(/Bathroom floor test/);
+
+  // re-select the added cutout to confirm angled corner survived reload
+  const secondCutout = page.locator('#sketch polygon[data-id]').nth(1);
+  await secondCutout.click();
+  await expect(page.locator('[data-cutout="cornerAt"]')).toHaveValue('tr');
+  await expect(page.locator('#editor [data-tape="cornerSize"]')).toHaveValue('2');
+  await expect(page.locator('[data-cutout="caulk"]')).toBeChecked();
+
+  // delete
+  await page.locator('#delete').click();
+  await expect(page.getByText('No tile layouts yet')).toBeVisible();
   expect(errors).toEqual([]);
 });

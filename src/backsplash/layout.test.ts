@@ -132,10 +132,43 @@ describe('floor & penny', () => {
     const withShower = layout(stackedSpec, [area(0, 0, 80, 80)], [shower], 'floor');
     expect(withShower.pieces.length).toBeLessThan(withoutShower.pieces.length);
     expect(withShower.sqft).toBeLessThan(withoutShower.sqft);
-    expect(withShower.groutCubicInches).toBeGreaterThanOrEqual(0);
+    expect(withShower.groutCubicInches).toBeGreaterThan(20);
+    expect(withShower.groutGallons).toBe(1);
     // the tile at 36.5 .. 48.5 both ways sits in the shower's cut-off corner, clear of the 45 degree front
     expect(withShower.pieces.find((p) => Math.abs(p.x - 36.5) < 1e-6 && Math.abs(p.y - 36.5) < 1e-6)?.full).toBe(true);
     expect(withShower.groups.some((g) => g.note === 'cut around fixture')).toBe(true);
+  });
+
+  it('subtracts floor cutouts from sqft, materials, and tileArea even when no whole tile is dropped', () => {
+    const stackedSpec: BsSpec = {
+      tileW: 12,
+      tileH: 12,
+      thickness: 0.25,
+      joint: 0.125,
+      pattern: 'stacked',
+      anchorX: 0.125,
+      wastePct: 15,
+    };
+    const innerFlange: BsCutout = { id: 'flange', label: 'Flange', x: 50, y: 50, w: 5, h: 5, round: true };
+    const withFlange = layout(stackedSpec, [area(0, 0, 80, 80)], [innerFlange], 'floor');
+    const regionIn2 = 79.75 * 79.75;
+    const flangeIn2 = 150 * Math.sin(Math.PI / 24);
+    const expectedNet = regionIn2 - flangeIn2;
+    const expectedGroutIn2 = regionIn2 - 79 * 79;
+
+    expect(withFlange.sqft).toBeCloseTo(expectedNet / 144, 6);
+    expect(withFlange.groutCubicInches).toBeCloseTo(expectedGroutIn2 * 0.25 * 1.2, 6);
+
+    const bigTileSpec: BsSpec = { ...stackedSpec, tileW: 24, tileH: 24 };
+    const vanity: BsCutout = { id: 'vanity', label: 'Vanity', x: 0, y: 0, w: 22, h: 48 };
+    const bath = layout(bigTileSpec, [area(0, 0, 60, 76)], [vanity], 'floor');
+    const bathRegionIn2 = (60 - 0.25) * (76 - 0.25);
+    const vanityIn2 = (22 - 0.125) * (48 - 0.125);
+    const bathNetSqft = (bathRegionIn2 - vanityIn2) / 144;
+
+    expect(bath.sqft).toBeCloseTo(bathNetSqft, 6);
+    expect(bath.backerSheets).toBe(Math.ceil((bathNetSqft * 1.1) / 15));
+    expect(bath.thinsetBags).toBe(Math.ceil(bathNetSqft / 50 + bathNetSqft / 80));
   });
 
   it('keeps wall layout results unchanged', () => {

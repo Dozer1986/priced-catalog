@@ -430,8 +430,22 @@ export function layout(spec: BsSpec, areas: BsArea[], cutouts: BsCutout[], surfa
   const fullTiles = pieces.length - cuts.length;
   const tilesUsed = fullTiles + tilesForCuts;
 
-  const area = dropped ? netRegionArea() : regionArea;
-  const tileArea = pieces.reduce((s, p) => s + p.parts.reduce((t, q) => t + q.w * q.h, 0), 0);
+  const subtractCutouts = surface === 'floor' || dropped;
+  const area = subtractCutouts ? netRegionArea() : regionArea;
+  const tileArea = pieces.reduce(
+    (s, p) =>
+      s +
+      p.parts.reduce(
+        (t, q) =>
+          t +
+          Math.max(
+            0,
+            q.w * q.h - (subtractCutouts ? cutoutPolys.reduce((cs, poly) => cs + clippedPolyArea(poly, q), 0) : 0),
+          ),
+        0,
+      ),
+    0,
+  );
   const groutCubicInches = Math.max(0, area - tileArea) * spec.thickness * 1.2;
   const sqft = area / 144;
 
@@ -455,7 +469,7 @@ export function layout(spec: BsSpec, areas: BsArea[], cutouts: BsCutout[], surfa
     caulkInches,
     caulkTubes,
     groutCubicInches,
-    groutGallons: groutCubicInches ? Math.ceil(groutCubicInches / GALLON_IN3) : 0,
+    groutGallons: groutCubicInches > EPS ? Math.ceil(groutCubicInches / GALLON_IN3) : 0,
     ...floorMaterials(sqft),
     warnings,
   };

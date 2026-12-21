@@ -51,6 +51,7 @@ test('measure: enter a flight on the phone, get checks and a cut list, survive a
   await expect(page.getByText(/Slope 15\.8°/)).toBeVisible();
 
   // Saved in the app's database, not just on screen
+  await expect(page.getByText('Sync not set up')).toBeVisible();
   await page.reload();
   await page.getByRole('button', { name: '2 Enter' }).click();
   await expect(page.locator('select#proj')).toContainText('Cottage test');
@@ -90,6 +91,7 @@ test('measure: a job saved by the old localStorage-only page shows up once', asy
   await expect(page.locator('select#proj option')).toHaveText(['Old phone job']);
   await expect(page.getByText(/Slope 15\.8°/)).toBeVisible();
 
+  await expect(page.getByText('Sync not set up')).toBeVisible();
   await page.reload();
   await expect(page.locator('select#proj option')).toHaveText(['Old phone job']);
 });

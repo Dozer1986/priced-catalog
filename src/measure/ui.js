@@ -2,8 +2,9 @@
 // Geometry lives in src/tracker/measure.ts; this file only draws and edits. Types: ./ui.d.ts.
 import { parseLen, fmt, computeFlight, settings as toSettings, DEFAULT_SETTINGS } from '../tracker/measure';
 
-let store, docs = [], jobs = [], tab = 'guide', pending = false;
+let store, docs = [], jobs = [], tab = 'guide', pending = false, syncText = '';
 let saving = 0, stale = false, queue = Promise.resolve(); // saves waiting; a reload arrived during one
+const renderSync = () => { const el = document.getElementById('sync'); if (el) el.textContent = saving ? 'Saving…' : syncText; };
 let curId = localStorage.getItem('measure-cur') || '';
 const P = () => docs.find(d => d._id === curId);
 const settings = p => toSettings(p.settings);
@@ -25,8 +26,12 @@ function edit(fn, full = true) {
  */
 function track(job) {
   saving++;
+  renderSync();
   queue = queue.then(job).catch(err => alert('Not saved: ' + err.message))
-    .finally(() => { if (--saving === 0 && stale) { stale = false; store.refresh(); } });
+    .finally(() => {
+      if (--saving === 0 && stale) { stale = false; store.refresh(); }
+      renderSync();
+    });
 }
 function create(fields) {
   const doc = { name: 'New handrail job', site: '', date: today(), jobId: '', width: '', inset: '', notes: '', flights: [],
@@ -244,7 +249,7 @@ export function start(s) {
   document.addEventListener('focusout', () => setTimeout(() => {
     if (pending && !document.activeElement?.matches('input, select')) render();
   }));
-  s.onSyncStatus(t => { document.getElementById('sync').textContent = t; });
+  s.onSyncStatus(t => { syncText = t; renderSync(); });
   importOldJobs();
 }
 

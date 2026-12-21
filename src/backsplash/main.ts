@@ -9,7 +9,9 @@ registerServiceWorker('backsplash.html');
 window.addEventListener('unhandledrejection', alertUnhandled);
 
 type Field = 'name' | 'site' | 'notes' | 'surface' | 'spec' | 'look' | 'areas' | 'cutouts';
-type Drag = { kind: 'new'; x0: number; y0: number; area: BsArea } | { kind: 'move'; item: Rect; dx: number; dy: number };
+type Drag = { kind: 'new'; x0: number; y0: number; area: BsArea } | { kind: 'move'; item: Rect; dx: number; dy: number; sx: number; sy: number; x0: number; y0: number; moved: boolean };
+// Screen pixels a press must travel before it moves an already-selected item: a tap only ever selects.
+const MOVE_PX = 10;
 
 const app = document.getElementById('app')!;
 const picker = document.getElementById('docs') as HTMLSelectElement;
@@ -292,7 +294,7 @@ function editor(): string {
   const floor = isFloor();
   const it = items().find((i) => i.id === selected);
   if (!it) {
-    return `<p class="muted">Tap an area or ${floor ? 'cutout' : 'outlet'} to edit it. Draw area: drag a box. Lengths take 36, 36.5 or 36-1/2.</p>`;
+    return `<p class="muted">Tap an area or ${floor ? 'cutout' : 'outlet'} to edit it; drag a selected one to move it. Draw area: drag a box. Lengths take 36, 36.5 or 36-1/2.</p>`;
   }
   const area = 'trim' in it ? it : null;
   const cutout = area ? null : (it as BsCutout);
@@ -573,8 +575,9 @@ function wireSketch() {
       drag = { kind: 'new', x0: p.x, y0: p.y, area };
     } else {
       const it = items().find((i) => i.id === id);
+      const wasSelected = !!it && it.id === selected;
       selected = it?.id ?? '';
-      if (it) drag = { kind: 'move', item: it, dx: p.x - it.x, dy: p.y - it.y };
+      if (it && wasSelected) drag = { kind: 'move', item: it, dx: p.x - it.x, dy: p.y - it.y, sx: e.clientX, sy: e.clientY, x0: it.x, y0: it.y, moved: false };
     }
     if (drag) {
       frozenBox = bounds(12);
@@ -587,10 +590,14 @@ function wireSketch() {
     if (!drag) return;
     const p = pt(e);
     if (drag.kind === 'new') Object.assign(drag.area, { x: Math.min(p.x, drag.x0), y: Math.min(p.y, drag.y0), w: Math.abs(p.x - drag.x0), h: Math.abs(p.y - drag.y0) });
-    else Object.assign(drag.item, { x: p.x - drag.dx, y: p.y - drag.dy });
+    else {
+      if (!drag.moved && Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) < MOVE_PX) return;
+      drag.moved = true;
+      Object.assign(drag.item, { x: p.x - drag.dx, y: p.y - drag.dy });
+    }
     refresh();
   };
-  wrap.onpointerup = wrap.onpointercancel = () => {
+  wrap.onpointerup = wrap.onpointercancel = (e) => {
     if (!drag || !cur) return;
     const done = drag;
     drag = null;
@@ -599,7 +606,11 @@ function wireSketch() {
       cur.areas.push(done.area);
       selected = done.area.id;
       void save('areas');
-    } else if (done.kind === 'move') void save('trim' in done.item ? 'areas' : 'cutouts');
+    } else if (done.kind === 'move' && done.moved) {
+      // a cancelled gesture (scroll, call) puts the item back instead of saving a half-drag
+      if (e.type === 'pointercancel') Object.assign(done.item, { x: done.x0, y: done.y0 });
+      else void save('trim' in done.item ? 'areas' : 'cutouts');
+    }
     rerenderEditor();
     refresh();
   };

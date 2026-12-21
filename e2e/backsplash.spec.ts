@@ -299,3 +299,27 @@ test('tiling floor guards: invalid sheetSqft/cornerSize rejected and round vs an
   await expect(page.getByText('No tile layouts yet')).toBeVisible();
   expect(errors).toEqual([]);
 });
+
+test('tiling: a tap or slip only selects an area; dragging it once selected moves it', async ({ page }) => {
+  page.on('dialog', (d) => d.accept(d.type() === 'prompt' ? 'Tap test' : undefined));
+  await page.goto('/priced-catalog/backsplash.html');
+  await page.getByRole('button', { name: 'New wall' }).first().click();
+  const area = page.locator('#sketch rect[data-id][fill="#00e5a0"]').last();
+  const id = await area.getAttribute('data-id');
+  const sel = page.locator(`#sketch rect[data-id="${id}"]`);
+  const drag = async (dy: number) => {
+    const b = (await sel.boundingBox())!;
+    await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2 + dy, { steps: 5 });
+    await page.mouse.up();
+  };
+  const y = page.locator('#editor [data-tape="y"]');
+
+  await drag(60); // first touch with a big slip: selects only
+  const start = await y.inputValue();
+  await drag(4); // selected, but a jitter under the move threshold
+  await expect(y).toHaveValue(start);
+  await drag(60); // a deliberate drag of the selected area moves it
+  await expect(y).not.toHaveValue(start);
+});

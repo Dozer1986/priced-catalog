@@ -6,10 +6,17 @@ Every 5 minutes: publishes the ledger's Projects, Categories and "Paid with" val
 files the photo under `Receipts/<year>/`, sets `importedAt`, `ledgerRows`, `photoName` on the receipt and removes
 its attached photo, so phones don't keep a copy (they compact once a day after a clean sync).
 
-It edits the ledger in place with LibreOffice (so receipt links stay relative), after copying it to
-`.KAMOTec Expenses.ods.bak-<time>` (newest 5 kept). It saves only if the file's mtime and lock are unchanged
-and every new row's Total and the Summary total check out; a receipt that fails the check (usually a project
-missing from the Lists sheet) is left out and logged, and the others still go in.
+It writes the new ledger next to the old one with LibreOffice (same folder, so receipt links stay relative), files
+the photos, copies the old ledger to `.KAMOTec Expenses.ods.bak-<time>` (newest 5 kept), and swaps the new one in as
+the last step. If the ledger, its lock or one of the receipts changed during the run, it takes its files away again
+and the next run starts over. It saves only if every new row's Total and the Summary total check out; a receipt that
+fails the check (usually a project missing from the Lists sheet) or can't be read (no quantity, a date that doesn't
+exist) is left out and logged, and the others still go in. A receipt with offline edits that no device has merged yet
+waits.
+
+The ledger names the receipts of the last import, with their rows, in a custom property (File > Properties > Custom
+Properties, `KAMO Services last import`). It is saved with the rows, so when a run dies before it marked the receipts
+in CouchDB, the next one marks them instead of adding them again.
 
 It logs in to CouchDB as `kamo-importer`, a member of `kamotec-time` only (no other database, no admin).
 Its login is `/root/.config/kamo-services/importer-couch.env` (`COUCHDB_USER=`/`COUCHDB_PASSWORD=`, mode 600).
@@ -25,6 +32,8 @@ One-time setup on CT100 (the unit copies the two root-only credentials into a 07
 
 Before each run the unit also runs `setfacl` to give `u:62100` `rwX` on the whole `KAMOTec` folder (plus the
 default ACL on directories): the modes Syncthing sets on what it syncs would otherwise mask that access out.
+A run that hangs is stopped after 10 minutes. `--init` is what makes that end the container as well; without it the
+container keeps running and its name blocks every later run.
 
 Tests (a copy of the ledger, a throwaway `kamotec-test-*` database, a fake Syncthing):
 

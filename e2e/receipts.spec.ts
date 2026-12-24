@@ -175,7 +175,13 @@ test('receipts: every line needs a project, and the list shows a receipt that is
   await save.click();
   await expect(page.getByText('Waiting for ledger')).toBeVisible();
 
-  // The ledger drops a project after the save: the importer now refuses this receipt, so the list has to say so
+  // Days later it still waits, then the ledger drops a project: the importer refuses it from there on, so the list says so
+  await page.evaluate(async (url) => {
+    const { db } = await import(url);
+    const { rows } = await db.allDocs({ include_docs: true, startkey: 'receipt:', endkey: 'receipt:￰' });
+    await db.put({ ...rows[0].doc, createdAt: '2026-01-05T12:00:00.000Z' });
+  }, dbModule);
+  await expect(page.getByText('Waiting for ledger since 2026-01-05')).toBeVisible();
   await page.evaluate(async (url) => {
     const { db } = await import(url);
     await db.put({ ...(await db.get('lists')), projects: ['Smith'] });

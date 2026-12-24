@@ -486,7 +486,7 @@ test('tracker: Create invoice on an accepted quote carries its summary and mater
   await expect(page.getByRole('link', { name: 'Create another invoice' })).toBeVisible();
 });
 
-test('tracker: a used invoice number is refused, and an offline twin can be renumbered', async ({ page }) => {
+test('tracker: a used invoice number is refused, and an offline twin can be renumbered and deleted', async ({ page }) => {
   await page.clock.install({ time: new Date('2026-06-01T10:00:00') });
   await newJobWithHour(page, 'Gutter clean');
   await page.getByRole('link', { name: 'Create invoice' }).click();
@@ -506,8 +506,29 @@ test('tracker: a used invoice number is refused, and an offline twin can be renu
     const twin = { ...(rows[0]!.doc as Record<string, unknown>), _id: `invoice:${crypto.randomUUID()}`, _rev: undefined };
     await db.put(twin as never);
   });
-  await expect(page.getByRole('alert')).toContainText('Another invoice also has number INV-2026-004');
+  await expect(page.getByRole('alert').first()).toContainText('Another invoice also has number INV-2026-004');
   await page.getByRole('button', { name: 'Renumber' }).click();
   await expect(page.getByText('Invoice · INV-2026-005')).toBeVisible();
+
+  // A new number doesn't undo the double billing: both still ask for the same hour, wherever he looks
+  await expect(page.getByRole('alert')).toHaveText(/Billed twice: INV-2026-004 also has 2026-06-01 First hour/);
+  await page.getByRole('link', { name: '← Back to job' }).click();
+  const hour = page.getByRole('row', { name: /First hour/ });
+  await expect(hour).toContainText('On INV-2026-004');
+  await expect(hour).toContainText('On INV-2026-005');
+  await page.getByRole('link', { name: 'Invoices', exact: true }).click();
+  await expect(page.getByText('Needs a look')).toHaveCount(2);
+
+  // Deleting one leaves the hour billed by the other
+  await page.getByRole('link', { name: 'INV-2026-005' }).click();
+  page.once('dialog', (dialog) => dialog.accept());
+  await page.getByRole('button', { name: 'Delete invoice' }).click();
+  await expect(page.getByRole('heading', { name: 'Invoices' })).toBeVisible();
+  await expect(page.getByText('Needs a look')).toHaveCount(0);
+  await page.getByRole('link', { name: 'INV-2026-004' }).click();
   await expect(page.getByRole('alert')).toHaveCount(0);
+  await page.getByRole('link', { name: '← Back to job' }).click();
+  await expect(hour).toContainText('Locked');
+  await page.getByRole('link', { name: 'Create invoice' }).click();
+  await expect(page.getByText('No un-invoiced time entries available')).toBeVisible();
 });

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import type { InvoiceDoc, InvoiceTotals, ReceiptDoc, ReceiptLine } from './types';
+import type { EntryDoc, InvoiceDoc, InvoiceTotals, ReceiptDoc, ReceiptLine } from './types';
 import {
   billableHours,
   parseHours,
@@ -14,6 +14,8 @@ import {
   toEditableItems,
   toLineItems,
   unbilledReceiptLines,
+  invoiceProblems,
+  invoicesBilling,
 } from './billing';
 
 const receiptLine = (billable = true): ReceiptLine => ({
@@ -50,7 +52,46 @@ const invoiceWithReceiptLine = (receiptLineRef: string): InvoiceDoc => ({
   items: [{ kind: 'materials', description: 'Screws', qty: 2, unitPriceCents: 1250, receiptLine: receiptLineRef }],
 } as InvoiceDoc);
 
+// Two devices, both offline, bill hours of the same job; `a` also has a receipt line that `b` bills again.
+const labor = (id: string, hours: number) => ({ entryId: `entry:${id}`, date: '2026-06-01', task: `Task ${id}`, hours });
+const invoice = (id: string, rows: InvoiceDoc['labor'], extra: Partial<InvoiceDoc> = {}) =>
+  ({ _id: `invoice:${id}`, number: `INV-${id}`, labor: rows, items: [], ...extra }) as unknown as InvoiceDoc;
+const entry = (id: string, minutes: number) => ({ _id: `entry:${id}`, minutes }) as EntryDoc;
+
 describe('billing pure functions', () => {
+  describe('invoiceProblems', () => {
+    const screws = invoiceWithReceiptLine('receipt:one#0').items;
+    const a = invoice('a', [labor('1', 2.5), labor('2', 1)], { items: screws });
+    const b = invoice('b', [labor('1', 2.5)], { items: screws });
+    const c = invoice('c', [labor('3', 1)]);
+    const entries = [entry('1', 150), entry('2', 60), entry('3', 60)];
+
+    it('names the hours and receipt lines two invoices both bill, on each of the two', () => {
+      expect(invoicesBilling('entry:1', [a, b, c])).toEqual([a, b]);
+      expect(invoiceProblems(a, [a, b, c], entries)).toEqual([
+        'Billed twice: INV-b also has 2026-06-01 Task 1, Screws. Keep one of the two invoices and delete the other.',
+      ]);
+      expect(invoiceProblems(b, [a, b, c], entries)[0]).toContain('INV-a also has 2026-06-01 Task 1, Screws');
+      expect(invoiceProblems(c, [a, b, c], entries)).toEqual([]);
+
+      const zero = invoice('z', [labor('3', 0)], { paidDate: '2026-06-02' });
+      expect(invoiceProblems(c, [c, zero], entries)).toEqual([]);
+      expect(invoiceProblems(zero, [c, zero], entries)).toEqual([]);
+    });
+
+    it('finds nothing once one of the two is deleted, and the hours are still billed', () => {
+      expect(invoiceProblems(a, [a, c], entries)).toEqual([]);
+      expect(invoicesBilling('entry:1', [a, c])).toEqual([a]);
+    });
+
+    it('says when the hours changed after billing, until the invoice is paid', () => {
+      const edited = [entry('1', 240), entry('2', 60)];
+      expect(invoiceProblems(a, [a], edited)).toEqual([expect.stringContaining('2026-06-01 Task 1 is 4 hrs now but 2.5 here')]);
+      expect(invoiceProblems({ ...a, paidDate: '2026-06-02' }, [a], edited)).toEqual([]);
+      expect(invoiceProblems(a, [a], [])).toEqual([]); // the entry was deleted: nothing to compare
+    });
+  });
+
   describe('toEditableItems', () => {
     it('turns saved lines into form rows that save back unchanged', () => {
       const items = [

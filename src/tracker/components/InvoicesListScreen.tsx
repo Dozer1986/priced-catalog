@@ -1,11 +1,12 @@
-import type { InvoiceDoc } from '../types';
-import { formatMoney, unpaidCents } from '../billing';
+import type { EntryDoc, InvoiceDoc } from '../types';
+import { formatMoney, invoiceProblems, unpaidCents } from '../billing';
 
 interface InvoicesListScreenProps {
   invoices: InvoiceDoc[];
+  entries: EntryDoc[];
 }
 
-export function InvoicesListScreen({ invoices }: InvoicesListScreenProps) {
+export function InvoicesListScreen({ invoices, entries }: InvoicesListScreenProps) {
   const sortedInvoices = [...invoices].sort((a, b) => {
     return b.date.localeCompare(a.date) || b.number.localeCompare(a.number);
   });
@@ -57,6 +58,7 @@ export function InvoicesListScreen({ invoices }: InvoicesListScreenProps) {
                     <a href={`#/invoice/${inv._id}`} className="hover:underline">
                       {inv.number}
                     </a>
+                    {invoiceProblems(inv, invoices, entries).length > 0 && <span className="block text-xs text-red-500">Needs a look</span>}
                   </td>
                   <td className="px-4 py-3 text-ink">
                     <span className="font-medium">{inv.customer}</span>

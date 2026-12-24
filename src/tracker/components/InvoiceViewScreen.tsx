@@ -1,7 +1,7 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import type { InvoiceDoc, EntryDoc } from '../types';
 import { removeDoc, saveDoc } from '../db';
-import { formatMoney, getLocalDateString, hoursLabel, nextInvoiceNumber } from '../billing';
+import { formatMoney, getLocalDateString, hoursLabel, invoiceProblems, nextInvoiceNumber } from '../billing';
 import { SheetItemSections, SheetTotals } from './InvoiceParts';
 import '../invoice.css';
 
@@ -9,6 +9,16 @@ interface InvoiceViewScreenProps {
   invoiceId: string;
   invoices: InvoiceDoc[];
   entries: EntryDoc[];
+}
+
+function Warning({ children }: { children: ReactNode }) {
+  return (
+    <div role="alert" className="no-print mx-auto mb-6 max-w-[760px] px-4">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded border border-red-500/50 p-3 text-sm text-red-400">
+        {children}
+      </div>
+    </div>
+  );
 }
 
 export function InvoiceViewScreen({
@@ -44,7 +54,7 @@ export function InvoiceViewScreen({
   const handleDelete = async () => {
     if (
       window.confirm(
-        `Delete invoice ${invoice.number}? The associated labor entries will be unlocked and un-billed.`
+        `Delete invoice ${invoice.number}? Its hours become unbilled, unless another invoice has them too.`
       )
     ) {
       // Find matching entries
@@ -145,19 +155,18 @@ export function InvoiceViewScreen({
         )}
       </div>
       {sharesNumber && (
-        <div role="alert" className="no-print mx-auto mb-6 max-w-[760px] px-4">
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded border border-red-500/50 p-3 text-sm text-red-400">
-            <span>Another invoice also has number {invoice.number}. If you haven't sent this one, give it a new number.</span>
-            <button
-              type="button"
-              onClick={renumber}
-              className="rounded border border-red-500/50 px-3 py-1.5 text-xs font-semibold hover:bg-red-950/20"
-            >
-              Renumber
-            </button>
-          </div>
-        </div>
+        <Warning>
+          <span>Another invoice also has number {invoice.number}. If you haven't sent this one, give it a new number.</span>
+          <button
+            type="button"
+            onClick={renumber}
+            className="rounded border border-red-500/50 px-3 py-1.5 text-xs font-semibold hover:bg-red-950/20"
+          >
+            Renumber
+          </button>
+        </Warning>
       )}
+      {invoiceProblems(invoice, invoices, entries).map((problem, i) => <Warning key={i}>{problem}</Warning>)}
 
       {/* Invoice Sheet */}
       <div className="invoice-sheet">

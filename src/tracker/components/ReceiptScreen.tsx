@@ -32,6 +32,7 @@ interface LineDraft {
   category: string;
   project: string;
   billable: boolean;
+  billableSet: boolean;
 }
 
 interface Draft {
@@ -47,7 +48,7 @@ interface Draft {
   lines: LineDraft[];
 }
 
-const blankLine: LineDraft = { item: '', description: '', sku: '', qty: '1', unitPrice: '', taxPct: '', category: '', project: '', billable: true };
+const blankLine: LineDraft = { item: '', description: '', sku: '', qty: '1', unitPrice: '', taxPct: '', category: '', project: '', billable: true, billableSet: false };
 
 const blankDraft: Draft = { date: '', vendor: '', storeCity: '', storeState: '', paidWith: '', subtotal: '', tax: '', total: '', notes: '', lines: [blankLine] };
 
@@ -64,6 +65,7 @@ function toDraft(f: ReceiptFields): Draft {
       qty: String(l.qty),
       unitPrice: money(l.unitPriceCents),
       taxPct: String(Math.round(l.taxRate * 10000) / 100),
+      billableSet: l.billable !== defaultBillable(l.category, l.project),
     })),
   };
 }
@@ -216,10 +218,9 @@ export function ReceiptScreen({ receiptId, receipts, jobs, lists }: ReceiptScree
       if (!d) return d;
       const lines = d.lines.map((l, j) => {
         if (j !== i) return l;
-        const next = { ...l, ...change };
+        const next = { ...l, ...change, billableSet: l.billableSet || 'billable' in change };
         // Billable follows the category and project until it is set by hand
-        const byDefault = l.billable === defaultBillable(l.category, l.project);
-        return byDefault ? { ...next, billable: defaultBillable(next.category, next.project), ...change } : next;
+        return next.billableSet ? next : { ...next, billable: defaultBillable(next.category, next.project) };
       });
       return { ...d, lines };
     });

@@ -112,6 +112,9 @@ test('receipts: bill a job for its billable receipt lines once', async ({ page }
   await page.getByLabel('Unit price ($)').nth(1).fill('5.00');
   await page.getByLabel('Tax (%)').nth(1).fill('7');
   await page.getByLabel('Billable').nth(1).selectOption('No');
+  await page.getByLabel('Category').nth(1).fill('Tools');
+  await page.getByLabel('Category').nth(1).fill('Materials');
+  await expect(page.getByLabel('Billable').nth(1)).toHaveValue('No');
   await page.getByRole('button', { name: '+ Add line' }).click();
   await page.getByLabel('Description').nth(2).fill('Coupon');
   await page.getByLabel('Unit price ($)').nth(2).fill('-2.00');

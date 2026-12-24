@@ -73,6 +73,10 @@ describe('billing pure functions', () => {
       ]);
       expect(invoiceProblems(b, [a, b, c], entries)[0]).toContain('INV-a also has 2026-06-01 Task 1, Screws');
       expect(invoiceProblems(c, [a, b, c], entries)).toEqual([]);
+
+      const zero = invoice('z', [labor('3', 0)], { paidDate: '2026-06-02' });
+      expect(invoiceProblems(c, [c, zero], entries)).toEqual([]);
+      expect(invoiceProblems(zero, [c, zero], entries)).toEqual([]);
     });
 
     it('finds nothing once one of the two is deleted, and the hours are still billed', () => {

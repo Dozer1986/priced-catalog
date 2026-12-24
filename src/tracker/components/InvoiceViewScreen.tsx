@@ -166,7 +166,7 @@ export function InvoiceViewScreen({
           </button>
         </Warning>
       )}
-      {invoiceProblems(invoice, invoices, entries).map((problem) => <Warning key={problem}>{problem}</Warning>)}
+      {invoiceProblems(invoice, invoices, entries).map((problem, i) => <Warning key={i}>{problem}</Warning>)}
 
       {/* Invoice Sheet */}
       <div className="invoice-sheet">

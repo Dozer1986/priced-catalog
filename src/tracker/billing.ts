@@ -126,7 +126,7 @@ export function invoiceProblems(invoice: InvoiceDoc, invoices: InvoiceDoc[], ent
   const problems: string[] = [];
   for (const other of invoices) {
     if (other._id === invoice._id) continue;
-    const hours = invoice.labor.filter((row) => row.hours > 0 && other.labor.some((o) => o.entryId === row.entryId));
+    const hours = invoice.labor.filter((row) => row.hours > 0 && other.labor.some((o) => o.entryId === row.entryId && o.hours > 0));
     const items = invoice.items.filter((item) => item.receiptLine && other.items.some((o) => o.receiptLine === item.receiptLine));
     const twice = [...hours.map((row) => `${row.date} ${row.task || 'Labor'}`), ...items.map((item) => item.description)];
     if (twice.length > 0) {

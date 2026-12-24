@@ -36,7 +36,7 @@ export interface EntryDoc {
   minutes?: number; // unrounded or manual minutes
   start?: string; // ISO string
   end?: string; // ISO string
-  invoiceId?: string; // references invoice._id if billed
+  invoiceId?: string; // the last invoice made from it; what bills it is read from the invoices (invoicesBilling)
 }
 
 export interface InvoiceLaborItem {

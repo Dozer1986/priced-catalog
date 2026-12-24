@@ -10,6 +10,7 @@ import {
   billableHours,
   parseHours,
   getLocalDateString,
+  invoicesBilling,
 } from '../billing';
 
 interface JobScreenProps {
@@ -179,7 +180,7 @@ export function JobScreen({
   };
 
   const handleDeleteEntry = async (entry: EntryDoc) => {
-    if (entry.invoiceId) return;
+    if (invoicesBilling(entry._id, invoices).length > 0) return;
     if (window.confirm('Delete this time entry?')) {
       await removeDoc(entry._id);
     }
@@ -320,7 +321,6 @@ export function JobScreen({
     });
 
   const runningEntry = jobEntries.find((e) => e.start && !e.end);
-  const invoiceMap = new Map(invoices.map((inv) => [inv._id, inv]));
 
   return (
     <div className="mx-auto max-w-4xl px-4 py-6">
@@ -604,8 +604,8 @@ export function JobScreen({
               <tbody className="divide-y divide-rule max-sm:block">
                 {jobEntries.map((entry) => {
                   const isRunning = Boolean(entry.start && !entry.end);
-                  const isBilled = Boolean(entry.invoiceId);
-                  const billedInvoice = entry.invoiceId ? invoiceMap.get(entry.invoiceId as InvoiceDoc['_id']) : undefined;
+                  const billedOn = invoicesBilling(entry._id, invoices);
+                  const isBilled = billedOn.length > 0;
                   const isEditingThis = editingEntryId === entry._id;
 
                   if (isEditingThis) {
@@ -679,12 +679,15 @@ export function JobScreen({
                       </td>
                       <td className="px-4 py-3 whitespace-nowrap text-xs">
                         {isBilled ? (
-                          <a
-                            href={`#/invoice/${entry.invoiceId}`}
-                            className="text-mark hover:underline"
-                          >
-                            On {billedInvoice ? billedInvoice.number : 'INV-…'}
-                          </a>
+                          billedOn.map((inv) => (
+                            <a
+                              key={inv._id}
+                              href={`#/invoice/${inv._id}`}
+                              className={`block hover:underline ${billedOn.length > 1 ? 'text-red-400' : 'text-mark'}`}
+                            >
+                              On {inv.number}
+                            </a>
+                          ))
                         ) : isRunning ? (
                           <span className="text-mark">Active</span>
                         ) : (

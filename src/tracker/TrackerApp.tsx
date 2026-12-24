@@ -148,7 +148,7 @@ export function TrackerApp() {
         )}
 
         {route.view === 'invoices' && (
-          <InvoicesListScreen invoices={invoices} />
+          <InvoicesListScreen invoices={invoices} entries={entries} />
         )}
 
         {route.view === 'quote-new' && (

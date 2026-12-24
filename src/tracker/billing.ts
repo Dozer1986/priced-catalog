@@ -1,4 +1,4 @@
-import type { InvoiceDoc, InvoiceLineItem, InvoiceTotals, QuoteDoc, ReceiptDoc, ReceiptLine } from './types';
+import type { EntryDoc, InvoiceDoc, InvoiceLineItem, InvoiceTotals, QuoteDoc, ReceiptDoc, ReceiptLine } from './types';
 
 export const PRIOR_ISSUED_INVOICE_NUMBERS: readonly string[] = ['INV-2026-001', 'INV-2026-002', 'INV-2026-003']; // issued outside the app
 
@@ -111,6 +111,38 @@ export function unbilledReceiptLines(jobId: string, receipts: ReceiptDoc[], invo
       // A discount left off the invoice stays with the owner; once the receipt's items are all billed, stop offering it.
       return open.some(({ line }) => !isDiscount(line)) ? open : [];
     });
+}
+
+/** The invoices that bill a time entry: none, one, or two when two devices billed it while offline. */
+export function invoicesBilling(entryId: string, invoices: InvoiceDoc[]): InvoiceDoc[] {
+  return invoices.filter((invoice) => invoice.labor.some((row) => row.entryId === entryId));
+}
+
+/**
+ * What is wrong with an invoice after two devices worked offline, as messages for the user. Each device saved
+ * correctly on its own, so this only shows once they have synced.
+ */
+export function invoiceProblems(invoice: InvoiceDoc, invoices: InvoiceDoc[], entries: EntryDoc[]): string[] {
+  const problems: string[] = [];
+  for (const other of invoices) {
+    if (other._id === invoice._id) continue;
+    const hours = invoice.labor.filter((row) => row.hours > 0 && other.labor.some((o) => o.entryId === row.entryId));
+    const items = invoice.items.filter((item) => item.receiptLine && other.items.some((o) => o.receiptLine === item.receiptLine));
+    const twice = [...hours.map((row) => `${row.date} ${row.task || 'Labor'}`), ...items.map((item) => item.description)];
+    if (twice.length > 0) {
+      problems.push(`Billed twice: ${other.number} also has ${twice.join(', ')}. Keep one of the two invoices and delete the other.`);
+    }
+  }
+  for (const row of invoice.paidDate ? [] : invoice.labor) {
+    const entry = entries.find((e) => e._id === row.entryId);
+    const now = billableHours(entry?.minutes ?? 0);
+    if (entry && now !== row.hours) {
+      problems.push(
+        `Hours changed after billing: ${row.date} ${row.task || 'Labor'} is ${now} hrs now but ${row.hours} here. To bill the change, delete this invoice and make it again.`,
+      );
+    }
+  }
+  return problems;
 }
 
 /** A coupon, instant rebate or discount line (a return is a negative qty instead). */

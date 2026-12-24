@@ -473,6 +473,48 @@ test('tracker: edits made on two offline devices are both kept after they sync',
   await expect.poll(conflicts).toBe(0);
 });
 
+test('tracker: a device that cleaned up the shared version leaves the merge to the one that still has it', async ({ page }) => {
+  await newJobWithHour(page, 'Porch light');
+  await page.getByRole('row', { name: /First hour/ }).getByRole('button', { name: 'Edit' }).click();
+  await page.getByPlaceholder('Hours e.g. 2.5').fill('1:30');
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(page.getByRole('row', { name: /First hour/ })).toContainText('1.5 hrs');
+
+  const dbModule = '/priced-catalog/src/tracker/db.ts';
+  const minutesOfEachVersion = () =>
+    page.evaluate(async (url) => {
+      const { db } = await import(url);
+      const { rows } = await db.allDocs({ startkey: 'entry:', endkey: 'entry:\ufff0' });
+      const doc = await db.get(rows[0].id, { conflicts: true });
+      const others = await Promise.all((doc._conflicts ?? []).map((rev: string) => db.get(doc._id, { rev })));
+      return [doc, ...others].map((d) => d.minutes);
+    }, dbModule);
+  await page.evaluate(async (url) => {
+    const { db } = await import(url);
+    const { rows } = await db.allDocs({ startkey: 'entry:', endkey: 'entry:\ufff0' });
+    const mine = await db.get(rows[0].id, { revs: true });
+    const { start, ids } = mine._revisions;
+    const parent = await db.get(mine._id, { rev: `${start - 1}-${ids[1]}` });
+    await db.compact(); // the daily cleanup drops the parent here; the offline device keeps it
+    const theirs = {
+      ...parent,
+      task: 'Wired the porch light',
+      updatedAt: new Date(Date.now() + 60_000).toISOString(),
+      _rev: `${start}-${'f'.repeat(32)}`,
+      _revisions: { start, ids: ['f'.repeat(32), ...ids.slice(1)] },
+    };
+    await db.bulkDocs([theirs], { new_edits: false });
+  }, dbModule);
+  await expect(page.getByRole('row', { name: /Wired the porch light/ })).toBeVisible();
+  await page.waitForTimeout(1000); // time for a merge, if one were made
+  expect(await minutesOfEachVersion()).toEqual([60, 90]); // the 1:30 is still there to merge
+
+  // Nobody else has it after a month: the later save wins, so the conflict does not stay for good.
+  await page.clock.setFixedTime(Date.now() + 31 * 86_400_000);
+  await page.reload();
+  await expect.poll(minutesOfEachVersion).toEqual([60]);
+});
+
 test('tracker: changing only the date of a timer entry keeps its exact minutes and task', async ({ page }) => {
   // Offline edits merge field by field, so the form must not rewrite fields the user left alone.
   await newJobWithHour(page, 'Cabinet hang');

@@ -200,6 +200,9 @@ function revHistory(doc: { _revisions?: { start: number; ids: string[] } }): str
   return ids.map((hash, i) => `${start - i}-${hash}`);
 }
 
+/** How long a conflict waits for the device that still holds the version both edits started from. */
+const WAIT_FOR_BASE = 30 * 86_400_000;
+
 /**
  * Two devices that edit one doc while offline leave a conflict once they sync, and CouchDB shows
  * only one side. This folds the other sides into it (see mergeEdits) and deletes them.
@@ -215,10 +218,14 @@ async function mergeConflicts(id: string): Promise<void> {
     const baseRev = revHistory(loser).find((r) => history.has(r));
     const base = baseRev
       ? await db.get(id, { rev: baseRev, attachments: true, binary: true }).catch((err: { status?: number }) => {
-          if (err.status === 404) return undefined; // body compacted away: merge without it
+          if (err.status === 404) return undefined; // body compacted away
           throw err;
         })
       : undefined;
+    // Without that version one side's edit would be dropped. The device that was offline still has it, so the merge is
+    // left to that one, unless it stays away for good.
+    const lastEdit = Math.max(...[winner, loser].map((doc) => Date.parse(doc.updatedAt ?? '')));
+    if (baseRev && !base && Date.now() - lastEdit < WAIT_FOR_BASE) return;
     merged = mergeEdits(base, merged, loser);
   }
   // Skip a no-op save: two devices merging at once would otherwise make a new conflict every round

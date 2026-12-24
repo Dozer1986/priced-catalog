@@ -1,4 +1,4 @@
-import { useState, useRef } from 'react';
+import { useState } from 'react';
 import type { JobDoc, SettingsDoc, QuoteDoc } from '../types';
 import { saveDoc } from '../db';
 import {
@@ -13,7 +13,7 @@ import {
   toLineItems,
   type EditableItem,
 } from '../billing';
-import { ItemsEditor, TotalsPreview } from './InvoiceParts';
+import { FormError, ItemsEditor, TotalsPreview } from './InvoiceParts';
 
 interface QuoteNewScreenProps {
   jobId: string; // new quote for this job
@@ -76,7 +76,8 @@ export function QuoteNewScreen({ jobId, quoteId, jobs, quotes, settings }: Quote
   const [labor, setLabor] = useState<EditableLabor[]>(initial.labor);
   const [items, setItems] = useState<EditableItem[]>(initial.items);
   const [error, setError] = useState('');
-  const saving = useRef(false); // a second tap during the save must not make a second quote
+  // One id per new quote, so a second tap on Save rewrites it instead of making a duplicate
+  const [newId] = useState(() => `quote:${crypto.randomUUID()}` as const);
 
   if (!job || (quoteId && !quote)) {
     return (
@@ -111,8 +112,7 @@ export function QuoteNewScreen({ jobId, quoteId, jobs, quotes, settings }: Quote
       return setError('Enter each estimate in hours, like 2.5 or 2:30.');
     }
     if (hasBadPrice(items)) return setError(PRICE_ERROR);
-    if (saving.current) return;
-    saving.current = true;
+    setError('');
 
     let id: QuoteDoc['_id'];
     if (quote) {
@@ -125,7 +125,7 @@ export function QuoteNewScreen({ jobId, quoteId, jobs, quotes, settings }: Quote
         await saveDoc<QuoteDoc>(id, (q) => q && { ...q, ...changed });
       }
     } else {
-      id = `quote:${crypto.randomUUID()}`;
+      id = newId;
       const doc: QuoteDoc = {
         _id: id,
         type: 'quote',
@@ -166,10 +166,6 @@ export function QuoteNewScreen({ jobId, quoteId, jobs, quotes, settings }: Quote
           <span className="fig text-sm font-semibold text-ink-2">Rate: ${rateCents / 100}/hr</span>
         </div>
       </div>
-
-      {error && (
-        <div className="mb-4 rounded border border-red-500/50 bg-red-950/20 p-3 text-sm text-red-200">{error}</div>
-      )}
 
       <form onSubmit={handleSave} className="space-y-6">
         <div className="grid grid-cols-1 gap-4 rounded border border-rule bg-field p-4 sm:grid-cols-3">
@@ -262,6 +258,8 @@ export function QuoteNewScreen({ jobId, quoteId, jobs, quotes, settings }: Quote
         </div>
 
         <TotalsPreview totals={totals} taxLabel={taxLabel} taxRate={taxRate} dueLabel="Estimated total" />
+
+        {error && <FormError>{error}</FormError>}
 
         <div className="flex justify-end gap-3 pt-2">
           <a

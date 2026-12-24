@@ -71,7 +71,7 @@ test('tracker: Aaron tracks hours and creates an invoice', async ({ page }) => {
   // Add one Materials line 3 × 4.10
   await page.getByRole('button', { name: '+ Add Materials' }).click();
   await page.getByPlaceholder('Description').fill('Replacement supply lines');
-  await page.locator('input[type="number"][min="1"]').fill('3');
+  await page.getByLabel('Qty').fill('3');
   await page.getByPlaceholder('0.00').fill('4.10');
 
   // One-sentence summary
@@ -232,6 +232,84 @@ test('tracker: a second quick Save makes no duplicate invoice, and a reload keep
   const year = new Date().getFullYear();
   await expect(page.getByLabel('Invoice Number')).toHaveValue(year === 2026 ? 'INV-2026-005' : `INV-${year}-002`);
   await expect(page.getByRole('checkbox')).toBeChecked();
+  await page.getByLabel('Invoice Date').fill(`${year + 1}-01-02`);
+  await expect(page.getByLabel('Invoice Number')).toHaveValue(`INV-${year + 1}-001`);
+});
+
+test('tracker: a double tap saves the hours once and makes one job', async ({ page }) => {
+  await newJobWithHour(page, 'Shelf');
+  const entries = page.getByRole('region', { name: 'Time entries' });
+  await page.getByLabel(/Hours/).fill('2');
+  await page.getByLabel('Task description').fill('Hung the shelf');
+  await page.getByRole('button', { name: 'Add time' }).dblclick();
+  await expect(entries).toContainText('Hung the shelf');
+  await page.waitForTimeout(1000); // let a second save, if any, land
+  await expect(entries.getByRole('row', { name: /Hung the shelf/ })).toHaveCount(1);
+
+  await page.goto('/priced-catalog/tracker.html#/job/new');
+  await page.getByLabel('Customer name').fill('Pat Example');
+  await page.getByLabel('Job name').fill('Second shelf');
+  await page.getByLabel('Hourly rate ($)').fill('87.50');
+  await page.getByRole('button', { name: 'Create job' }).dblclick();
+  await expect(page.getByText('$87.5/hr')).toBeVisible();
+  await page.waitForTimeout(1000);
+  await page.getByRole('link', { name: 'Jobs', exact: true }).click();
+  await expect(page.locator('[data-job-card]').filter({ hasText: 'Second shelf' })).toHaveCount(1);
+});
+
+test('tracker: a quantity can be typed, and a forgotten price stops the save next to the button', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 664 });
+  await newJobWithHour(page, 'Floor');
+  await page.getByRole('link', { name: 'Create invoice' }).click();
+  await page.getByLabel('One-sentence summary').fill('Laid the floor.');
+  await page.getByRole('button', { name: '+ Add Materials' }).click();
+  await page.getByPlaceholder('Description').fill('Flooring');
+  const qty = page.getByLabel('Qty');
+  await qty.press('Backspace');
+  await expect(qty).toHaveValue('');
+  await qty.pressSequentially('12.5');
+  await expect(qty).toHaveValue('12.5');
+
+  await page.getByRole('button', { name: 'Save invoice' }).click();
+  await expect(page.getByRole('alert')).toHaveText('A line has no price. Type 0 if it is free.');
+  await expect(page.getByRole('alert')).toBeInViewport();
+  await page.getByLabel('Price ($)').fill('2');
+  await page.getByRole('button', { name: 'Save invoice' }).click();
+  await expect(page.locator('.invoice-sheet')).toContainText('12.5 × $2.00');
+  await expect(page.locator('.invoice-sheet')).toContainText('$25.00');
+});
+
+test('tracker: when a save fails, the next tap on Save tries again', async ({ page }) => {
+  await newJobWithHour(page, 'Gate');
+  // A full phone: the browser takes the write, then drops the whole transaction.
+  await page.evaluate(() => {
+    const put = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (...args) {
+      const request = put.apply(this, args);
+      this.transaction.abort();
+      return request;
+    };
+  });
+  for (const [link, field, button] of [['Create invoice', 'One-sentence summary', 'Save invoice'], ['New quote', 'Scope of work', 'Save quote']] as const) {
+    await page.getByRole('link', { name: link }).click();
+    await page.getByLabel(field).fill('Built the gate.');
+    if (link === 'Create invoice') {
+      await page.getByRole('button', { name: '+ Add Materials' }).click();
+      await page.getByPlaceholder('Description').fill('Latch');
+      await page.getByRole('button', { name: button }).click();
+      await expect(page.getByRole('alert')).toHaveText('A line has no price. Type 0 if it is free.');
+      await page.getByLabel('Price ($)').fill('10');
+    }
+    for (const tap of ['first', 'second']) {
+      const dialog = page.waitForEvent('dialog', { timeout: 5000 });
+      await page.getByRole('button', { name: button }).click();
+      const alert = await dialog.catch(() => null);
+      expect(alert?.message(), `${button}, ${tap} tap`).toContain('Close the app, open it again and check');
+      await alert?.accept();
+      await expect(page.getByRole('alert')).toHaveCount(0);
+    }
+    await page.getByRole('link', { name: /Back/ }).click();
+  }
 });
 
 test('tracker: editing only the task keeps the real minutes', async ({ page }) => {
@@ -431,7 +509,7 @@ test('tracker: a quote with labor and materials shows its estimated total and ca
   await page.getByLabel('Estimated hours').fill('2:30');
   await page.getByRole('button', { name: '+ Add Materials' }).click();
   await page.getByPlaceholder('Description').fill('Breakers');
-  await page.locator('input[type="number"][min="1"]').fill('2');
+  await page.getByLabel('Qty').fill('2');
   await page.getByPlaceholder('0.00').fill('12.50');
   await page.getByRole('button', { name: 'Save quote' }).click();
 
@@ -463,7 +541,7 @@ test('tracker: Create invoice on an accepted quote carries its summary and mater
   await page.getByLabel('Scope of work').fill('Replace the main panel.\nLabel it.');
   await page.getByRole('button', { name: '+ Add Materials' }).click();
   await page.getByPlaceholder('Description').fill('Breakers');
-  await page.locator('input[type="number"][min="1"]').fill('2');
+  await page.getByLabel('Qty').fill('2');
   await page.getByPlaceholder('0.00').fill('12.50');
   await page.getByRole('button', { name: 'Save quote' }).click();
   await expect(page.getByRole('link', { name: 'Create invoice' })).toHaveCount(0);

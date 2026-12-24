@@ -153,6 +153,8 @@ describe('billing pure functions', () => {
   describe('parseHours', () => {
     it('parses valid decimal hours into minutes', () => {
       expect(parseHours('2.5')).toBe(150);
+      expect(parseHours('.5')).toBe(30);
+      expect(parseHours('.')).toBeNull();
     });
 
     it('parses valid colon format into minutes', () => {
@@ -225,6 +227,8 @@ describe('billing pure functions', () => {
     it('reads plain, dollar-sign and comma prices', () => {
       expect(parsePriceCents('45')).toBe(4500);
       expect(parsePriceCents(' 19.99 ')).toBe(1999);
+      expect(parsePriceCents('.99')).toBe(99);
+      expect(parsePriceCents('$.')).toBeNull();
       expect(parsePriceCents('$1,200.00')).toBe(120000);
       expect(parsePriceCents('')).toBe(0);
     });

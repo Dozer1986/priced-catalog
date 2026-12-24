@@ -10,5 +10,7 @@ export function alertUnhandled(e: PromiseRejectionEvent): void {
     console.warn('Network request failed; sync will retry:', e.reason);
     return;
   }
-  alert(`Something went wrong, so your last change may not be saved: ${e.reason?.message ?? e.reason}`);
+  alert(
+    `Something went wrong, so your last change may not be saved. Close the app, open it again and check. (${e.reason?.message ?? e.reason})`,
+  );
 }

@@ -17,7 +17,7 @@ import {
   isDiscount,
   type EditableItem,
 } from '../billing';
-import { ItemsEditor, TotalsPreview } from './InvoiceParts';
+import { FormError, ItemsEditor, TotalsPreview } from './InvoiceParts';
 
 interface InvoiceNewScreenProps {
   jobId: string;
@@ -62,12 +62,9 @@ export function InvoiceNewScreen({
 
   // Invoice Number
   const existingNumbers = invoices.map((i) => i.number);
-  const [invoiceNumber, setInvoiceNumber] = useState(() =>
-    nextInvoiceNumber(existingNumbers, today)
-  );
-
-  // Dates
+  const [typedNumber, setTypedNumber] = useState<string>();
   const [invoiceDate, setInvoiceDate] = useState(today);
+  const invoiceNumber = typedNumber ?? nextInvoiceNumber(existingNumbers, invoiceDate || today); // the year is the invoice date's
 
   // Latest entry date among finished entries
   const latestEntryDate = useMemo(() => {
@@ -152,6 +149,11 @@ export function InvoiceNewScreen({
       setError(PRICE_ERROR);
       return;
     }
+    // An invoice can't be edited once saved, and a forgotten price would bill the line at $0.00
+    if (lineItems.some((item) => item.description.trim() && !item.unitPriceStr.trim())) {
+      setError('A line has no price. Type 0 if it is free.');
+      return;
+    }
 
     if (saving.current) return;
     saving.current = true;
@@ -186,16 +188,18 @@ export function InvoiceNewScreen({
       totals,
     };
 
-    // Save invoice document
-    await saveDoc(invoiceDoc._id, () => invoiceDoc);
+    try {
+      await saveDoc(invoiceDoc._id, () => invoiceDoc);
+    } catch (err) {
+      saving.current = false; // nothing was saved, so Save must work again
+      throw err;
+    }
+    window.location.hash = `#/invoice/${invoiceDoc._id}`;
 
     // Set invoiceId on included entries
     for (const entry of selectedEntries) {
       await saveDoc<EntryDoc>(entry._id, (e) => e && { ...e, invoiceId: invoiceDoc._id });
     }
-
-    // Redirect to invoice view
-    window.location.hash = `#/invoice/${invoiceDoc._id}`;
   };
 
   return (
@@ -221,12 +225,6 @@ export function InvoiceNewScreen({
         </div>
       </div>
 
-      {error && (
-        <div className="mb-4 rounded border border-red-500/50 bg-red-950/20 p-3 text-sm text-red-200">
-          {error}
-        </div>
-      )}
-
       <form onSubmit={handleSaveInvoice} className="space-y-6">
         {/* Invoice Header Details */}
         <div className="grid grid-cols-1 gap-4 rounded border border-rule bg-field p-4 sm:grid-cols-3">
@@ -239,7 +237,7 @@ export function InvoiceNewScreen({
               type="text"
               required
               value={invoiceNumber}
-              onChange={(e) => setInvoiceNumber(e.target.value)}
+              onChange={(e) => setTypedNumber(e.target.value)}
               className="fig mt-1 w-full rounded border border-rule bg-paper px-2.5 py-1.5 text-sm text-ink font-semibold"
             />
           </div>
@@ -398,6 +396,8 @@ export function InvoiceNewScreen({
         </div>
 
         <TotalsPreview totals={totals} taxLabel={settings.taxLabel} taxRate={settings.taxRate} dueLabel="Amount due" />
+
+        {error && <FormError>{error}</FormError>}
 
         {/* Action Buttons */}
         <div className="flex justify-end gap-3 pt-2">

@@ -2,6 +2,7 @@ import { useState } from 'react';
 import type { JobDoc, ListsDoc, ReceiptDoc } from '../types';
 import { saveDoc } from '../db';
 import { formatMoney } from '../billing';
+import { FormError } from './InvoiceParts';
 import { prepareFile, extractReceipt } from '../reader';
 import {
   type ReceiptFields,
@@ -232,7 +233,7 @@ export function ReceiptScreen({ receiptId, receipts, jobs, lists }: ReceiptScree
     return (
       <div className="mx-auto max-w-3xl px-4 py-6">
         <h1 className="mb-4 text-2xl font-bold tracking-tight text-ink">New receipt</h1>
-        {error && <div className="mb-4 rounded border border-red-500/50 bg-red-950/20 p-3 text-sm text-red-200">{error}</div>}
+        {error && <div className="mb-4"><FormError>{error}</FormError></div>}
         {reading ? (
           <div className="flex items-center gap-3 rounded border border-rule bg-field p-6 text-ink-2" role="status">
             <span className="inline-block h-5 w-5 animate-spin rounded-full border-2 border-mark border-t-transparent" />
@@ -288,8 +289,6 @@ export function ReceiptScreen({ receiptId, receipts, jobs, lists }: ReceiptScree
         <h1 className="text-2xl font-bold tracking-tight text-ink">{receipt ? 'Receipt' : 'Check the receipt'}</h1>
         {readOnly && <span className="rounded bg-mark/20 px-2 py-1 text-xs font-medium text-mark">In ledger</span>}
       </div>
-      {error && <div className="mb-4 rounded border border-red-500/50 bg-red-950/20 p-3 text-sm text-red-200">{error}</div>}
-
       <form onSubmit={handleSave}>
         <div className="mb-4">
           <label htmlFor="r-job" className="block text-sm font-medium text-ink">Job</label>
@@ -416,6 +415,7 @@ export function ReceiptScreen({ receiptId, receipts, jobs, lists }: ReceiptScree
           )}
         </div>
 
+        {error && <div className="mt-4"><FormError>{error}</FormError></div>}
         {!readOnly && (
           <button type="submit" className="mt-4 flex min-h-[44px] w-full items-center justify-center rounded bg-mark px-4 py-2 font-semibold text-on-mark hover:opacity-90">
             Save receipt

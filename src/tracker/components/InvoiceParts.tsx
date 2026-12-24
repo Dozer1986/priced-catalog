@@ -1,7 +1,16 @@
 // Pieces shared by the invoice and quote screens, so a quote looks and adds up like the invoice it becomes.
-import type { Dispatch, SetStateAction } from 'react';
+import type { Dispatch, ReactNode, SetStateAction } from 'react';
 import type { InvoiceLineItem, InvoiceTotals } from '../types';
 import { formatMoney, hoursLabel, type EditableItem } from '../billing';
+
+/** Why a form was not saved. Goes next to its Save button: at the top of a long form it is off a phone's screen. */
+export function FormError({ children }: { children: ReactNode }) {
+  return (
+    <div role="alert" className="rounded border border-red-500/50 bg-red-950/20 p-3 text-sm text-red-200">
+      {children}
+    </div>
+  );
+}
 
 export function ItemsEditor({ items, setItems }: { items: EditableItem[]; setItems: Dispatch<SetStateAction<EditableItem[]>> }) {
   const addLineItem = (kind: 'equipment' | 'materials') => {
@@ -73,24 +82,21 @@ export function ItemsEditor({ items, setItems }: { items: EditableItem[]; setIte
               />
 
               <div className="flex items-center gap-2">
-                <label className="text-xs text-ink-2">Qty</label>
+                <label htmlFor={`qty-${item.id}`} className="text-xs text-ink-2">Qty</label>
                 <input
+                  id={`qty-${item.id}`}
                   type="number"
-                  min={item.receiptLine ? undefined : 1}
-                  step={item.receiptLine ? 'any' : 1}
-                  value={item.qty}
-                  onChange={(e) =>
-                    updateLineItem(item.id, {
-                      qty: item.receiptLine
-                        ? Number(e.target.value) || 1
-                        : Math.max(1, parseInt(e.target.value, 10) || 1),
-                    })
-                  }
+                  required
+                  min={item.receiptLine ? undefined : 0.01} // a return on a receipt has a minus quantity
+                  step="any"
+                  value={Number.isNaN(item.qty) ? '' : item.qty}
+                  onChange={(e) => updateLineItem(item.id, { qty: e.target.valueAsNumber })} // NaN while it is blank
                   className="fig w-16 rounded border border-rule bg-field px-2 py-1 text-xs text-ink"
                 />
 
-                <label className="text-xs text-ink-2">Price ($)</label>
+                <label htmlFor={`price-${item.id}`} className="text-xs text-ink-2">Price ($)</label>
                 <input
+                  id={`price-${item.id}`}
                   type="text"
                   placeholder="0.00"
                   value={item.unitPriceStr}

@@ -1,4 +1,4 @@
-import { useState, useId } from 'react';
+import { useState, useId, useRef } from 'react';
 import type { JobDoc, EntryDoc, SettingsDoc, InvoiceDoc } from '../types';
 import {
   saveDoc,
@@ -58,12 +58,15 @@ export function JobScreen({
   const [status, setStatus] = useState<'open' | 'closed'>(existingJob?.status ?? 'open');
   const [isEditingJob, setIsEditingJob] = useState(false);
   const [jobFormError, setJobFormError] = useState('');
+  // One id per new job, so a second tap on Create rewrites it instead of making a duplicate
+  const [newJobId] = useState(() => `job:${crypto.randomUUID()}` as const);
 
   // Add Time Form State
   const [timeDate, setTimeDate] = useState('');
   const [timeHours, setTimeHours] = useState('');
   const [timeTask, setTimeTask] = useState('');
   const [timeError, setTimeError] = useState('');
+  const addingTime = useRef(false); // a second tap during the save must not add the hours twice
 
   // Edit Entry State
   const [editingEntryId, setEditingEntryId] = useState<string | null>(null);
@@ -99,7 +102,6 @@ export function JobScreen({
     }
 
     if (mode === 'new') {
-      const newJobId = `job:${crypto.randomUUID()}` as const;
       const newJob: JobDoc = {
         _id: newJobId,
         type: 'job',
@@ -145,10 +147,16 @@ export function JobScreen({
       minutes: parsedMins,
     };
 
-    await saveDoc(newEntry._id, () => newEntry);
-    setTimeHours('');
-    setTimeTask('');
-    setTimeError('');
+    if (addingTime.current) return;
+    addingTime.current = true;
+    try {
+      await saveDoc(newEntry._id, () => newEntry);
+      setTimeHours('');
+      setTimeTask('');
+      setTimeError('');
+    } finally {
+      addingTime.current = false;
+    }
   };
 
   const handleStartEditEntry = (entry: EntryDoc) => {
@@ -263,7 +271,7 @@ export function JobScreen({
                 id="rate"
                 type="number"
                 min={0}
-                step={1}
+                step="any"
                 value={rate}
                 onChange={(e) => setRate(Number(e.target.value))}
                 className="fig mt-1 w-full rounded border border-rule bg-field px-3 py-2 text-ink focus:border-mark focus:outline-none"
@@ -420,6 +428,8 @@ export function JobScreen({
                 <input
                   id="edit-rate"
                   type="number"
+                  min={0}
+                  step="any"
                   value={rate}
                   onChange={(e) => setRate(Number(e.target.value))}
                   className="fig mt-1 w-full rounded border border-rule bg-paper px-2.5 py-1.5 text-sm text-ink"

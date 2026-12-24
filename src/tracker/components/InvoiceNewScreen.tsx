@@ -157,6 +157,7 @@ export function InvoiceNewScreen({
 
     if (saving.current) return;
     saving.current = true;
+    setError('');
     const newInvoiceId = `invoice:${crypto.randomUUID()}` as const;
     const formattedItems = toLineItems(lineItems);
 

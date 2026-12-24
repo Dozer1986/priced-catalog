@@ -293,12 +293,20 @@ test('tracker: when a save fails, the next tap on Save tries again', async ({ pa
   for (const [link, field, button] of [['Create invoice', 'One-sentence summary', 'Save invoice'], ['New quote', 'Scope of work', 'Save quote']] as const) {
     await page.getByRole('link', { name: link }).click();
     await page.getByLabel(field).fill('Built the gate.');
+    if (link === 'Create invoice') {
+      await page.getByRole('button', { name: '+ Add Materials' }).click();
+      await page.getByPlaceholder('Description').fill('Latch');
+      await page.getByRole('button', { name: button }).click();
+      await expect(page.getByRole('alert')).toHaveText('A line has no price. Type 0 if it is free.');
+      await page.getByLabel('Price ($)').fill('10');
+    }
     for (const tap of ['first', 'second']) {
       const dialog = page.waitForEvent('dialog', { timeout: 5000 });
       await page.getByRole('button', { name: button }).click();
       const alert = await dialog.catch(() => null);
       expect(alert?.message(), `${button}, ${tap} tap`).toContain('Close the app, open it again and check');
       await alert?.accept();
+      await expect(page.getByRole('alert')).toHaveCount(0);
     }
     await page.getByRole('link', { name: /Back/ }).click();
   }

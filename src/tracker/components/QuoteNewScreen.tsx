@@ -112,6 +112,7 @@ export function QuoteNewScreen({ jobId, quoteId, jobs, quotes, settings }: Quote
       return setError('Enter each estimate in hours, like 2.5 or 2:30.');
     }
     if (hasBadPrice(items)) return setError(PRICE_ERROR);
+    setError('');
 
     let id: QuoteDoc['_id'];
     if (quote) {

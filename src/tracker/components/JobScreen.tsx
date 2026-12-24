@@ -100,6 +100,7 @@ export function JobScreen({
       setJobFormError('Job name is required.');
       return;
     }
+    setJobFormError('');
 
     if (mode === 'new') {
       const newJob: JobDoc = {
@@ -124,7 +125,6 @@ export function JobScreen({
         status,
       });
       setIsEditingJob(false);
-      setJobFormError('');
     }
   };
 
@@ -149,11 +149,11 @@ export function JobScreen({
 
     if (addingTime.current) return;
     addingTime.current = true;
+    setTimeError('');
     try {
       await saveDoc(newEntry._id, () => newEntry);
       setTimeHours('');
       setTimeTask('');
-      setTimeError('');
     } finally {
       addingTime.current = false;
     }
@@ -174,6 +174,7 @@ export function JobScreen({
       setEditError('Enter hours as 2.5 or 2:30');
       return;
     }
+    setEditError('');
 
     // Fields left as shown keep their stored value (a timer's exact minutes, the task as typed), so
     // merging offline edits from another device doesn't count them as changed here.
@@ -184,7 +185,6 @@ export function JobScreen({
       minutes: parsedMins === Math.round(e.minutes ?? 0) ? e.minutes : parsedMins,
     });
     setEditingEntryId(null);
-    setEditError('');
   };
 
   const handleDeleteEntry = async (entry: EntryDoc) => {

@@ -169,7 +169,7 @@ export function TrackerApp() {
 
         {route.view === 'quotes' && <QuotesListScreen quotes={quotes} />}
 
-        {route.view === 'receipts' && <ReceiptsListScreen receipts={receipts} />}
+        {route.view === 'receipts' && <ReceiptsListScreen receipts={receipts} lists={lists} />}
 
         {route.view === 'receipt' && (
           // keyed so moving between receipts starts a fresh form

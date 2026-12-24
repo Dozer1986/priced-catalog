@@ -27,6 +27,11 @@ export function defaultBillable(category: string, project: string): boolean {
   return !(project === 'Personal' || project.startsWith('Home - '));
 }
 
+/** The importer refuses the whole receipt when a line's project is not on the ledger's list (unknown until it is published). */
+export function needsProject(line: Pick<ReceiptLine, 'project'>, projects: string[] = []): boolean {
+  return line.project.trim() === '' || (projects.length > 0 && !projects.includes(line.project));
+}
+
 /** What the reader service returns: dollars as printed, tax as a fraction. */
 export interface ExtractedReceipt {
   date: string | null;

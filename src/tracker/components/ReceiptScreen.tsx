@@ -10,6 +10,7 @@ import {
   fieldsFromExtract,
   lineTotalCents,
   linesTotalCents,
+  needsProject,
   parseSignedCents,
   totalMismatchCents,
 } from '../receipt';
@@ -100,15 +101,17 @@ const smallInputClass =
   'mt-0.5 w-full rounded border border-rule bg-paper px-2 py-1.5 text-sm text-ink focus:border-mark focus:outline-none disabled:opacity-70';
 
 /** A dropdown from the ledger's lists, or free text when the importer has not published them yet. */
-function Choice(props: { id: string; value: string; options?: string[]; onChange: (v: string) => void; className: string }) {
-  const { id, value, options = [], onChange, className } = props;
+function Choice(props: { id: string; value: string; options?: string[]; onChange: (v: string) => void; className: string; problem?: string }) {
+  const { id, value, options = [], onChange, className, problem = '' } = props;
+  // With a problem set, the browser stops Save, goes to this field and shows the message there
+  const ref = (el: HTMLInputElement | HTMLSelectElement | null) => el?.setCustomValidity(problem);
   if (options.length === 0) {
-    return <input id={id} type="text" value={value} onChange={(e) => onChange(e.target.value)} className={className} />;
+    return <input ref={ref} id={id} type="text" value={value} onChange={(e) => onChange(e.target.value)} className={className} />;
   }
   // Keep a value that is not in the list (read off the receipt, or the list changed) instead of dropping it
   const all = ['', ...options, ...(value && !options.includes(value) ? [value] : [])];
   return (
-    <select id={id} value={value} onChange={(e) => onChange(e.target.value)} className={className}>
+    <select ref={ref} id={id} value={value} onChange={(e) => onChange(e.target.value)} className={className}>
       {all.map((o) => (
         <option key={o} value={o}>
           {o || '—'}
@@ -214,8 +217,9 @@ export function ReceiptScreen({ receiptId, receipts, jobs, lists }: ReceiptScree
       const lines = d.lines.map((l, j) => {
         if (j !== i) return l;
         const next = { ...l, ...change };
-        if ('category' in change || 'project' in change) next.billable = defaultBillable(next.category, next.project);
-        return next;
+        // Billable follows the category and project until it is set by hand
+        const byDefault = l.billable === defaultBillable(l.category, l.project);
+        return byDefault ? { ...next, billable: defaultBillable(next.category, next.project), ...change } : next;
       });
       return { ...d, lines };
     });
@@ -299,7 +303,7 @@ export function ReceiptScreen({ receiptId, receipts, jobs, lists }: ReceiptScree
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label htmlFor="r-date" className="block text-sm font-medium text-ink">Date</label>
-              <input id="r-date" type="date" value={draft.date} onChange={(e) => setHeader('date', e.target.value)} className={inputClass} />
+              <input id="r-date" type="date" required value={draft.date} onChange={(e) => setHeader('date', e.target.value)} className={inputClass} />
             </div>
             <div>
               <label htmlFor="r-vendor" className="block text-sm font-medium text-ink">Vendor</label>
@@ -366,7 +370,14 @@ export function ReceiptScreen({ receiptId, receipts, jobs, lists }: ReceiptScree
               </label>
               <label className="col-span-3">
                 Project
-                <Choice id={`r-proj-${i}`} value={l.project} options={lists?.projects} onChange={(v) => setLine(i, { project: v })} className={smallInputClass} />
+                <Choice
+                  id={`r-proj-${i}`}
+                  value={l.project}
+                  options={lists?.projects}
+                  onChange={(v) => setLine(i, { project: v })}
+                  className={`${smallInputClass} [&:user-invalid]:border-red-500`}
+                  problem={needsProject(l, lists?.projects) ? "Needs a project from the ledger's list, or the receipt stays out of the ledger." : ''}
+                />
               </label>
               <label className="col-span-2">
                 Billable

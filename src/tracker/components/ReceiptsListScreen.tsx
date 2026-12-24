@@ -1,12 +1,24 @@
-import type { ReceiptDoc } from '../types';
-import { formatMoney } from '../billing';
-import { linesTotalCents } from '../receipt';
+import type { ListsDoc, ReceiptDoc } from '../types';
+import { formatMoney, getLocalDateString } from '../billing';
+import { linesTotalCents, needsProject } from '../receipt';
 
 interface ReceiptsListScreenProps {
   receipts: ReceiptDoc[];
+  lists?: ListsDoc;
 }
 
-export function ReceiptsListScreen({ receipts }: ReceiptsListScreenProps) {
+/** Where a receipt is on its way to the ledger; a line without a usable project keeps it out until it is fixed. */
+function LedgerStatus({ receipt, lists }: { receipt: ReceiptDoc; lists?: ListsDoc }) {
+  if (receipt.importedAt) return <span className="text-xs text-mark">In ledger</span>;
+  const missing = receipt.lines.filter((l) => needsProject(l, lists?.projects)).length;
+  if (missing > 0) {
+    return <span className="text-xs font-semibold text-red-500">{missing} {missing === 1 ? 'line needs' : 'lines need'} a project</span>;
+  }
+  const saved = getLocalDateString(new Date(receipt.createdAt));
+  return <span className="text-xs text-ink-2">Waiting for ledger{saved < getLocalDateString() && ` since ${saved}`}</span>;
+}
+
+export function ReceiptsListScreen({ receipts, lists }: ReceiptsListScreenProps) {
   const sorted = [...receipts].sort((a, b) => b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt));
 
   return (
@@ -43,9 +55,7 @@ export function ReceiptsListScreen({ receipts }: ReceiptsListScreenProps) {
               </div>
               <div className="text-right">
                 <span className="fig block font-bold text-ink">{formatMoney(r.totalCents ?? linesTotalCents(r.lines))}</span>
-                <span className={`text-xs ${r.importedAt ? 'text-mark' : 'text-ink-2'}`}>
-                  {r.importedAt ? 'In ledger' : 'Waiting for ledger'}
-                </span>
+                <LedgerStatus receipt={r} lists={lists} />
               </div>
             </a>
           ))}

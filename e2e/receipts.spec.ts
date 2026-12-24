@@ -43,6 +43,7 @@ test('receipts: read a photo, check the lines, save', async ({ page }) => {
   await page.getByLabel('Category').first().fill('Tools'); // free text: no lists doc yet
   await expect(page.getByLabel('Billable').first()).toHaveValue('No');
   await page.getByLabel('Project').first().fill('Smith');
+  await page.getByLabel('Project').nth(1).fill('Smith');
   await page.getByRole('button', { name: 'Save receipt' }).dblclick();
 
   await expect(page.getByRole('heading', { name: 'Receipts' })).toBeVisible();
@@ -74,6 +75,7 @@ test('receipts: type it in when the reader fails', async ({ page }) => {
   await page.getByRole('button', { name: '+ Add line' }).click();
   await page.getByLabel('Unit price ($)').fill('3.50');
   await page.getByLabel('Tax (%)').fill('7');
+  await page.getByLabel('Project').fill('Shop');
   await page.getByRole('button', { name: 'Save receipt' }).click();
 
   await expect(page.getByRole('heading', { name: 'Receipts' })).toBeVisible();
@@ -114,6 +116,7 @@ test('receipts: bill a job for its billable receipt lines once', async ({ page }
   await page.getByLabel('Description').nth(2).fill('Coupon');
   await page.getByLabel('Unit price ($)').nth(2).fill('-2.00');
   await page.getByLabel('Tax (%)').nth(2).fill('7');
+  for (const project of await page.getByLabel('Project').all()) await project.fill('Porch');
   await page.getByRole('button', { name: 'Save receipt' }).click();
 
   await page.getByRole('link', { name: 'Jobs', exact: true }).click();
@@ -141,4 +144,45 @@ test('receipts: bill a job for its billable receipt lines once', async ({ page }
   await page.getByRole('link', { name: 'Create invoice' }).click();
   await expect(page.getByRole('heading', { name: 'From receipts' })).toHaveCount(0);
   await expect(page.getByText('Copper fittings')).toHaveCount(0);
+});
+
+test('receipts: every line needs a project, and the list shows a receipt that is stuck without one', async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem('kamotec_sync_creds', JSON.stringify({ url: 'http://127.0.0.1:59999/kamotec-time', username: 'kamotec', password: 'pw' }));
+  });
+  await page.route('http://127.0.0.1:8446/extract', (route) => // the reader can hand back a day that does not exist
+    route.fulfill({ json: { receipt: { ...receipt, date: '2026-02-30' } }, headers: { 'Access-Control-Allow-Origin': '*' } }),
+  );
+  await page.goto('/priced-catalog/tracker.html#/receipts');
+  await expect(page.getByRole('heading', { name: 'Receipts' })).toBeVisible();
+  const dbModule = '/priced-catalog/src/tracker/db.ts';
+  await page.evaluate(async (url) => {
+    const { db } = await import(url);
+    await db.put({ _id: 'lists', type: 'lists', projects: ['Shop', 'Smith'], categories: ['Tools'], paidWith: ['Visa 6270'] });
+  }, dbModule);
+  await page.getByRole('link', { name: '+ New receipt' }).click();
+  await page.locator('input[type=file]:not([capture])').setInputFiles({ name: 'r.png', mimeType: 'image/png', buffer: PNG });
+
+  const save = page.getByRole('button', { name: 'Save receipt' });
+  const projects = page.getByLabel('Project');
+  await projects.first().selectOption('Smith');
+  await save.click();
+  await expect(page.getByLabel('Date')).toBeFocused(); // Save stops at the field to fix
+  await page.getByLabel('Date').fill('2026-11-14');
+  await save.click();
+  await expect(projects.nth(1)).toBeFocused();
+  await projects.nth(1).selectOption('Shop');
+  await save.click();
+  await expect(page.getByText('Waiting for ledger')).toBeVisible();
+
+  // The ledger drops a project after the save: the importer now refuses this receipt, so the list has to say so
+  await page.evaluate(async (url) => {
+    const { db } = await import(url);
+    await db.put({ ...(await db.get('lists')), projects: ['Smith'] });
+  }, dbModule);
+  await expect(page.getByText('1 line needs a project')).toBeVisible();
+  await expect(page.getByText('Waiting for ledger')).toHaveCount(0);
+  await page.getByText('Menards').click();
+  await save.click();
+  await expect(projects.nth(1)).toBeFocused();
 });

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { defaultBillable, lineTotalCents, linesTotalCents, totalMismatchCents, newLine, dollarsToCents, fieldsFromExtract, changedFields, parseSignedCents } from './receipt';
+import { defaultBillable, lineTotalCents, linesTotalCents, totalMismatchCents, newLine, dollarsToCents, fieldsFromExtract, changedFields, needsProject, parseSignedCents } from './receipt';
 
 describe('defaultBillable', () => {
   it('is yes for ordinary work', () => {
@@ -19,6 +19,16 @@ describe('defaultBillable', () => {
     expect(newLine({ category: 'Tools' }).billable).toBe(false);
     expect(newLine({ project: 'Home - Deck' }).billable).toBe(false);
     expect(newLine({ project: 'Smith', billable: false }).billable).toBe(false);
+  });
+});
+
+describe('needsProject', () => {
+  it('wants a project the ledger knows, or any name until its list is published', () => {
+    expect(needsProject({ project: 'Smith' }, ['Smith'])).toBe(false);
+    expect(needsProject({ project: 'Smith' })).toBe(false);
+    expect(needsProject({ project: ' ' })).toBe(true);
+    expect(needsProject({ project: '' }, ['Smith'])).toBe(true);
+    expect(needsProject({ project: 'Old name' }, ['Smith'])).toBe(true);
   });
 });
 

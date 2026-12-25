@@ -52,6 +52,7 @@ export interface InvoiceLineItem {
   qty: number;
   unitPriceCents: number;
   receiptLine?: string; // `${receiptId}#${lineIndex}`
+  quoteLine?: number; // the line of the invoice's quote that this bills
 }
 
 export interface InvoiceTotals {

@@ -72,6 +72,7 @@ export interface EditableItem {
   qty: number;
   unitPriceStr: string;
   receiptLine?: string;
+  quoteLine?: number;
 }
 
 export const PRICE_ERROR = 'Enter each price as a number, like 45 or 1,200.00.';
@@ -93,6 +94,7 @@ export function toLineItems(items: EditableItem[]): InvoiceLineItem[] {
         qty: Number(item.qty) || 0,
         unitPriceCents,
         ...(item.receiptLine && { receiptLine: item.receiptLine }),
+        ...(item.quoteLine !== undefined && { quoteLine: item.quoteLine }),
       };
     });
 }
@@ -106,7 +108,18 @@ export function toEditableItems(items: InvoiceLineItem[]): EditableItem[] {
     qty: item.qty,
     unitPriceStr: (item.unitPriceCents / 100).toFixed(2),
     ...(item.receiptLine && { receiptLine: item.receiptLine }),
+    ...(item.quoteLine !== undefined && { quoteLine: item.quoteLine }),
   }));
+}
+
+/** A quote's lines for its next invoice, without what its earlier invoices already bill. */
+export function unbilledQuoteItems(quote: QuoteDoc, invoices: InvoiceDoc[]): InvoiceLineItem[] {
+  const billed = invoices.filter((invoice) => invoice.quoteId === quote._id).flatMap((invoice) => invoice.items);
+  return quote.items.flatMap((item, quoteLine) => {
+    const qty = billed.filter((b) => b.quoteLine === quoteLine).reduce((left, b) => left - b.qty, item.qty);
+    const left = Math.round(qty * 1000) / 1000; // 0.3 - 0.1 is not quite 0.2
+    return left === item.qty || left * item.qty > 0 ? [{ ...item, qty: left, quoteLine }] : [];
+  });
 }
 
 export interface UnbilledReceiptLine {

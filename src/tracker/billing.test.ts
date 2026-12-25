@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import type { EntryDoc, InvoiceDoc, InvoiceTotals, ReceiptDoc, ReceiptLine } from './types';
+import type { EntryDoc, InvoiceDoc, InvoiceTotals, QuoteDoc, ReceiptDoc, ReceiptLine } from './types';
 import {
   billableHours,
   byWorkOrder,
@@ -14,6 +14,7 @@ import {
   PRIOR_ISSUED_INVOICE_NUMBERS,
   toEditableItems,
   toLineItems,
+  unbilledQuoteItems,
   unbilledReceiptLines,
   invoiceProblems,
   invoicesBilling,
@@ -114,6 +115,33 @@ describe('billing pure functions', () => {
       const [row] = toEditableItems([part]);
       expect(toLineItems([row!])).toEqual([part]);
       expect(toLineItems([{ ...row!, unitPriceStr: '18.50' }])).toEqual([{ ...part, description: 'Can light (each) — 4 in', unitPriceCents: 1850 }]);
+    });
+  });
+
+  describe('unbilledQuoteItems', () => {
+    const part = (description: string, qty: number) => ({ kind: 'materials' as const, description, qty, unitPriceCents: 1250 });
+    const quote = { _id: 'quote:one', items: [part('Breaker', 4), part('Breaker', 0.3), part('Old panel credit', -1)] } as unknown as QuoteDoc;
+    const billing = (quoteId: string, items: InvoiceDoc['items']) => ({ quoteId, items }) as InvoiceDoc;
+
+    it('offers the whole quote until something is billed from it', () => {
+      const other = billing('quote:two', [{ ...part('Breaker', 4), quoteLine: 0 }]);
+      expect(unbilledQuoteItems(quote, [other])).toEqual(quote.items.map((item, quoteLine) => ({ ...item, quoteLine })));
+    });
+
+    it('leaves out what earlier invoices bill, by line and quantity, also when the text was changed', () => {
+      const first = billing('quote:one', [
+        { ...part('20 A breaker', 3), quoteLine: 0 },
+        { ...part('Breaker', 0.1), quoteLine: 1 },
+        { ...part('Old panel credit', -1), quoteLine: 2 },
+        part('Breaker', 9), // added by hand, not from the quote
+      ]);
+      expect(unbilledQuoteItems(quote, [first]).map((item) => [item.quoteLine, item.qty])).toEqual([[0, 1], [1, 0.2]]);
+      const second = billing('quote:one', [{ ...part('Breaker', 2), quoteLine: 0 }]);
+      expect(unbilledQuoteItems(quote, [first, second]).map((item) => item.quoteLine)).toEqual([1]);
+    });
+
+    it('keeps the line of the quote through the invoice form', () => {
+      expect(toLineItems(toEditableItems(unbilledQuoteItems(quote, []))).map((item) => item.quoteLine)).toEqual([0, 1, 2]);
     });
   });
 

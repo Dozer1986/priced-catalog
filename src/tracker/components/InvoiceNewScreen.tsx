@@ -14,6 +14,7 @@ import {
   toEditableItems,
   PRIOR_ISSUED_INVOICE_NUMBERS,
   toLineItems,
+  unbilledQuoteItems,
   unbilledReceiptLines,
   isDiscount,
   type EditableItem,
@@ -41,6 +42,9 @@ export function InvoiceNewScreen({
 }: InvoiceNewScreenProps) {
   const job = jobs.find((j) => j._id === jobId);
   const today = getLocalDateString();
+  // An accepted quote is billed at the rate and tax it promised, whatever the job or the settings say now
+  const { taxRate, taxLabel } = quote ?? settings;
+  const rateCents = quote?.rateCents ?? Math.round((job?.rate ?? settings.defaultRate) * 100);
 
   // Finished, un-invoiced entries for this job
   const finishedEntries = useMemo(() => {
@@ -55,7 +59,8 @@ export function InvoiceNewScreen({
   );
 
   // Equipment & Materials lines
-  const [lineItems, setLineItems] = useState<EditableItem[]>(() => toEditableItems(quote?.items ?? []));
+  const [lineItems, setLineItems] = useState<EditableItem[]>(() => toEditableItems(quote ? unbilledQuoteItems(quote, invoices) : []));
+  const quoteInvoices = invoices.filter((i) => quote && i.quoteId === quote._id).map((i) => i.number);
   const receiptLines = useMemo(
     () => unbilledReceiptLines(jobId, receipts, invoices),
     [jobId, receipts, invoices]
@@ -87,11 +92,10 @@ export function InvoiceNewScreen({
   // Calculate live totals
   const totals = useMemo(() => {
     const laborHours = selectedEntries.map((e) => billableHours(e.minutes ?? 0));
-    const rateCents = Math.round((job?.rate ?? settings.defaultRate) * 100);
     const items = toLineItems(lineItems);
 
-    return invoiceTotals(laborHours, rateCents, items, settings.taxRate);
-  }, [selectedEntries, job?.rate, settings.defaultRate, settings.taxRate, lineItems]);
+    return invoiceTotals(laborHours, rateCents, items, taxRate);
+  }, [selectedEntries, rateCents, taxRate, lineItems]);
 
   if (!job) {
     return (
@@ -176,9 +180,9 @@ export function InvoiceNewScreen({
       customer: job.customer,
       address: job.address,
       jobName: job.name,
-      rateCents: Math.round(job.rate * 100),
-      taxRate: settings.taxRate,
-      taxLabel: settings.taxLabel,
+      rateCents,
+      taxRate,
+      taxLabel,
       paymentTerms: settings.paymentTerms,
       labor: selectedEntries.map((entry) => ({
         entryId: entry._id,
@@ -222,7 +226,7 @@ export function InvoiceNewScreen({
             <h2 className="text-lg font-bold text-ink">{job.name}</h2>
           </div>
           <span className="fig text-sm font-semibold text-ink-2">
-            Rate: ${job.rate}/hr
+            Rate: ${rateCents / 100}/hr{quote && ` (quote ${quote.number})`}
           </span>
         </div>
       </div>
@@ -380,6 +384,9 @@ export function InvoiceNewScreen({
           </div>
         )}
 
+        {quoteInvoices.length > 0 && (
+          <p className="text-sm text-ink-2">Parts of this quote already billed on {quoteInvoices.join(', ')} are left out below.</p>
+        )}
         <ItemsEditor items={lineItems} setItems={setLineItems} />
 
         {/* Optional Notes */}
@@ -397,7 +404,7 @@ export function InvoiceNewScreen({
           />
         </div>
 
-        <TotalsPreview totals={totals} taxLabel={settings.taxLabel} taxRate={settings.taxRate} dueLabel="Amount due" />
+        <TotalsPreview totals={totals} taxLabel={taxLabel} taxRate={taxRate} dueLabel="Amount due" />
 
         {error && <FormError>{error}</FormError>}
 

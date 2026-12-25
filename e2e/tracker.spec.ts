@@ -762,6 +762,49 @@ test('tracker: Create invoice on an accepted quote carries its summary and mater
   await expect(page.getByRole('link', { name: 'Create another invoice' })).toBeVisible();
 });
 
+test('tracker: invoices from a quote keep its rate and tax, and the second leaves out the parts already billed', async ({ page }) => {
+  await newJobWithHour(page, 'Panel swap');
+  await page.getByRole('link', { name: 'New quote' }).click();
+  await page.getByLabel('Scope of work').fill('Replace the main panel.');
+  for (const [i, [part, qty, price]] of [['Breakers', '4', '10.00'], ['Panel', '1', '200.00']].entries()) {
+    await page.getByRole('button', { name: '+ Add Materials' }).click();
+    await page.getByPlaceholder('Description').nth(i).fill(part!);
+    await page.getByLabel('Qty').nth(i).fill(qty!);
+    await page.getByPlaceholder('0.00').nth(i).fill(price!);
+  }
+  await page.getByRole('button', { name: 'Save quote' }).click();
+  await page.getByRole('button', { name: 'Mark accepted' }).click();
+  await expect(page.getByText('Status: accepted')).toBeVisible();
+
+  // The job's rate and the tax change after the customer accepted
+  await page.evaluate(async () => {
+    const { db, DEFAULT_SETTINGS } = await import('/priced-catalog/src/tracker/db.ts');
+    const { rows } = await db.allDocs({ include_docs: true, startkey: 'job:', endkey: 'job:\ufff0' });
+    await db.put({ ...rows[0].doc, rate: 130 });
+    await db.put({ ...DEFAULT_SETTINGS, taxRate: 0.09, taxLabel: 'New tax' });
+  });
+
+  // First invoice: 1 of the 4 breakers and the panel
+  await page.getByRole('link', { name: 'Create invoice' }).click();
+  await expect(page.getByText(/Rate: \$100\/hr \(quote Q-/)).toBeVisible();
+  await expect(page.getByText(/already billed/)).toHaveCount(0);
+  await page.getByLabel('Qty').first().fill('1');
+  await page.getByRole('button', { name: 'Save invoice' }).click();
+  const sheet = page.locator('.invoice-sheet');
+  await expect(sheet.locator('.row.grand')).toContainText('$324.70'); // 1 h at $100, $210 parts, 7% of the parts
+  await expect(sheet).not.toContainText('New tax');
+
+  await page.goBack();
+  await page.goBack();
+  await page.getByRole('link', { name: 'Create another invoice' }).click();
+  await expect(page.getByText(/already billed on INV-\d{4}-\d{3} are left out/)).toBeVisible();
+  await expect(page.getByPlaceholder('Description')).toHaveCount(1);
+  await expect(page.getByPlaceholder('Description')).toHaveValue('Breakers');
+  await expect(page.getByLabel('Qty')).toHaveValue('3');
+  await page.getByRole('button', { name: 'Save invoice' }).click();
+  await expect(sheet.locator('.row.grand')).toContainText('$32.10'); // 3 x $10 and 7%
+});
+
 test('tracker: an invoice lists the hours in the order they were worked', async ({ page }) => {
   await newJobWithHour(page, 'Bath');
   await page.evaluate(async () => {

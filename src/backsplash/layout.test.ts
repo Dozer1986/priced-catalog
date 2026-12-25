@@ -27,10 +27,14 @@ describe('parseIn / fmtIn', () => {
 
 describe('tileRegion', () => {
   it('pulls outer edges in one joint, not the seam between areas', () => {
-    const cells = tileRegion([area(0, 0, 10, 10), area(10, 0, 10, 10)], 0.25);
-    expect(cells).toEqual([
-      { x: 0.25, y: 0.25, w: 9.75, h: 9.5 },
-      { x: 10, y: 0.25, w: 9.75, h: 9.5 },
+    expect(tileRegion([area(0, 0, 10, 10), area(10, 0, 10, 10)], 0.25)).toEqual([{ x: 0.25, y: 0.25, w: 19.5, h: 9.5 }]);
+    // 12.7 + 23.4 is a hair less than 36.1 in the computer; that hair is no seam
+    expect(tileRegion([area(12.7, 0, 23.4, 10), area(36.1, 0, 10, 10)], 0.25)).toHaveLength(1);
+  });
+  it('keeps the joint around an inside corner', () => {
+    expect(tileRegion([area(0, 0, 10, 10), area(10, 0, 10, 5)], 0.25)).toEqual([
+      { x: 0.25, y: 0.25, w: 9.5, h: 9.5 },
+      { x: 9.75, y: 0.25, w: 10, h: 4.5 },
     ]);
   });
 });
@@ -73,6 +77,39 @@ describe('layout', () => {
     expect(below.every((p) => p.x >= 36 + spec.joint - 1e-9 && p.x + p.w <= 66 - spec.joint + 1e-9)).toBe(true);
     expect(l.trimSegments).toEqual([30]);
     expect(l.tilesToBuy).toBe(Math.ceil(l.tilesUsed * 1.1));
+  });
+
+  it('cuts the tile beside a window sill one joint short, without a false notch', () => {
+    const wall = [area(0, 0, 34.75, 6.375), area(0, 6.375, 34.75, 9.125), area(34.75, 0, 41.0625, 6.375)];
+    const l = layout({ ...spec, tileW: 5.875, tileH: 2.875 }, wall, []);
+    const beside = l.pieces.filter((p) => p.y > 6.1875 && p.x < 34.75);
+    expect(Math.max(...beside.map((p) => p.x + p.w))).toBeCloseTo(34.75 - 0.1875, 9);
+    expect(l.pieces.some((p) => p.notched)).toBe(false);
+  });
+
+  it('trims only the part of a side that no neighbour covers', () => {
+    const l = layout(spec, [area(0, 0, 16, 15), area(16, -3, 33, 21, { ...noTrim, left: true })], []);
+    expect(l.trimSegments).toEqual([3, 3]);
+    expect(l.caulkInches).toBeCloseTo(outlineLength([area(0, 0, 16, 15), area(16, -3, 33, 21)]) - 6, 6);
+    const lbTrim = { ...noTrim, left: true, bottom: true };
+    const sharedTrim = layout(spec, [area(0, 0, 90, 40, lbTrim), area(0, 0, 40, 90, lbTrim)], []);
+    expect(sharedTrim.trimSegments.reduce((s, v) => s + v, 0)).toBe(180);
+  });
+
+  it('warns when a size was changed and the next area was not moved, tiles or sheets', () => {
+    for (const s of [spec, { ...spec, pattern: 'penny' as const }]) {
+      expect(layout(s, [area(0, 0, 20.75, 10), area(20, 0, 20, 10)], []).warnings[0]).toContain('overlap by 3/4". If they should just touch, change Left (x) or Width');
+      expect(layout(s, [area(0, 0, 20, 5.5), area(0, 6, 20, 9)], []).warnings[0]).toContain('are 1/2" apart. If they should just touch, change Bottom (y) or Height');
+    }
+    // on purpose: touching, an L of crossing boxes, a strip inside another area
+    for (const areas of [[area(0, 0, 20, 10), area(20, 0, 20, 10)], [area(0, 0, 90, 40), area(0, 0, 40, 90)], [area(0, 0, 33, 21), area(31, 20, 2, 1)]]) {
+      expect(layout(spec, areas, []).warnings.filter((w) => !w.startsWith('Sliver'))).toEqual([]);
+    }
+  });
+
+  it('buys 110 tiles for 100 plus 10%', () => {
+    const l = layout({ ...spec, tileW: 1, tileH: 1, joint: 0, anchorX: 0, pattern: 'stacked' }, [area(0, 0, 10, 10)], []);
+    expect([l.tilesUsed, l.tilesToBuy]).toEqual([100, 110]);
   });
 
   it('flags pieces cut around an outlet', () => {
@@ -193,6 +230,18 @@ describe('floor & penny', () => {
     expect(bath.sqft).toBeCloseTo(bathNetSqft, 6);
     expect(bath.backerSheets).toBe(Math.ceil((bathNetSqft * 1.1) / 15));
     expect(bath.thinsetBags).toBe(Math.ceil(bathNetSqft / 50 + bathNetSqft / 80));
+  });
+
+  it('takes the shared part of overlapping cutouts off once', () => {
+    const box = (x: number, y: number): BsCutout => ({ id: `${x}`, label: 'Vanity', x, y, w: 20, h: 20, caulk: true });
+    const l = layout({ ...spec, pattern: 'penny' }, [area(0, 0, 60, 60)], [box(10, 10), box(20, 20)], 'floor');
+    expect(l.sqft * 144).toBeCloseTo((60 - 2 * spec.joint) ** 2 - (400 + 400 - 100), 6);
+    expect(Math.abs(l.caulkInches - 120)).toBeLessThan(0.5); // around both, not along the shared part
+    const sharedEdge = layout({ ...spec, pattern: 'penny' }, [area(0, 0, 60, 60)], [{ ...box(10, 10), h: 40 }, { ...box(10, 10), w: 40 }], 'floor');
+    expect(sharedEdge.caulkInches).toBeCloseTo(160, 6);
+    // a tile half under one cutout and half under the next is not cut, it is gone
+    const tiles = { ...spec, tileW: 12, tileH: 12, pattern: 'stacked' as const };
+    expect(layout(tiles, [area(0, 0, 60, 13)], [{ ...box(0, 0), w: 18 }, { ...box(18, 0), w: 18 }], 'floor').pieces.some((p) => p.x + p.w < 36)).toBe(false);
   });
 
   it('keeps wall layout results unchanged', () => {

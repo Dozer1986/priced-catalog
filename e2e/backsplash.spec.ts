@@ -28,6 +28,7 @@ test('backsplash: new layout from the tracker, edit it, draw an area and outlet,
   await tileW.fill('abc');
   await tileW.press('Tab');
   await expect(tileW).toHaveCSS('border-color', 'rgb(255, 107, 107)');
+  await expect(page.locator('#cuts')).toContainText('A red box above cannot be read');
   expect(await buy()).toBe(before);
   await tileW.fill('0');
   await tileW.press('Tab');
@@ -40,6 +41,7 @@ test('backsplash: new layout from the tracker, edit it, draw an area and outlet,
   await tileW.fill('12');
   await tileW.press('Tab');
   await expect.poll(buy).toBeLessThan(before);
+  await expect(page.locator('#cuts')).not.toContainText('cannot be read');
   await page.locator('[data-spec="pattern"]').selectOption('stacked');
 
   // draw a new area by dragging in the sketch
@@ -285,7 +287,7 @@ test('tiling floor guards: invalid sheetSqft/cornerSize rejected and round vs an
     await sheetSqft.fill(bad);
     await sheetSqft.press('Tab');
     await expect(sheetSqft).toHaveCSS('border-color', 'rgb(255, 107, 107)');
-    expect(await page.locator('#cuts').textContent()).toBe(sheetsBefore);
+    expect(await page.locator('#cuts').textContent()).toContain(sheetsBefore);
   }
   await sheetSqft.fill('2');
   await sheetSqft.press('Tab');
@@ -305,7 +307,7 @@ test('tiling floor guards: invalid sheetSqft/cornerSize rejected and round vs an
     await cornerSize.fill(bad);
     await cornerSize.press('Tab');
     await expect(cornerSize).toHaveCSS('border-color', 'rgb(255, 107, 107)');
-    expect(await page.locator('#cuts').textContent()).toBe(cutsBeforeBadCorner);
+    expect(await page.locator('#cuts').textContent()).toContain(cutsBeforeBadCorner);
   }
 
   // Checking Round clears angled corner

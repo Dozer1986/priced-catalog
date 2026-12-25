@@ -10,6 +10,14 @@ export function billableHours(minutes: number): number {
 }
 
 /**
+ * Oldest work first: by date, and within a day by when it was timed or typed in.
+ * shortcut: editing an entry typed by hand moves it to the end of its day, store when it was made if that bothers him.
+ */
+export function byWorkOrder(a: EntryDoc, b: EntryDoc): number {
+  return a.date.localeCompare(b.date) || (a.start ?? a.updatedAt ?? '').localeCompare(b.start ?? b.updatedAt ?? '');
+}
+
+/**
  * Parses user input in decimal hours ("2.5") or colon format ("2:30", "0:45")
  * into total minutes. Returns null on invalid format, empty input, negatives,
  * or minutes >= 60 in colon format.
@@ -64,17 +72,23 @@ export const PRICE_ERROR = 'Enter each price as a number, like 45 or 1,200.00.';
 
 export const hasBadPrice = (items: EditableItem[]) => items.some((item) => parsePriceCents(item.unitPriceStr) === null);
 
+/** Ends a part's description on a quote made from a room, until the part has a price. */
+export const PRICE_NEEDED = ' — price needed';
+
 /** The rows worth saving: blank rows are dropped. */
 export function toLineItems(items: EditableItem[]): InvoiceLineItem[] {
   return items
     .filter((item) => item.description.trim() || (parsePriceCents(item.unitPriceStr) ?? 0) > 0)
-    .map((item) => ({
-      kind: item.kind,
-      description: item.description.trim(),
-      qty: Number(item.qty) || 0,
-      unitPriceCents: parsePriceCents(item.unitPriceStr) ?? 0,
-      ...(item.receiptLine && { receiptLine: item.receiptLine }),
-    }));
+    .map((item) => {
+      const unitPriceCents = parsePriceCents(item.unitPriceStr) ?? 0;
+      return {
+        kind: item.kind,
+        description: unitPriceCents ? item.description.replace(PRICE_NEEDED, '').trim() : item.description.trim(),
+        qty: Number(item.qty) || 0,
+        unitPriceCents,
+        ...(item.receiptLine && { receiptLine: item.receiptLine }),
+      };
+    });
 }
 
 /** Saved lines back into form rows, so a saved quote can be edited or billed. */
@@ -106,7 +120,8 @@ export function unbilledReceiptLines(jobId: string, receipts: ReceiptDoc[], invo
     .flatMap((receipt) => {
       const open = receipt.lines.flatMap((line, lineIndex) => {
         const receiptLine = `${receipt._id}#${lineIndex}`;
-        return line.billable && !billed.has(receiptLine) ? [{ receipt, line, lineIndex, receiptLine }] : [];
+        const named = { ...line, description: line.description.trim() || line.item }; // typed by hand, often only the item
+        return line.billable && !billed.has(receiptLine) ? [{ receipt, line: named, lineIndex, receiptLine }] : [];
       });
       // A discount left off the invoice stays with the owner; once the receipt's items are all billed, stop offering it.
       return open.some(({ line }) => !isDiscount(line)) ? open : [];

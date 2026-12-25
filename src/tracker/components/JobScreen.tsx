@@ -8,6 +8,7 @@ import {
 } from '../db';
 import {
   billableHours,
+  byWorkOrder,
   parseHours,
   getLocalDateString,
   invoicesBilling,
@@ -322,10 +323,10 @@ export function JobScreen({
   const jobEntries = entries
     .filter((e) => e.jobId === existingJob._id)
     .sort((a, b) => {
-      // Sort running first, then newest date
+      // Sort running first, then newest work
       if (a.start && !a.end) return -1;
       if (b.start && !b.end) return 1;
-      return b.date.localeCompare(a.date);
+      return byWorkOrder(b, a);
     });
 
   const runningEntry = jobEntries.find((e) => e.start && !e.end);

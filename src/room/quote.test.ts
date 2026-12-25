@@ -134,6 +134,11 @@ describe('designToQuote', () => {
     ]);
   });
 
+  it('rounds the estimated hours like the quote form does', () => {
+    const design: RoomDesignResult = { ...sampleDesign, labor: [{ task: 'Wiring', hours: 4 / 3 }] };
+    expect(designToQuote(sampleRoom, design, sampleJob, settings, 'Q-2026-001', '2026-12-02').labor).toEqual([{ task: 'Wiring', hours: 1.33 }]);
+  });
+
   it('continues the quote number sequence and makes distinct drafts without overwriting', () => {
     const today = '2026-12-02';
     const firstNumber = nextQuoteNumber(['Q-2026-002', 'Q-2026-009'], today);

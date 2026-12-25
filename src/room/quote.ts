@@ -1,4 +1,4 @@
-import { addDays } from '../tracker/billing';
+import { addDays, PRICE_NEEDED } from '../tracker/billing';
 import type { InvoiceLineItem, JobDoc, QuoteDoc, RoomDesignResult, RoomDoc, SettingsDoc } from '../tracker/types';
 
 const MAX_SUMMARY_LENGTH = 280;
@@ -21,7 +21,7 @@ function partToLineItem(part: RoomDesignResult['parts'][number]): InvoiceLineIte
 
   return {
     kind: 'materials',
-    description: `${withNote} — price needed`,
+    description: `${withNote}${PRICE_NEEDED}`,
     qty: part.qty,
     unitPriceCents: 0,
   };
@@ -64,7 +64,7 @@ export function designToQuote(
     taxRate: settings.taxRate,
     taxLabel: settings.taxLabel,
     labor: design.labor
-      .map((row) => ({ task: row.task.trim(), hours: row.hours }))
+      .map((row) => ({ task: row.task.trim(), hours: Math.round(row.hours * 100) / 100 })) // as the quote form rounds them
       .filter((row) => row.task || row.hours > 0),
     items: design.parts.map(partToLineItem),
     createdAt: new Date().toISOString(),

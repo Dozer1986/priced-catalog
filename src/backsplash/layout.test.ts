@@ -91,6 +91,9 @@ describe('layout', () => {
     const l = layout(spec, [area(0, 0, 16, 15), area(16, -3, 33, 21, { ...noTrim, left: true })], []);
     expect(l.trimSegments).toEqual([3, 3]);
     expect(l.caulkInches).toBeCloseTo(outlineLength([area(0, 0, 16, 15), area(16, -3, 33, 21)]) - 6, 6);
+    const lbTrim = { ...noTrim, left: true, bottom: true };
+    const sharedTrim = layout(spec, [area(0, 0, 90, 40, lbTrim), area(0, 0, 40, 90, lbTrim)], []);
+    expect(sharedTrim.trimSegments.reduce((s, v) => s + v, 0)).toBe(180);
   });
 
   it('warns when a size was changed and the next area was not moved, tiles or sheets', () => {
@@ -234,6 +237,8 @@ describe('floor & penny', () => {
     const l = layout({ ...spec, pattern: 'penny' }, [area(0, 0, 60, 60)], [box(10, 10), box(20, 20)], 'floor');
     expect(l.sqft * 144).toBeCloseTo((60 - 2 * spec.joint) ** 2 - (400 + 400 - 100), 6);
     expect(Math.abs(l.caulkInches - 120)).toBeLessThan(0.5); // around both, not along the shared part
+    const sharedEdge = layout({ ...spec, pattern: 'penny' }, [area(0, 0, 60, 60)], [{ ...box(10, 10), h: 40 }, { ...box(10, 10), w: 40 }], 'floor');
+    expect(sharedEdge.caulkInches).toBeCloseTo(160, 6);
     // a tile half under one cutout and half under the next is not cut, it is gone
     const tiles = { ...spec, tileW: 12, tileH: 12, pattern: 'stacked' as const };
     expect(layout(tiles, [area(0, 0, 60, 13)], [{ ...box(0, 0), w: 18 }, { ...box(18, 0), w: 18 }], 'floor').pieces.some((p) => p.x + p.w < 36)).toBe(false);

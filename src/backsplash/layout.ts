@@ -244,7 +244,12 @@ function pointInConvexPoly(px: number, py: number, poly: [number, number][]): bo
 }
 
 /** Length of a cutout's edge with tile along it: not at a wall, and not where another cutout carries on. */
-function cutoutInteriorOutline(poly: [number, number][], areas: Rect[], others: [number, number][][]): number {
+function cutoutInteriorOutline(
+  poly: [number, number][],
+  areas: Rect[],
+  others: [number, number][][],
+  earlierCaulked: [number, number][][],
+): number {
   let total = 0;
   for (let i = 0; i < poly.length; i++) {
     const a = poly[i]!;
@@ -258,7 +263,14 @@ function cutoutInteriorOutline(poly: [number, number][], areas: Rect[], others: 
       const t = (s + 0.5) / steps;
       const x = a[0] + (b[0] - a[0]) * t;
       const y = a[1] + (b[1] - a[1]) * t;
-      if (covers(areas, x - nx, y - ny) && covers(areas, x + nx, y + ny) && !others.some((o) => pointInConvexPoly(x + nx, y + ny, o))) total += len / steps;
+      if (
+        covers(areas, x - nx, y - ny) &&
+        covers(areas, x + nx, y + ny) &&
+        !others.some((o) => pointInConvexPoly(x + nx, y + ny, o)) &&
+        !earlierCaulked.some((o) => pointInConvexPoly(x - nx, y - ny, o))
+      ) {
+        total += len / steps;
+      }
     }
   }
   return total;
@@ -324,16 +336,31 @@ export function trimRuns(areas: BsArea[]): Rect[] {
   const xs = sidesX(areas);
   const ys = sidesY(areas);
   const d = 1e-3;
-  return areas.flatMap((a) => {
-    const up = (x: number, beside: number) =>
-      stretches(ys, (y) => y > a.y && y < a.y + a.h && !covers(areas, beside, y)).map(([y, top]) => ({ x, y, w: 0, h: top - y }));
-    const across = (y: number, beside: number) =>
-      stretches(xs, (x) => x > a.x && x < a.x + a.w && !covers(areas, x, beside)).map(([x, end]) => ({ x, y, w: end - x, h: 0 }));
+  return areas.flatMap((a, i) => {
+    const earlier = areas.slice(0, i);
+    const up = (side: 'left' | 'right', x: number, beside: number, inside: number) => {
+      const done = earlier.filter((e) => e.trim[side]);
+      return stretches(ys, (y) => y > a.y && y < a.y + a.h && !covers(areas, beside, y) && !covers(done, inside, y)).map(([y, top]) => ({
+        x,
+        y,
+        w: 0,
+        h: top - y,
+      }));
+    };
+    const across = (side: 'top' | 'bottom', y: number, beside: number, inside: number) => {
+      const done = earlier.filter((e) => e.trim[side]);
+      return stretches(xs, (x) => x > a.x && x < a.x + a.w && !covers(areas, x, beside) && !covers(done, x, inside)).map(([x, end]) => ({
+        x,
+        y,
+        w: end - x,
+        h: 0,
+      }));
+    };
     return [
-      ...(a.trim.left ? up(a.x, a.x - d) : []),
-      ...(a.trim.right ? up(a.x + a.w, a.x + a.w + d) : []),
-      ...(a.trim.top ? across(a.y + a.h, a.y + a.h + d) : []),
-      ...(a.trim.bottom ? across(a.y, a.y - d) : []),
+      ...(a.trim.left ? up('left', a.x, a.x - d, a.x + d) : []),
+      ...(a.trim.right ? up('right', a.x + a.w, a.x + a.w + d, a.x + a.w - d) : []),
+      ...(a.trim.top ? across('top', a.y + a.h, a.y + a.h + d, a.y + a.h - d) : []),
+      ...(a.trim.bottom ? across('bottom', a.y, a.y - d, a.y + d) : []),
     ];
   });
 }
@@ -399,7 +426,16 @@ export function layout(spec: BsSpec, areas: BsArea[], cutouts: BsCutout[], surfa
   // Wall edges not covered by trim are caulked; on a floor, wall edges stay open under the baseboard.
   const wallCaulk = surface === 'wall' ? Math.max(0, outlineLength(areas) - trimSegments.reduce((s, v) => s + v, 0)) : 0;
   const cutoutCaulk = cutouts.reduce(
-    (sum, c, i) => (c.caulk ? sum + cutoutInteriorOutline(cutoutPolys[i]!, areas, cutoutPolys.filter((_, j) => j !== i)) : sum),
+    (sum, c, i) =>
+      c.caulk
+        ? sum +
+          cutoutInteriorOutline(
+            cutoutPolys[i]!,
+            areas,
+            cutoutPolys.filter((_, j) => j !== i),
+            cutoutPolys.filter((_, j) => j < i && cutouts[j]!.caulk),
+          )
+        : sum,
     0,
   );
   const caulkInches = wallCaulk + cutoutCaulk;

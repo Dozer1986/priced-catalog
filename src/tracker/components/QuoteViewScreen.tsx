@@ -1,6 +1,6 @@
 import type { InvoiceDoc, QuoteDoc } from '../types';
 import { removeDoc, saveDoc } from '../db';
-import { formatMoney, hoursLabel, quoteTotals } from '../billing';
+import { formatMoney, hoursLabel, PRICE_NEEDED, quoteTotals } from '../billing';
 import { SheetItemSections, SheetTotals } from './InvoiceParts';
 import '../invoice.css';
 
@@ -27,7 +27,11 @@ export function QuoteViewScreen({ quoteId, quotes, invoices }: { quoteId: string
   const totals = quoteTotals(quote);
   const quoteInvoices = invoices.filter((invoice) => invoice.quoteId === quote._id);
   const laborRows = quote.labor.filter((row) => row.hours > 0);
-  const setStatus = (status: QuoteDoc['status']) => saveDoc<QuoteDoc>(quote._id, (q) => q && { ...q, status });
+  const setStatus = (status: QuoteDoc['status']) => {
+    const free = quote.items.filter((item) => item.unitPriceCents === 0).map((item) => item.description.replace(PRICE_NEEDED, ''));
+    if (status === 'sent' && free.length && !window.confirm(`The customer sees $0.00 for: ${free.join(', ')}. Mark sent anyway?`)) return;
+    return saveDoc<QuoteDoc>(quote._id, (q) => q && { ...q, status });
+  };
 
   const handleDelete = async () => {
     if (window.confirm(`Delete quote ${quote.number}?`)) {

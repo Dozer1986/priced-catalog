@@ -264,7 +264,7 @@ export function InvoiceViewScreen({
         {/* Payment Terms & Footer */}
         <section className="terms">
           <p>
-            <b>Payment due</b> {invoice.paymentTerms}
+            <b>Payment due</b> {invoice.paymentTerms.replace(/^payment due[\s:]*/i, '')}
           </p>
           <p>
             <b>Thank you.</b> Questions about anything on this invoice or the system are welcome at any time.

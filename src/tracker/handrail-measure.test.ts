@@ -16,6 +16,14 @@ describe('handrail measure', () => {
     expect(parseLen('')).toBeNull();
     expect(parseLen('5 5/ 8')).toBeNaN();
     expect(parseLen('1/0')).toBeNaN();
+    expect(parseLen('.5')).toBe(0.5);
+  });
+
+  it('takes an inch mark before the fraction, and refuses a fraction no tape has', () => {
+    expect(parseLen('5"5/8')).toBe(5.625);
+    expect(parseLen('1"3/16')).toBe(1.1875);
+    expect(parseLen(`4'3"1/2`)).toBe(51.5);
+    expect(parseLen('55/8')).toBeNaN(); // 5 5/8 with the space missing, not 6-7/8
   });
 
   it('prints sixteenths', () => {
@@ -47,6 +55,15 @@ describe('handrail measure', () => {
     const blank = { post: null, note: '' };
     expect(computeFlight({ steps: [{ rise: '5', run: '', ...blank }, { rise: '', run: '20', ...blank }] }, S).missing).toBe(true);
     expect(computeFlight({ steps: [{ rise: '5', run: '', ...blank }, { rise: '5 5/ 8', run: '20', ...blank }] }, S).missing).toBe(true);
+  });
+
+  it('waits when a setting that goes into a length is unreadable, instead of counting it as 0', () => {
+    const steps = Array.from({ length: 3 }, (_, i) => ({ rise: '6', run: i ? '12' : '', post: null, note: '' }));
+    const missing = (change: Partial<typeof DEFAULT_SETTINGS>) => !!computeFlight({ steps }, settings({ ...DEFAULT_SETTINGS, ...change })).missing;
+    expect(missing({ trim: '1/2 in' })).toBe(true);
+    expect(missing({ span: '6 ft' })).toBe(true);
+    expect(missing({ plate: '' })).toBe(true);
+    expect(missing({ trim: '', stack: 'none' })).toBe(false); // no trim, and no bracket whose height would matter
   });
 
   it('merges offline edits to different fields of one measure job', () => {

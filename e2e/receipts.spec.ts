@@ -4,7 +4,7 @@ import { test, expect } from '@playwright/test';
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
 
 const receipt = {
-  date: '2026-11-14', vendor: 'Menards', storeCity: 'Carmel', storeState: 'IN', paidWith: 'Visa 6270',
+  date: '2026-11-14', vendor: 'Menards', storeCity: 'Carmel', storeState: 'IN', paidWith: 'Visa 1234',
   subtotal: 15, tax: 1.05, total: 16.05, notes: null,
   lines: [
     { item: 'SCREWS 50CT', description: 'Screws', sku: '2302134', qty: 2, unitPrice: 10, taxRate: 0.07 },
@@ -42,8 +42,8 @@ test('receipts: read a photo, check the lines, save', async ({ page }) => {
 
   await page.getByLabel('Category').first().fill('Tools'); // free text: no lists doc yet
   await expect(page.getByLabel('Billable').first()).toHaveValue('No');
-  await page.getByLabel('Project').first().fill('Smith');
-  await page.getByLabel('Project').nth(1).fill('Smith');
+  await page.getByLabel('Project').first().fill('Sample kitchen');
+  await page.getByLabel('Project').nth(1).fill('Sample kitchen');
   await page.getByRole('button', { name: 'Save receipt' }).dblclick();
 
   await expect(page.getByRole('heading', { name: 'Receipts' })).toBeVisible();
@@ -161,14 +161,14 @@ test('receipts: every line needs a project, and the list shows a receipt that is
   const dbModule = '/priced-catalog/src/tracker/db.ts';
   await page.evaluate(async (url) => {
     const { db } = await import(url);
-    await db.put({ _id: 'lists', type: 'lists', projects: ['Shop', 'Smith'], categories: ['Tools'], paidWith: ['Visa 6270'] });
+    await db.put({ _id: 'lists', type: 'lists', projects: ['Shop', 'Sample kitchen'], categories: ['Tools'], paidWith: ['Visa 1234'] });
   }, dbModule);
   await page.getByRole('link', { name: '+ New receipt' }).click();
   await page.locator('input[type=file]:not([capture])').setInputFiles({ name: 'r.png', mimeType: 'image/png', buffer: PNG });
 
   const save = page.getByRole('button', { name: 'Save receipt' });
   const projects = page.getByLabel('Project');
-  await projects.first().selectOption('Smith');
+  await projects.first().selectOption('Sample kitchen');
   await save.click();
   await expect(page.getByLabel('Date')).toBeFocused(); // Save stops at the field to fix
   await page.getByLabel('Date').fill('2026-11-14');
@@ -187,7 +187,7 @@ test('receipts: every line needs a project, and the list shows a receipt that is
   await expect(page.getByText('Waiting for ledger since 2026-01-05')).toBeVisible();
   await page.evaluate(async (url) => {
     const { db } = await import(url);
-    await db.put({ ...(await db.get('lists')), projects: ['Smith'] });
+    await db.put({ ...(await db.get('lists')), projects: ['Sample kitchen'] });
   }, dbModule);
   await expect(page.getByText('1 line needs a project')).toBeVisible();
   await expect(page.getByText('Waiting for ledger')).toHaveCount(0);

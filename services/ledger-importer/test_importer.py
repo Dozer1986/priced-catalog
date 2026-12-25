@@ -17,6 +17,8 @@ SOURCE = os.environ["LEDGER_SOURCE"]  # a copy of the real ledger; this test cop
 ENV_FILE = os.environ.get("COUCH_ENV_FILE", "/run/couch.env")
 COUCH = os.environ.get("COUCH_URL", "http://127.0.0.1:5984")
 LEDGER = "KAMOTec Expenses.ods"
+LISTS = importer.read_lists(SOURCE)
+PROJECT, CARD = LISTS["projects"][0], LISTS["paidWith"][0]  # whatever the ledger copy has: no real names in this file
 PHOTO = b"\xff\xd8 fake jpeg"
 
 
@@ -64,10 +66,10 @@ def setup(tmp_path, syncthing):
     couch.call("DELETE", "")
 
 
-def add_receipt(couch, n, project="Smith's", date="2026-11-14", lines=None):
+def add_receipt(couch, n, project=PROJECT, date="2026-11-14", lines=None):
     doc = {
         "_id": f"receipt:{n}", "type": "receipt", "status": "confirmed", "createdAt": f"2026-11-20T10:00:0{n}Z",
-        "date": date, "vendor": "Menards", "storeCity": "Carmel", "storeState": "IN", "paidWith": "Visa 6270",
+        "date": date, "vendor": "Menards", "storeCity": "Carmel", "storeState": "IN", "paidWith": CARD,
         "subtotalCents": 1500, "taxCents": 105, "totalCents": 1605, "notes": "Date from the return slip.",
         "lines": lines if lines is not None else [
             {"item": "SCREWS 50CT", "description": "Screws", "sku": "2302134", "qty": 2, "unitPriceCents": 1000,
@@ -95,7 +97,7 @@ def test_lock_present_means_no_write_but_lists_publish(setup):
     assert "importedAt" not in couch.get("receipt:1")
     assert not list(folder.glob(".*.bak-*"))
     lists = couch.get("lists")
-    assert "Smith's" in lists["projects"] and "Tools" in lists["categories"] and "Visa 6270" in lists["paidWith"]
+    assert PROJECT in lists["projects"] and "Tools" in lists["categories"] and CARD in lists["paidWith"]
 
 
 def test_syncthing_behind_means_no_write(setup):
@@ -327,7 +329,7 @@ def test_import_two_receipts_with_photo_name_clash_and_a_return(setup, capsys):
     rows, total = read_ledger(folder / LEDGER)
     assert max(rows) == first + 3  # receipt 3 was rolled back
     buy, ret = rows[first], rows[first + 1]
-    assert buy[importer.A][0] == "11/14/2026" and buy[importer.B][0] == "Smith's" and buy[importer.D][0] == "Carmel, IN"
+    assert buy[importer.A][0] == "11/14/2026" and buy[importer.B][0] == PROJECT and buy[importer.D][0] == "Carmel, IN"
     assert buy[importer.E][0] == "2026-11-14 Menards Carmel 2"
     assert buy[importer.R][0] == "Receipt total $16.05 (subtotal $15.00 + tax $1.05). Date from the return slip."
     assert ret[importer.R][0] == "" and ret[importer.P][0] == "Yes"

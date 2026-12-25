@@ -3,7 +3,7 @@ import { mergeEdits } from '../tracker/merge';
 import type { RoomDoc } from '../tracker/types';
 import { formatRoomLength, parseRoomLength, placeOpening, roomAreaSqFt, wallPath } from './geometry';
 
-const smithWalls = [
+const sampleWalls = [
   { id: 'north', length: 144, turn: 'right' as const, kind: 'stud' as const, note: '' },
   { id: 'right', length: 212, turn: 'right' as const, kind: 'stud' as const, note: '' },
   { id: 'south', length: 144, turn: 'right' as const, kind: 'stud' as const, note: '' },
@@ -25,21 +25,21 @@ describe('room measurements', () => {
 });
 
 describe('room floor-plan geometry', () => {
-  it("closes the Smith room's 12'0\" by 17'8\" rectangle at 212 square feet", () => {
-    const points = wallPath(smithWalls);
+  it("closes the sample room's 12'0\" by 17'8\" rectangle at 212 square feet", () => {
+    const points = wallPath(sampleWalls);
 
     expect(points.at(-1)).toEqual(points[0]);
-    expect(roomAreaSqFt(smithWalls)).toBeCloseTo(212, 1);
+    expect(roomAreaSqFt(sampleWalls)).toBeCloseTo(212, 1);
   });
 
-  it('places the Smith closet along the right wall segment', () => {
-    const closet = placeOpening(smithWalls, { wallId: 'right', offset: 24, width: 36 });
+  it('places the closet along the right wall segment', () => {
+    const closet = placeOpening(sampleWalls, { wallId: 'right', offset: 24, width: 36 });
 
     expect(closet).toEqual({ start: [144, 24], end: [144, 60] });
   });
 
   it('collapses an opening on a zero-length wall to a point instead of NaN', () => {
-    const walls = [{ ...smithWalls[0]!, length: 0 }, ...smithWalls.slice(1)];
+    const walls = [{ ...sampleWalls[0]!, length: 0 }, ...sampleWalls.slice(1)];
     const placed = placeOpening(walls, { wallId: walls[0]!.id, offset: 12, width: 36 });
 
     expect(placed.start).toEqual(placed.end);
@@ -49,14 +49,14 @@ describe('room floor-plan geometry', () => {
 
 describe('room conflict merge', () => {
   const base: RoomDoc = {
-    _id: 'room:smith',
+    _id: 'room:sample',
     type: 'room',
-    name: 'Smith room',
-    site: 'Smith home',
+    name: 'Sample room',
+    site: 'Sample home',
     jobId: '',
     date: '2026-12-02',
     existing: {
-      walls: smithWalls,
+      walls: sampleWalls,
       openings: [],
       ceiling: { kind: 'drywall', height: 96 },
       floorKind: 'concrete',
@@ -79,12 +79,12 @@ describe('room conflict merge', () => {
     };
     const laptop: RoomDoc = {
       ...base,
-      site: 'Smith home — basement',
+      site: 'Sample home, basement',
       updatedAt: '2026-12-02T13:01:00Z',
     };
 
     expect(mergeEdits(base, phone, laptop)).toMatchObject({
-      site: 'Smith home — basement',
+      site: 'Sample home, basement',
       requirements: ['Conference table for 4-6'],
     });
   });

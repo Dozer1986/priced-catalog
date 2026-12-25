@@ -1,7 +1,6 @@
 # Room Designer (KAMO Services) - spec
 
 Status: draft for Aaron's review, 2026-11-30. Phases 1-4 built; phase 5 (homepage tile) not yet.
-First real job: Ryan's Barffice (`~/sites/smith-home/projects/ryans-barffice/`).
 
 ## Goal
 Make room-remodel design jobs repeatable: capture the room, collect what the client likes, lay out the new room
@@ -22,7 +21,7 @@ in a 2D editor, have Claude write the full design, then turn it into a KAMO Serv
   outlets, switches, lights, HVAC vents (point on a wall or ceiling).
 - `proposed`: starts as a copy of `existing`, then edited. Walls flagged removed / new; placed items.
 - `inspiration`: photos attached to the doc, each tagged design | furniture | color | material | other,
-  with a note and a "reference only" flag (e.g. Ryan's render).
+  with a note and a "reference only" flag (e.g. the client's own render).
 - `requirements`: plain list ("conference table for 4-6, counter height", "bar hidden during work").
 - `decisions`: list of { question, answer, date } from the interactive design chat.
 - `design`: the generated design (see below), with model and date.
@@ -45,7 +44,7 @@ in a 2D editor, have Claude write the full design, then turn it into a KAMO Serv
 
 ## Item catalog
 Plain TS data file (like `src/data/services.ts`): name, category, default W x D x H, clearance needs.
-Starts with what the Barffice needs (high-top table, stools, lounge chair, TV,
+Starts with what a basement office with a bar needs (high-top table, stools, lounge chair, TV,
 under-counter fridge, base/upper cabinets, file drawers, can lights, LED strip, dimmer). Grows per job.
 
 ## Claude
@@ -59,11 +58,11 @@ under-counter fridge, base/upper cabinets, file drawers, can lights, LED strip, 
   the room doc; unknowns listed as questions, never guessed.
 
 ## Phases (each ships on its own, each has a check)
-1. Room doc + existing-room entry + inspiration photos. Check: enter the Barffice room on the phone, photos sync to
+1. Room doc + existing-room entry + inspiration photos. Check: enter a real room on the phone, photos sync to
    a second device.
-2. 2D configurator + item catalog. Check: lay out the Barffice proposed plan; clearance warnings fire on a
+2. 2D configurator + item catalog. Check: lay out that room's proposed plan; clearance warnings fire on a
    too-close stool.
-3. Claude questions + full design. Check: generate the Barffice design; every dimension in it matches the doc.
+3. Claude questions + full design. Check: generate that room's design; every dimension in it matches the doc.
 4. Design -> draft quote. Check: quote lines total matches the design's parts + labor.
 5. Homepage tile. Check: tile opens the page from the phone.
 Later: scan import; photo renders; client share link.

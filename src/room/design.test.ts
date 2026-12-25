@@ -89,7 +89,7 @@ describe('proposed-plan placement geometry', () => {
     expect(checkPlan(plan)).not.toContainEqual(expect.objectContaining({ kind: 'wall', itemIds: ['side-1'] }));
   });
 
-  it('fits the Smith Barffice fixture without clearance warnings', () => {
+  it('fits the basement office fixture without clearance warnings', () => {
     const plan = emptyPlan();
     plan.openings.push({ id: 'door', wallId: 'south', kind: 'door', offset: 54, width: 36, height: 80, swing: 'left-in' });
     plan.items = [

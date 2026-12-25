@@ -87,7 +87,7 @@ describe('merge of two offline edits of one receipt', () => {
     taxCents: 70,
     totalCents: 1070,
     notes: '',
-    lines: [newLine({ item: 'SCREWS', qty: 1, unitPriceCents: 1000, taxRate: 0.07, project: 'Smith' })],
+    lines: [newLine({ item: 'SCREWS', qty: 1, unitPriceCents: 1000, taxRate: 0.07, project: 'Sample kitchen' })],
     createdAt: '2026-11-10T10:00:00Z',
     updatedAt: '2026-11-10T10:00:00Z',
   };

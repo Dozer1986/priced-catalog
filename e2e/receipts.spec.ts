@@ -195,3 +195,84 @@ test('receipts: every line needs a project, and the list shows a receipt that is
   await save.click();
   await expect(projects.nth(1)).toBeFocused();
 });
+
+test('receipts: one pick fills every line, a second photo of the same receipt is asked about, and it can be deleted until it is in the ledger', async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem('kamotec_sync_creds', JSON.stringify({ url: 'http://127.0.0.1:59999/kamotec-time', username: 'kamotec', password: 'pw' }));
+  });
+  await page.route('http://127.0.0.1:8446/extract', (route) => route.fulfill({ json: { receipt }, headers: { 'Access-Control-Allow-Origin': '*' } }));
+  await page.goto('/priced-catalog/tracker.html#/receipts');
+  await expect(page.getByRole('heading', { name: 'Receipts' })).toBeVisible();
+  const dbModule = '/priced-catalog/src/tracker/db.ts';
+  await page.evaluate(async (url) => {
+    const { db } = await import(url);
+    await db.put({ _id: 'lists', type: 'lists', projects: ['Shop', 'Home - deck'], categories: ['Tools'], paidWith: ['Visa 1234'] });
+  }, dbModule);
+  const asked: string[] = [];
+  let answer = false;
+  page.on('dialog', (dialog) => {
+    asked.push(dialog.message());
+    return answer ? dialog.accept() : dialog.dismiss();
+  });
+  const photo = async () => {
+    await page.getByRole('link', { name: '+ New receipt' }).click();
+    await page.locator('input[type=file]:not([capture])').setInputFiles({ name: 'r.png', mimeType: 'image/png', buffer: PNG });
+    await expect(page.getByRole('heading', { name: 'Check the receipt' })).toBeVisible();
+  };
+  const all = page.getByLabel('Put all lines on');
+  const projects = page.getByLabel('Project');
+  const save = page.getByRole('button', { name: 'Save receipt' });
+
+  await photo();
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  await all.selectOption('Home - deck');
+  await expect(projects.nth(0)).toHaveValue('Home - deck');
+  await expect(projects.nth(1)).toHaveValue('Home - deck');
+  await expect(page.getByLabel('Billable').nth(1)).toHaveValue('No'); // follows the project, as when picked on the line
+  await projects.nth(1).selectOption('Shop');
+  await expect(all).toHaveValue('');
+  await save.click();
+  await expect(page.getByText('Waiting for ledger')).toHaveCount(1);
+  expect(asked).toEqual([]);
+
+  // The same receipt again: warned at once, asked on Save
+  await photo();
+  await expect(page.getByRole('alert')).toContainText('Another receipt has the same store, date and total');
+  await all.selectOption('Shop');
+  await save.click();
+  expect(asked).toEqual([expect.stringContaining('Save this one too?')]);
+  await expect(page.getByRole('heading', { name: 'Check the receipt' })).toBeVisible();
+  answer = true;
+  await save.click();
+  await expect(page.getByText('Waiting for ledger')).toHaveCount(2);
+
+  // Delete one: No keeps it, Yes removes it
+  await page.getByText('Menards').first().click();
+  await expect(page.getByRole('alert')).toContainText('keep only one');
+  answer = false;
+  const remove = page.getByRole('button', { name: 'Delete receipt' });
+  await remove.click();
+  await expect(remove).toBeVisible();
+  answer = true;
+  await remove.click();
+  await expect(page.getByText('Waiting for ledger')).toHaveCount(1);
+
+  // The import finishes between the tap and the delete: the receipt stays
+  await page.getByText('Menards').click();
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  await page.evaluate(async (url) => {
+    const { db } = await import(url);
+    const { rows } = await db.allDocs({ include_docs: true, startkey: 'receipt:', endkey: 'receipt:\uffff' });
+    const get = db.get.bind(db);
+    db.get = async (id: string, ...rest: unknown[]) => {
+      db.get = get;
+      await db.put({ ...rows[0].doc, importedAt: '2026-11-15T10:00:00Z' });
+      return get(id, ...rest);
+    };
+  }, dbModule);
+  await remove.click();
+  await expect(page.getByText('went into the ledger meanwhile, so it was not deleted')).toBeVisible();
+  await expect(page.getByText('In ledger')).toBeVisible();
+  await expect(remove).toHaveCount(0);
+  await expect(all).toHaveCount(0);
+});

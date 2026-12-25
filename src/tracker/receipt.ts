@@ -32,6 +32,12 @@ export function needsProject(line: Pick<ReceiptLine, 'project'>, projects: strin
   return line.project.trim() === '' || (projects.length > 0 && !projects.includes(line.project));
 }
 
+/** Another receipt with the same store, date and total: most likely the same paper photographed twice. */
+export function sameReceipt(fields: Pick<ReceiptDoc, 'date' | 'vendor' | 'totalCents'> & { lines: Priced[] }, id: string, receipts: ReceiptDoc[]): ReceiptDoc | undefined {
+  const key = (r: typeof fields) => JSON.stringify([r.date, r.vendor.trim().toLowerCase(), r.totalCents ?? linesTotalCents(r.lines)]);
+  return receipts.find((r) => r._id !== id && key(r) === key(fields));
+}
+
 /** What the reader service returns: dollars as printed, tax as a fraction. */
 export interface ExtractedReceipt {
   date: string | null;

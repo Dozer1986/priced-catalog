@@ -259,12 +259,13 @@ export function mergeConflictRows(rows: PouchDB.Core.AllDocsResponse<TrackerDoc>
 }
 
 /**
- * Deletes a document by ID.
+ * Deletes a document by ID, unless `keep` says the stored version must stay.
  */
-export async function removeDoc(id: string): Promise<void> {
+export async function removeDoc(id: string, keep?: (doc: TrackerDoc) => boolean): Promise<void> {
   try {
     const doc = await db.get(id);
-    await db.remove(doc);
+    if (keep?.(doc)) return;
+    await db.remove(doc); // refused when the document changed since the line above
   } catch (err: unknown) {
     if ((err as { status?: number }).status === 404) return;
     throw err;

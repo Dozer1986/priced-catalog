@@ -1,6 +1,6 @@
 import { useState } from 'react';
-import type { JobDoc, ListsDoc, ReceiptDoc } from '../types';
-import { saveDoc } from '../db';
+import type { InvoiceDoc, JobDoc, ListsDoc, ReceiptDoc } from '../types';
+import { removeDoc, saveDoc } from '../db';
 import { formatMoney } from '../billing';
 import { FormError } from './InvoiceParts';
 import { prepareFile, extractReceipt } from '../reader';
@@ -13,12 +13,14 @@ import {
   linesTotalCents,
   needsProject,
   parseSignedCents,
+  sameReceipt,
   totalMismatchCents,
 } from '../receipt';
 
 interface ReceiptScreenProps {
   receiptId?: string; // none: a new receipt
   receipts: ReceiptDoc[];
+  invoices: InvoiceDoc[];
   jobs: JobDoc[];
   lists?: ListsDoc;
 }
@@ -124,7 +126,7 @@ function Choice(props: { id: string; value: string; options?: string[]; onChange
   );
 }
 
-export function ReceiptScreen({ receiptId, receipts, jobs, lists }: ReceiptScreenProps) {
+export function ReceiptScreen({ receiptId, receipts, invoices, jobs, lists }: ReceiptScreenProps) {
   const receipt = receiptId ? receipts.find((r) => r._id === receiptId) : undefined;
   // What the form started from; a save writes only the fields that differ from it
   const [saved, setSaved] = useState<ReceiptFields | null>(() => (receipt ? (fromDraft(toDraft(receipt)) as ReceiptFields) : null));
@@ -159,6 +161,21 @@ export function ReceiptScreen({ receiptId, receipts, jobs, lists }: ReceiptScree
     }
   };
 
+  const parsedLines = (draft?.lines ?? []).map((l) => ({
+    qty: parseNumber(l.qty) || 0,
+    unitPriceCents: parseSignedCents(l.unitPrice, 0) ?? 0,
+    taxRate: (parseNumber(l.taxPct) || 0) / 100,
+  }));
+  // Amounts still being typed count as not read; Save checks them itself
+  const twin = draft && !readOnly
+    ? sameReceipt(
+        { date: draft.date, vendor: draft.vendor, totalCents: parseSignedCents(draft.total, null) ?? null, lines: parsedLines },
+        receipt?._id ?? newId,
+        receipts,
+      )
+    : undefined;
+  const twinText = `Another receipt has the same store, date and total${twin?.importedAt ? ', and it is already in the ledger' : ''}. If it is the same purchase, keep only one.`;
+
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!draft) return;
@@ -170,6 +187,7 @@ export function ReceiptScreen({ receiptId, receipts, jobs, lists }: ReceiptScree
     setError('');
     if (!receipt) {
       if (!file) return;
+      if (twin && !window.confirm(`${twinText} Save this one too?`)) return;
       const doc: ReceiptDoc = {
         _id: newId,
         type: 'receipt',
@@ -199,6 +217,17 @@ export function ReceiptScreen({ receiptId, receipts, jobs, lists }: ReceiptScree
     setNotice('Saved.');
   };
 
+  const handleDelete = async () => {
+    if (!receipt) return;
+    const billedOn = invoices.filter((i) => i.items.some((item) => item.receiptLine?.startsWith(`${receipt._id}#`))).map((i) => i.number);
+    const billed = billedOn.length ? ` ${billedOn.join(', ')} bills parts from it and stays as it is.` : '';
+    if (!window.confirm(`Delete this receipt and its photo? It will not go into the ledger.${billed}`)) return;
+    let imported = false;
+    await removeDoc(receipt._id, (cur) => (imported = cur.type === 'receipt' && !!cur.importedAt));
+    if (imported) setError('This receipt went into the ledger meanwhile, so it was not deleted.');
+    else window.location.hash = '#/receipts';
+  };
+
   const handleJobChange = async (nextJobId: string) => {
     setJobId(nextJobId);
     setNotice('');
@@ -213,12 +242,12 @@ export function ReceiptScreen({ receiptId, receipts, jobs, lists }: ReceiptScree
     setNotice('');
     setDraft((d) => d && { ...d, [key]: value });
   };
-  const setLine = (i: number, change: Partial<LineDraft>) => {
+  const setLine = (i: number | 'all', change: Partial<LineDraft>) => {
     setNotice('');
     setDraft((d) => {
       if (!d) return d;
       const lines = d.lines.map((l, j) => {
-        if (j !== i) return l;
+        if (i !== 'all' && j !== i) return l;
         const next = { ...l, ...change, billableSet: l.billableSet || 'billable' in change };
         // Billable follows the category and project until it is set by hand
         return next.billableSet ? next : { ...next, billable: defaultBillable(next.category, next.project) };
@@ -274,11 +303,6 @@ export function ReceiptScreen({ receiptId, receipts, jobs, lists }: ReceiptScree
     );
   }
 
-  const parsedLines = draft.lines.map((l) => ({
-    qty: parseNumber(l.qty) || 0,
-    unitPriceCents: parseSignedCents(l.unitPrice, 0) ?? 0,
-    taxRate: (parseNumber(l.taxPct) || 0) / 100,
-  }));
   const sumCents = linesTotalCents(parsedLines);
   const printedTotal = parseSignedCents(draft.total, null) ?? null;
   const mismatch = totalMismatchCents(parsedLines, printedTotal);
@@ -289,6 +313,7 @@ export function ReceiptScreen({ receiptId, receipts, jobs, lists }: ReceiptScree
         <h1 className="text-2xl font-bold tracking-tight text-ink">{receipt ? 'Receipt' : 'Check the receipt'}</h1>
         {readOnly && <span className="rounded bg-mark/20 px-2 py-1 text-xs font-medium text-mark">In ledger</span>}
       </div>
+      {twin && <div className="mb-4"><FormError>{twinText}</FormError></div>}
       <form onSubmit={handleSave}>
         <div className="mb-4">
           <label htmlFor="r-job" className="block text-sm font-medium text-ink">Job</label>
@@ -338,6 +363,18 @@ export function ReceiptScreen({ receiptId, receipts, jobs, lists }: ReceiptScree
           </div>
 
           <h2 className="pt-2 text-sm font-semibold uppercase tracking-wider text-ink-2">Lines</h2>
+          {!readOnly && draft.lines.length > 1 && (
+            <div>
+              <label htmlFor="r-all" className="block text-sm font-medium text-ink">Put all lines on</label>
+              <Choice
+                id="r-all"
+                value={draft.lines.every((l) => l.project === draft.lines[0]!.project) ? draft.lines[0]!.project : ''}
+                options={lists?.projects}
+                onChange={(v) => setLine('all', { project: v })}
+                className={inputClass}
+              />
+            </div>
+          )}
           {draft.lines.map((l, i) => (
             <div key={i} className="grid grid-cols-6 gap-2 rounded border border-rule bg-field p-3 text-xs text-ink-2">
               <label className="col-span-6">
@@ -419,6 +456,11 @@ export function ReceiptScreen({ receiptId, receipts, jobs, lists }: ReceiptScree
         {!readOnly && (
           <button type="submit" className="mt-4 flex min-h-[44px] w-full items-center justify-center rounded bg-mark px-4 py-2 font-semibold text-on-mark hover:opacity-90">
             Save receipt
+          </button>
+        )}
+        {receipt && !readOnly && (
+          <button type="button" onClick={handleDelete} className="mt-3 min-h-[44px] w-full rounded border border-red-500/50 px-4 py-2 text-sm font-semibold text-red-400 hover:bg-red-950/20">
+            Delete receipt
           </button>
         )}
         {notice && <p className="mt-2 text-center text-sm text-mark">{notice}</p>}

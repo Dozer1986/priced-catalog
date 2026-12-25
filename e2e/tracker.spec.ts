@@ -326,6 +326,64 @@ test('tracker: editing only the task keeps the real minutes', async ({ page }) =
   await expect(page.getByRole('row', { name: /Wired the dryer outlet/ })).toContainText('52m');
 });
 
+test('tracker: a rate of 0 stays 0 and an empty rate box uses the default rate, on a new and on an old job', async ({ page }) => {
+  for (const [typed, rate] of [['0', '$0/hr'], ['', '$100/hr']] as const) {
+    await page.goto('/priced-catalog/tracker.html#/job/new');
+    await page.getByLabel('Customer name').fill('Pat Example');
+    await page.getByLabel('Job name').fill(`Favor ${rate}`);
+    await page.getByLabel('Hourly rate ($)').fill(typed);
+    await page.getByRole('button', { name: 'Create job' }).click();
+    await expect(page.getByRole('heading', { name: `Favor ${rate}` })).toBeVisible();
+    await expect(page.getByText(rate, { exact: true })).toBeVisible();
+  }
+  for (const [typed, rate] of [['0', '$0/hr'], ['', '$100/hr']] as const) {
+    await page.getByRole('button', { name: 'Edit job' }).click();
+    await page.getByLabel('Rate ($/hr)').fill(typed);
+    await page.getByRole('button', { name: /Save/ }).click();
+    await expect(page.getByText(rate, { exact: true })).toBeVisible();
+  }
+});
+
+test('tracker: more than 16 hours is asked about when it is typed, not when only the task changes', async ({ page }) => {
+  await newJobWithHour(page, 'Fence');
+  const asked: string[] = [];
+  let answer = false;
+  page.on('dialog', (dialog) => {
+    asked.push(dialog.message());
+    return answer ? dialog.accept() : dialog.dismiss();
+  });
+  const hours = page.getByLabel(/Hours/);
+  await page.getByLabel('Task description').fill('Set the posts');
+  await hours.fill('16');
+  await page.getByRole('button', { name: 'Add time' }).click();
+  await expect(page.getByRole('row', { name: /Set the posts/ })).toContainText('16 hrs');
+  expect(asked).toEqual([]);
+
+  await page.getByLabel('Task description').fill('Hung the gate');
+  await hours.fill('25');
+  await page.getByRole('button', { name: 'Add time' }).click();
+  expect(asked).toEqual(['Really 25 hours?']);
+  await expect(hours).toHaveValue('25'); // No: nothing saved, ready to correct
+  await expect(page.getByRole('row', { name: /Hung the gate/ })).toHaveCount(0);
+  answer = true;
+  await page.getByRole('button', { name: 'Add time' }).click();
+  await expect(page.getByRole('row', { name: /Hung the gate/ })).toContainText('25 hrs');
+
+  asked.length = 0;
+  await page.getByRole('row', { name: /Hung the gate/ }).getByRole('button', { name: 'Edit' }).click();
+  const editHours = page.getByPlaceholder('Hours e.g. 2.5');
+  const editRow = page.locator('tr').filter({ has: editHours });
+  await editRow.locator('input[type="text"]').first().fill('Hung both gates');
+  await editRow.getByRole('button', { name: 'Save' }).click();
+  await expect(page.getByRole('row', { name: /Hung both gates/ })).toContainText('25 hrs');
+  expect(asked).toEqual([]);
+  await page.getByRole('row', { name: /Hung both gates/ }).getByRole('button', { name: 'Edit' }).click();
+  await editHours.fill('30');
+  await editRow.getByRole('button', { name: 'Save' }).click();
+  await expect(page.getByRole('row', { name: /Hung both gates/ })).toContainText('30 hrs');
+  expect(asked).toEqual(['Really 30 hours?']);
+});
+
 test('tracker: a double tap on Start starts one timer', async ({ page }) => {
   await newJobWithHour(page, 'Sink drain');
   await page.getByRole('link', { name: 'Jobs', exact: true }).click();

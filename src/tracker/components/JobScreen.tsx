@@ -9,6 +9,7 @@ import {
 import {
   billableHours,
   byWorkOrder,
+  confirmLongDay,
   parseHours,
   getLocalDateString,
   invoicesBilling,
@@ -55,7 +56,7 @@ export function JobScreen({
   const [customer, setCustomer] = useState(existingJob?.customer ?? '');
   const [address, setAddress] = useState(existingJob?.address ?? '');
   const [name, setName] = useState(existingJob?.name ?? '');
-  const [rate, setRate] = useState<number>(existingJob?.rate ?? settings.defaultRate);
+  const [rate, setRate] = useState(String(existingJob?.rate ?? settings.defaultRate)); // as typed: 0 is a free job, blank the default rate
   const [status, setStatus] = useState<'open' | 'closed'>(existingJob?.status ?? 'open');
   const [isEditingJob, setIsEditingJob] = useState(false);
   const [jobFormError, setJobFormError] = useState('');
@@ -110,7 +111,7 @@ export function JobScreen({
         customer: customer.trim(),
         address: address.trim(),
         name: name.trim(),
-        rate: Number(rate) || settings.defaultRate,
+        rate: rate.trim() ? Number(rate) : settings.defaultRate,
         status,
         createdAt: new Date().toISOString(),
       };
@@ -122,7 +123,7 @@ export function JobScreen({
         customer: customer.trim(),
         address: address.trim(),
         name: name.trim(),
-        rate: Number(rate) || settings.defaultRate,
+        rate: rate.trim() ? Number(rate) : settings.defaultRate,
         status,
       });
       setIsEditingJob(false);
@@ -138,6 +139,7 @@ export function JobScreen({
       setTimeError('Enter hours as 2.5 or 2:30 (minutes under 60)');
       return;
     }
+    if (!confirmLongDay(parsedMins)) return;
 
     const newEntry: EntryDoc = {
       _id: `entry:${crypto.randomUUID()}`,
@@ -175,6 +177,7 @@ export function JobScreen({
       setEditError('Enter hours as 2.5 or 2:30');
       return;
     }
+    if (parsedMins !== Math.round(entry.minutes ?? 0) && !confirmLongDay(parsedMins)) return;
     setEditError('');
 
     // Fields left as shown keep their stored value (a timer's exact minutes, the task as typed), so
@@ -274,7 +277,7 @@ export function JobScreen({
                 min={0}
                 step="any"
                 value={rate}
-                onChange={(e) => setRate(Number(e.target.value))}
+                onChange={(e) => setRate(e.target.value)}
                 className="fig mt-1 w-full rounded border border-rule bg-field px-3 py-2 text-ink focus:border-mark focus:outline-none"
               />
             </div>
@@ -346,7 +349,7 @@ export function JobScreen({
                 setCustomer(existingJob.customer);
                 setAddress(existingJob.address);
                 setName(existingJob.name);
-                setRate(existingJob.rate);
+                setRate(String(existingJob.rate));
                 setStatus(existingJob.status);
               }
               setIsEditingJob(!isEditingJob);
@@ -432,7 +435,7 @@ export function JobScreen({
                   min={0}
                   step="any"
                   value={rate}
-                  onChange={(e) => setRate(Number(e.target.value))}
+                  onChange={(e) => setRate(e.target.value)}
                   className="fig mt-1 w-full rounded border border-rule bg-paper px-2.5 py-1.5 text-sm text-ink"
                 />
               </div>

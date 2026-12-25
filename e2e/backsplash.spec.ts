@@ -50,7 +50,23 @@ test('backsplash: new layout from the tracker, edit it, draw an area and outlet,
   await page.mouse.move(box.x + box.width * 0.5, box.y + box.height * 0.3, { steps: 5 });
   await page.mouse.up();
   await expect(page.locator('#sketch rect[data-id]')).toHaveCount(6);
-  await expect(page.locator('#editor [data-tape="w"]')).toBeVisible();
+  const editW = page.locator('#editor [data-tape="w"]');
+  const editY = page.locator('#editor [data-tape="y"]');
+  await expect(editW).toBeVisible();
+
+  // feet-and-inches and negative below-counter values are accepted; missing-space and double-minus typos are rejected
+  await editW.fill(`3' 1/2"`);
+  await editW.press('Tab');
+  await expect(editW).not.toHaveCSS('border-color', 'rgb(255, 107, 107)');
+  await editY.fill('-2-11/16');
+  await editY.press('Tab');
+  await expect(editY).not.toHaveCSS('border-color', 'rgb(255, 107, 107)');
+  await editW.fill('361/2');
+  await editW.press('Tab');
+  await expect(editW).toHaveCSS('border-color', 'rgb(255, 107, 107)');
+  await editY.fill(`--2' 6"`);
+  await editY.press('Tab');
+  await expect(editY).toHaveCSS('border-color', 'rgb(255, 107, 107)');
 
   // place an outlet, then remove it
   await page.getByRole('button', { name: 'Place outlet' }).click();

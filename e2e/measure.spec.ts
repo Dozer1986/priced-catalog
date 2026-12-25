@@ -106,6 +106,21 @@ test('measure: what it cannot read is never called OK, and the cut list repeats 
   const results = page.locator('#res-0');
   await expect(results).toContainText('Rail height OK at every nosing');
 
+  // Inch mark before a fraction and leading-dot decimal are read; missing-space fraction is refused
+  const trim = page.getByLabel('Post trim allowance');
+  await trim.fill('.5');
+  await trim.press('Tab');
+  await expect(trim).not.toHaveClass(/badin/);
+  const rise1 = page.locator('table tr').nth(1).locator('input').first();
+  await rise1.fill('55/8');
+  await rise1.press('Tab');
+  await expect(rise1).toHaveClass(/badin/);
+  await expect(results).toContainText('Fill in every rise and run');
+  await rise1.fill('5"5/8');
+  await rise1.press('Tab');
+  await expect(rise1).not.toHaveClass(/badin/);
+  await expect(results).toContainText('Slope 15.8°');
+
   await page.getByLabel('Check: total rise').first().fill('67 1/2 in');
   await page.getByLabel('Check: total rise').first().press('Tab');
   await expect(results).toContainText('re-measure');
@@ -117,16 +132,25 @@ test('measure: what it cannot read is never called OK, and the cut list repeats 
   await expect(highest).toHaveClass(/badin/);
   await expect(results).toContainText('Rail height not checked');
 
+  await page.locator('#pc-0-0').uncheck(); // no post on the bottom timber
   await page.locator('#pc-0-11').uncheck(); // no post on the top timber
+  await expect(results).toContainText(/Rail runs .+ before the first post/);
   await expect(results).toContainText(/Rail runs 64-13\/16" past the last post/);
 
   await page.getByRole('button', { name: '3 Shop cut list' }).click();
-  for (const text of ['re-measure', 'Rail height not checked', 'past the last post', 'Not measured yet: Flight 2']) await expect(page.locator('#app')).toContainText(text);
+  for (const text of ['re-measure', 'Rail height not checked', 'before the first post', 'past the last post', 'Not measured yet: Flight 2', 'Cut tube, at its centre']) await expect(page.locator('#app')).toContainText(text);
   await expect(page.getByRole('row', { name: /Rail end caps/ })).toContainText('2'); // one measured flight
+
+  // Post-top bracket uses square top cuts, so "Cut tube" drops ", at its centre"
+  await page.getByRole('button', { name: '2 Enter' }).click();
+  await page.getByLabel('Rail sits on a post-top bracket').check();
+  await page.getByLabel(/Bracket height/).fill('1-1/2');
+  await page.getByLabel(/Bracket height/).press('Tab');
+  await page.getByRole('button', { name: '3 Shop cut list' }).click();
+  await expect(page.locator('th', { hasText: 'Cut tube' })).toHaveText('Cut tube');
 
   // A setting that goes into a length stops the list instead of counting as 0
   await page.getByRole('button', { name: '2 Enter' }).click();
-  const trim = page.getByLabel('Post trim allowance');
   await trim.fill('1/2 in');
   await trim.press('Tab');
   await expect(results).toContainText('A design setting is blank or cannot be read');

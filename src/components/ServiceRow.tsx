@@ -31,12 +31,12 @@ export function ServiceRow({
         style={{ background: tagColor[service.category] }}
       />
       <div className="grid grid-cols-1 gap-x-6 gap-y-3 py-4 pl-5 pr-4 lg:grid-cols-[minmax(0,1fr)_10rem_5rem_14rem_5.5rem] lg:items-start">
-        {/* name + blurb */}
+        {/* name + blurb; the name's button covers the whole row, the links and buttons after it stay on top */}
         <div className="min-w-0">
           <button
             type="button"
             onClick={onOpen}
-            className="min-h-11 text-left text-[15px] font-semibold leading-snug hover:underline"
+            className="min-h-11 text-left text-[15px] font-semibold leading-snug after:absolute after:inset-0 hover:underline"
           >
             {service.name}
           </button>
@@ -93,7 +93,7 @@ export function ServiceRow({
           {awaitingPrice(service) ? (
             <a
               href="#contact"
-              className="inline-flex min-h-11 items-center border border-ink px-2.5 py-1 text-[12px] font-medium hover:bg-mark hover:text-on-mark"
+              className="relative inline-flex min-h-11 items-center border border-ink px-2.5 py-1 text-[12px] font-medium hover:bg-mark hover:text-on-mark"
             >
               Ask for a quote
             </a>
@@ -101,7 +101,7 @@ export function ServiceRow({
             <button
               type="button"
               onClick={onAdd}
-              className="min-h-11 border border-ink px-2.5 py-1 text-[12px] font-medium hover:bg-mark hover:text-on-mark"
+              className="relative min-h-11 border border-ink px-2.5 py-1 text-[12px] font-medium hover:bg-mark hover:text-on-mark"
             >
               {inEstimate ? "Add again" : "Add"}
             </button>

@@ -17,7 +17,7 @@ function SourceCitation({
   return (
     <a
       href={`sources.html#${encodeURIComponent(sourceKey)}`}
-      className="underline decoration-rule underline-offset-2 hover:decoration-ink"
+      className="relative underline decoration-rule underline-offset-2 hover:decoration-ink"
     >
       {label}
     </a>
@@ -59,7 +59,7 @@ export function BandRule({
     <div className={expanded ? "pt-1" : ""}>
       <div
         aria-hidden="true"
-        className={`relative w-full ${expanded ? "h-3 mb-2" : "h-2 mb-1"}`}
+        className={`pointer-events-none relative w-full ${expanded ? "h-3 mb-2" : "h-2 mb-1"}`}
       >
         {/* the track */}
         <div className="absolute inset-x-0 top-1/2 h-px -translate-y-1/2 bg-rule" />

@@ -7,7 +7,6 @@ import secrets
 import shutil
 import socket
 import threading
-import urllib.request
 import zipfile
 
 import pytest

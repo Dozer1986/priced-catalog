@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import type { EntryDoc, InvoiceDoc, InvoiceTotals, ReceiptDoc, ReceiptLine } from './types';
 import {
   billableHours,
+  byWorkOrder,
   parseHours,
   parsePriceCents,
   invoiceTotals,
@@ -107,6 +108,13 @@ describe('billing pure functions', () => {
       const items = [{ kind: 'materials' as const, description: 'Screws', qty: 2, unitPriceCents: 1250, receiptLine: 'receipt:abc#0' }];
       expect(toLineItems(toEditableItems(items))).toEqual(items);
     });
+
+    it('keeps "price needed" on a part until it has a price', () => {
+      const part = { kind: 'materials' as const, description: 'Can light (each) — 4 in — price needed', qty: 6, unitPriceCents: 0 };
+      const [row] = toEditableItems([part]);
+      expect(toLineItems([row!])).toEqual([part]);
+      expect(toLineItems([{ ...row!, unitPriceStr: '18.50' }])).toEqual([{ ...part, description: 'Can light (each) — 4 in', unitPriceCents: 1850 }]);
+    });
   });
 
   describe('unbilledReceiptLines', () => {
@@ -131,12 +139,29 @@ describe('billing pure functions', () => {
       expect(unbilledReceiptLines('job:one', [jobReceipt], []).map((line) => line.receiptLine)).toEqual(['receipt:one#0']);
     });
 
+    it('names a line without a description by its item', () => {
+      const typed = receipt('typed', 'job:one', [{ ...receiptLine(), description: '' }]);
+      expect(unbilledReceiptLines('job:one', [typed], [])[0]!.line.description).toBe('SCREWS');
+    });
+
     it('drops a leftover discount once the receipt has no items left to bill', () => {
       const coupon = { ...receiptLine(), qty: 1, unitPriceCents: -500 };
       const withCoupon = receipt('three', 'job:one', [receiptLine(), coupon]);
       expect(unbilledReceiptLines('job:one', [withCoupon], []).map((line) => line.receiptLine)).toEqual(['receipt:three#0', 'receipt:three#1']);
       expect(unbilledReceiptLines('job:one', [withCoupon], [invoiceWithReceiptLine('receipt:three#0')])).toEqual([]);
     });
+  });
+
+  it('puts work in the order it was done, also within a day', () => {
+    const work = (task: string, date: string, times: Partial<EntryDoc>) => ({ task, date, ...times }) as EntryDoc;
+    const entries = [
+      work('Set the tub', '2026-06-02', { updatedAt: '2026-06-02T21:05:00.000Z' }),
+      work('Plumbing', '2026-06-02', { start: '2026-06-02T17:00:00.000Z', updatedAt: '2026-06-03T09:00:00.000Z' }),
+      work('Cleanup', '2026-06-03', {}),
+      work('Tore out the old tub', '2026-06-02', { start: '2026-06-02T12:00:00.000Z' }),
+      work('Bought the tub', '2026-05-30', { updatedAt: '2026-06-04T09:00:00.000Z' }),
+    ];
+    expect(entries.sort(byWorkOrder).map((e) => e.task)).toEqual(['Bought the tub', 'Tore out the old tub', 'Plumbing', 'Set the tub', 'Cleanup']);
   });
 
   describe('billableHours', () => {

@@ -677,6 +677,25 @@ test('tracker: Create invoice on an accepted quote carries its summary and mater
   await expect(page.getByRole('link', { name: 'Create another invoice' })).toBeVisible();
 });
 
+test('tracker: an invoice lists the hours in the order they were worked', async ({ page }) => {
+  await newJobWithHour(page, 'Bath');
+  await page.evaluate(async () => {
+    const { db } = await import('/priced-catalog/src/tracker/db.ts');
+    const jobId = location.hash.replace('#/job/', '');
+    // ids run against the dates, so an invoice in id order would be wrong
+    await db.bulkDocs([
+      { _id: 'entry:0', type: 'entry', jobId, date: '2026-05-03', task: 'Set the tub', minutes: 60 },
+      { _id: 'entry:1', type: 'entry', jobId, date: '2026-05-02', task: 'Plumbing', start: '2026-05-02T17:00:00.000Z', end: '2026-05-02T18:00:00.000Z', minutes: 60 },
+      { _id: 'entry:2', type: 'entry', jobId, date: '2026-05-02', task: 'Tore out the old tub', start: '2026-05-02T12:00:00.000Z', end: '2026-05-02T13:00:00.000Z', minutes: 60 },
+    ] as never[]);
+  });
+  await expect(page.getByRole('row', { name: /Set the tub/ })).toBeVisible();
+  await page.getByRole('link', { name: 'Create invoice' }).click();
+  await page.getByLabel('One-sentence summary').fill('New tub.');
+  await page.getByRole('button', { name: 'Save invoice' }).click();
+  await expect(page.locator('.hours tbody tr td:first-child')).toHaveText(['Tore out the old tub', 'Plumbing', 'Set the tub', 'First hour']);
+});
+
 test('tracker: a used invoice number is refused, and an offline twin can be renumbered and deleted', async ({ page }) => {
   await page.clock.install({ time: new Date('2026-06-01T10:00:00') });
   await newJobWithHour(page, 'Gutter clean');

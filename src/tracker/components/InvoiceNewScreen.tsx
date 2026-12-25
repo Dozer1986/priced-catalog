@@ -3,6 +3,7 @@ import type { JobDoc, EntryDoc, SettingsDoc, InvoiceDoc, QuoteDoc, ReceiptDoc } 
 import { saveDoc } from '../db';
 import {
   billableHours,
+  byWorkOrder,
   invoiceTotals,
   nextInvoiceNumber,
   formatMoney,
@@ -43,9 +44,9 @@ export function InvoiceNewScreen({
 
   // Finished, un-invoiced entries for this job
   const finishedEntries = useMemo(() => {
-    return entries.filter(
-      (e) => e.jobId === jobId && (!e.start || Boolean(e.end)) && invoicesBilling(e._id, invoices).length === 0
-    );
+    return entries
+      .filter((e) => e.jobId === jobId && (!e.start || Boolean(e.end)) && invoicesBilling(e._id, invoices).length === 0)
+      .sort(byWorkOrder);
   }, [entries, invoices, jobId]);
 
   // Checklist of entries (all checked by default)

@@ -290,6 +290,11 @@ test('tracker: when a save fails, the next tap on Save tries again', async ({ pa
       return request;
     };
   });
+  const alerts: string[] = []; // accepted here: a click waits for its dialog, so accepting after the click can hang
+  page.on('dialog', (dialog) => {
+    alerts.push(dialog.message());
+    return dialog.accept();
+  });
   for (const [link, field, button] of [['Create invoice', 'One-sentence summary', 'Save invoice'], ['New quote', 'Scope of work', 'Save quote']] as const) {
     await page.getByRole('link', { name: link }).click();
     await page.getByLabel(field).fill('Built the gate.');
@@ -301,11 +306,9 @@ test('tracker: when a save fails, the next tap on Save tries again', async ({ pa
       await page.getByLabel('Price ($)').fill('10');
     }
     for (const tap of ['first', 'second']) {
-      const dialog = page.waitForEvent('dialog', { timeout: 5000 });
+      alerts.length = 0;
       await page.getByRole('button', { name: button }).click();
-      const alert = await dialog.catch(() => null);
-      expect(alert?.message(), `${button}, ${tap} tap`).toContain('Close the app, open it again and check');
-      await alert?.accept();
+      await expect.poll(() => alerts, `${button}, ${tap} tap`).toContainEqual(expect.stringContaining('Close the app, open it again and check'));
       await expect(page.getByRole('alert')).toHaveCount(0);
     }
     await page.getByRole('link', { name: /Back/ }).click();

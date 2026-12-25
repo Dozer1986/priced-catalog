@@ -12,6 +12,7 @@ import base64
 import datetime as dt
 import glob
 import json
+import math
 import os
 import re
 import shutil
@@ -90,13 +91,16 @@ class Couch:
         return sorted(
             (d for d in docs if d.get("type") == "receipt" and d.get("status") == "confirmed"
              and not d.get("importedAt") and not d.get("_conflicts")),
-            key=lambda d: (d.get("date", ""), d.get("createdAt", "")),
+            key=lambda d: (str(d.get("date") or ""), str(d.get("createdAt") or "")),
         )
 
     def unchanged(self, docs):
-        """True when nobody saved or deleted any of these docs since they were read."""
-        rows = self.call("POST", "/_all_docs", {"keys": [d["_id"] for d in docs]})["rows"]
-        return [r.get("value", {}).get("rev") for r in rows] == [d["_rev"] for d in docs]
+        """True when nobody saved, deleted or conflicted any of these docs since they were read."""
+        rows = self.call("POST", "/_all_docs?include_docs=true&conflicts=true", {"keys": [d["_id"] for d in docs]})["rows"]
+        return len(rows) == len(docs) and all(
+            (doc := row.get("doc")) and doc.get("_rev") == d["_rev"] and not doc.get("_conflicts")
+            for row, d in zip(rows, docs)
+        )
 
     def attachment(self, doc):
         name = next(iter(doc.get("_attachments") or {}), None)
@@ -194,6 +198,17 @@ def syncthing_settled(url, config_xml, folder, device_name):
 
 # ---------- what goes in the ledger ----------
 
+def as_text(value):
+    return str(value or "")
+
+
+def finite(value):
+    n = float(value)
+    if not math.isfinite(n):
+        raise ValueError(f"non-finite number: {value!r}")
+    return n
+
+
 def money(cents):
     return f"${abs(cents) / 100:,.2f}" if cents >= 0 else f"-${abs(cents) / 100:,.2f}"
 
@@ -205,8 +220,9 @@ def first_line_note(r):
                      f"tax {money(r['taxCents'])}" if r.get("taxCents") is not None else None]
         breakdown = " + ".join(b for b in breakdown if b)
         parts.append(f"Receipt total {money(r['totalCents'])}" + (f" ({breakdown})." if breakdown else "."))
-    if r.get("notes", "").strip():
-        parts.append(r["notes"].strip())
+    notes = as_text(r.get("notes")).strip()
+    if notes:
+        parts.append(notes)
     return " ".join(parts)
 
 
@@ -217,7 +233,7 @@ def clean(text):
 def photo_name(r, attachment_name, folder, taken):
     """Receipts/<YYYY>/<YYYY-MM-DD> <Vendor> <City>.<ext>, with " 2", " 3" on a clash. Never an existing name."""
     ext = attachment_name.rsplit(".", 1)[-1].lower()
-    stem = " ".join(x for x in (r["date"], clean(r.get("vendor", "")), clean(r.get("storeCity", ""))) if x)
+    stem = " ".join(x for x in (r["date"], clean(as_text(r.get("vendor"))), clean(as_text(r.get("storeCity")))) if x)
     n = 1
     while True:
         name = f"{stem}{'' if n == 1 else f' {n}'}.{ext}"
@@ -229,15 +245,15 @@ def photo_name(r, attachment_name, folder, taken):
 
 def ledger_rows(r):
     """The values for each Expenses row of a receipt, by column."""
-    store = ", ".join(x for x in (r.get("storeCity", "").strip(), r.get("storeState", "").strip()) if x)
+    store = ", ".join(x for x in (as_text(r.get("storeCity")).strip(), as_text(r.get("storeState")).strip()) if x)
     rows = []
     for i, line in enumerate(r["lines"]):
         rows.append({
             A: dt.date.fromisoformat(r["date"]),
-            B: line["project"], C: r.get("vendor", ""), D: store,
-            F: line["item"], G: line["description"], H: line["sku"], I: line["category"],
-            J: float(line["qty"]), K: line["unitPriceCents"] / 100, M: float(line["taxRate"]),
-            P: "Yes" if line["billable"] else "No", Q: r.get("paidWith", ""),
+            B: as_text(line["project"]), C: as_text(r.get("vendor")), D: store,
+            F: as_text(line["item"]), G: as_text(line["description"]), H: as_text(line["sku"]), I: as_text(line["category"]),
+            J: finite(line["qty"]), K: finite(line["unitPriceCents"] / 100), M: finite(line["taxRate"]),
+            P: "Yes" if line["billable"] else "No", Q: as_text(r.get("paidWith")),
             R: first_line_note(r) if i == 0 else "",
         })
     return rows
@@ -374,11 +390,11 @@ def check_rows(doc, start_row, rows, summary_before):
         total = sheet.getCellByPosition(COL_O, start_row - 1 + n).getValue()
         expected = values[J] * values[K] * (1 + values[M])
         # Exact up to float noise, which also makes round(total, 2) == round(expected, 2)
-        if abs(total - expected) > 1e-6:
+        if not abs(total - expected) <= 1e-6:
             return f"row {start_row + n}: Total {total} but {values[J]} x {values[K]} x (1 + {values[M]}) = {expected}"
         added += total
     rose = summary_total(doc) - summary_before
-    if abs(rose - added) > 1e-6:
+    if not abs(rose - added) <= 1e-6:
         return f"Summary total rose by {rose:.4f}, new rows add up to {added:.4f} (is every project on the Lists sheet?)"
     return None
 

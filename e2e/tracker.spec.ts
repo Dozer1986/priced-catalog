@@ -478,6 +478,26 @@ test('tracker: on a phone no field has text so small that an iPhone zooms in, an
   }
 });
 
+test('tracker: every page in the menu belongs to the installed app', async ({ page }) => {
+  await page.goto('/priced-catalog/tracker.html');
+  await expect(page.getByRole('link', { name: 'Tiling' })).toBeVisible();
+  // A page outside the manifest's scope opens in the phone's browser view instead of the app
+  const outside = await page.evaluate(async () => {
+    const manifest = document.querySelector<HTMLLinkElement>('link[rel=manifest]')!.href;
+    const scope = new URL((await (await fetch(manifest)).json()).scope, manifest).href;
+    return [...document.querySelectorAll<HTMLAnchorElement>('nav a')].map((a) => a.href).filter((href) => !href.startsWith(scope));
+  });
+  expect(outside).toEqual([]);
+});
+
+test('tracker: asks the browser to keep its data when space runs low', async ({ page }) => {
+  await page.addInitScript(() => {
+    StorageManager.prototype.persist = async () => (localStorage.setItem('asked-to-keep', 'yes'), false);
+  });
+  await page.goto('/priced-catalog/tracker.html');
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('asked-to-keep'))).toBe('yes');
+});
+
 test('tracker: on a phone the header fits the screen without sideways scrolling', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/priced-catalog/tracker.html#/receipts');

@@ -2,7 +2,7 @@
   "name": "KAMO Services",
   "short_name": "KAMO Services",
   "start_url": "./tracker.html",
-  "scope": "./tracker",
+  "scope": "./",
   "display": "standalone",
   "background_color": "#0a0e14",
   "theme_color": "#0a0e14",

@@ -17,6 +17,7 @@ describe('handrail measure', () => {
     expect(parseLen('5 5/ 8')).toBeNaN();
     expect(parseLen('1/0')).toBeNaN();
     expect(parseLen('.5')).toBe(0.5);
+    expect(parseLen("4'")).toBe(48);
   });
 
   it('takes an inch mark before the fraction, and refuses a fraction no tape has', () => {
@@ -43,6 +44,21 @@ describe('handrail measure', () => {
     expect(r.posts[0]!.along).toBeCloseTo(2.86, 2); // setback counted once
     expect(r.posts[0]!.under).toBeCloseTo(35.219, 3);
     expect(r.heights.every((h) => h >= 34 && h <= 38)).toBe(true);
+  });
+
+  it('takes the plate and the bracket off every tube, and gives the angle and the gap between posts', () => {
+    const steps = Array.from({ length: 4 }, (_, i) => ({ rise: '7', run: i ? '10' : '', post: null, note: '' }));
+    const flight = (change: Partial<typeof DEFAULT_SETTINGS>) => {
+      const r = computeFlight({ steps }, settings({ ...DEFAULT_SETTINGS, ...change }));
+      if (r.missing) throw new Error('missing');
+      return r;
+    };
+    const [plain, bracket] = [flight({}), flight({ bracket: true, stack: '2-1/4' })];
+    expect(plain.deg).toBeCloseTo(34.992, 3);
+    expect(plain.spans).toEqual([expect.closeTo(36.62, 2)]); // two posts, 30 x 21 apart
+    // 36 + 0.7 x 2-3/4 of setback, less a 1-1/2 rail at this slope, less the 3/8 plate; the same on every timber
+    expect(plain.posts.map((p) => p.tube)).toEqual([expect.closeTo(35.719, 3), expect.closeTo(35.719, 3)]);
+    expect(bracket.posts.map((p) => p.tube)).toEqual([expect.closeTo(33.469, 3), expect.closeTo(33.469, 3)]);
   });
 
   it('takes posts set by hand', () => {

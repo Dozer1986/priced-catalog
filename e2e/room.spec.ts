@@ -17,6 +17,21 @@ test('room: walls typed as on a tape measure give the floor area, and survive a 
   }
   await expect(page.locator('#app')).toContainText('125.0 sq ft');
 
+  // After a length, the next field takes the focus and the first click on a button counts
+  const lengths = page.getByLabel('Length');
+  await lengths.nth(0).fill(`12' 6"`);
+  await lengths.nth(0).press('Tab');
+  await expect(page.locator('#app :focus')).toHaveCount(1);
+  await lengths.nth(1).fill(`11'`);
+  await expect(page.locator('#app')).toContainText('125.0 sq ft');
+  await lengths.nth(1).press('Tab');
+  await expect(page.locator('#app')).not.toContainText('125.0 sq ft'); // the plan follows at once
+  await lengths.nth(1).fill(`10'`);
+  await page.getByRole('button', { name: '+ Add wall' }).click({ delay: 100 });
+  await expect(lengths).toHaveCount(5);
+  await page.getByRole('button', { name: 'Delete wall' }).last().click();
+  await expect(page.locator('#app')).toContainText('125.0 sq ft');
+
   // Missing-space fraction is rejected and leaves the saved wall length intact
   const lastWall = page.getByLabel('Length').last();
   await lastWall.fill('55/8');

@@ -51,11 +51,25 @@ test('measure: enter a flight on the phone, get checks and a cut list, survive a
   await rise2.press('Tab');
   await expect(page.getByText(/Slope 15\.8°/)).toBeVisible();
 
-  // A tap at the edge of a Post cell ticks its box
+  // The first click straight from a box counts, also while the box is still being saved
+  const timbers = await rows.count();
+  await rise2.fill('5-3/4');
+  await page.getByRole('button', { name: '+ timber' }).click({ delay: 100 });
+  await expect(rows).toHaveCount(timbers + 1);
+  await rise2.fill('5-5/8');
+  await page.getByRole('button', { name: '- timber' }).click({ delay: 100 });
+  await expect(rows).toHaveCount(timbers);
+  await expect(page.getByText(/Slope 15\.8°/)).toBeVisible();
+
+  // A tap near any corner of a Post cell ticks its box
   const post3 = page.getByLabel('Timber 3 post', { exact: true });
-  await expect(post3).not.toBeChecked();
-  await page.getByRole('cell').filter({ has: post3 }).click({ position: { x: 3, y: 3 } });
-  await expect(post3).toBeChecked();
+  const cell = page.getByRole('cell').filter({ has: post3 });
+  const { width, height } = (await cell.boundingBox())!;
+  for (const [i, position] of [{ x: 2, y: 2 }, { x: width - 2, y: 2 }, { x: 2, y: height - 3 }, { x: width - 2, y: height - 3 }].entries()) {
+    await cell.click({ position });
+    await expect(post3).toBeChecked({ checked: i % 2 === 0 });
+  }
+  await post3.check();
   await page.getByRole('button', { name: 'Auto posts' }).click();
   await expect(post3).not.toBeChecked();
 

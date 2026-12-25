@@ -80,7 +80,7 @@ function setLength(path, value) {
     return;
   }
   set(path, inches);
-  render();
+  document.getElementById('plan').innerHTML = floorPlan(room()); // only the plan: the next field may have the focus already
 }
 
 function pushUndo(plan) {
@@ -421,7 +421,7 @@ function floorPlan(doc) {
 
 function existingScreen(doc) {
   const ceiling = doc.existing.ceiling;
-  return `${jobSection(doc)}<section><h2>Floor plan</h2>${floorPlan(doc)}</section>
+  return `${jobSection(doc)}<section><h2>Floor plan</h2><div id="plan">${floorPlan(doc)}</div></section>
     <section><h2>Walls, in order</h2><p class="muted">Start at one corner and work around the room. Enter each wall, then the direction you turn.</p>
       ${doc.existing.walls.map((wall, index) => wallCard(doc, wall, index)).join('')}
       <button class="primary" onclick="addWall()">+ Add wall</button>
@@ -815,13 +815,16 @@ function render() {
   if (tab === 'inspiration') void loadThumbnails();
 }
 
+/** Redrawing now would throw away what is being typed, or the click on a button that is still held down. */
+const busy = () => document.querySelector(':active') || document.activeElement?.matches('input, select, textarea');
+
 /** Called on load and whenever this device or sync changes the database. */
 export function update(nextRooms, nextJobs, nextQuotes = []) {
   if (saving) { stale = true; return; }
   rooms = nextRooms.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   jobs = nextJobs;
   quotes = nextQuotes;
-  if (document.activeElement?.matches('input, select, textarea')) stale = true;
+  if (busy()) stale = true;
   else render();
 }
 
@@ -836,8 +839,10 @@ export function start(nextStore) {
   });
   document.getElementById('rooms').onchange = (event) => { setCurrent(event.target.value); render(); };
   document.querySelectorAll('.tabs button').forEach((button) => { button.onclick = () => { tab = button.dataset.tab; render(); }; });
-  document.addEventListener('focusout', () => setTimeout(() => {
-    if (stale && saving === 0 && !document.activeElement?.matches('input, select, textarea')) { stale = false; store.refresh(); }
-  }));
+  const catchUp = () => setTimeout(() => {
+    if (stale && saving === 0 && !busy()) { stale = false; store.refresh(); }
+  });
+  document.addEventListener('focusout', catchUp);
+  document.addEventListener('pointerup', catchUp);
   store.onSyncStatus((status) => { document.getElementById('sync').textContent = status; });
 }

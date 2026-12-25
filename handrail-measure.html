@@ -24,7 +24,7 @@ table{border-collapse:collapse;width:100%;margin:6px 0}
 td,th{border-bottom:1px solid var(--rule);padding:4px;text-align:left;vertical-align:middle}
 th{background:var(--paper);color:var(--ink-2);font-size:13px}
 td input{width:5.5em}
-td label{display:block;margin:-4px;padding:9px 4px} /* a tap anywhere in the cell ticks its box */
+td{position:relative}td label{margin:0}td label::after{content:'';position:absolute;inset:0}td label input{position:relative;z-index:1} /* a tap anywhere in the cell ticks its box */
 input.badin{border:2px solid #ff6b6b;background:#3a1416}
 .bad{color:#ff6b6b;font-weight:600}.ok{color:var(--mark)}.muted{color:var(--ink-2);font-size:13px}
 button{font-size:14px;padding:5px 9px;border-radius:5px;border:1px solid var(--rule);background:var(--field);color:var(--ink)}

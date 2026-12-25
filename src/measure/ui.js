@@ -242,13 +242,15 @@ function render() {
   renderResults();
 }
 
+/** Redrawing now would throw away what is being typed, or the click on a button that is still held down. */
+const busy = () => document.querySelector(':active') || document.activeElement?.matches('input, select');
+
 /** Called by main.ts on load and whenever the database changes (this device or a sync). */
 export function update(nextDocs, nextJobs) {
   if (saving) { stale = true; return; }
   docs = nextDocs.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   jobs = nextJobs;
-  // Redrawing would throw away what is being typed; draw once the field is left.
-  if (document.activeElement?.matches('input, select')) pending = true; else render();
+  if (busy()) pending = true; else render();
 }
 
 export function start(s) {
@@ -256,9 +258,9 @@ export function start(s) {
   Object.assign(window, { unreadable, newProject, dupProject, delProject, exportJSON, importJSON, set, addFlight, stepCount, delFlight, togglePost, autoPosts });
   document.getElementById('proj').onchange = e => { setCur(e.target.value); render(); };
   document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => { tab = b.dataset.t; render(); });
-  document.addEventListener('focusout', () => setTimeout(() => {
-    if (pending && !document.activeElement?.matches('input, select')) render();
-  }));
+  const catchUp = () => setTimeout(() => { if (pending && !busy()) render(); });
+  document.addEventListener('focusout', catchUp);
+  document.addEventListener('pointerup', catchUp);
   s.onSyncStatus(t => { syncText = t; renderSync(); });
   importOldJobs();
 }

@@ -30,6 +30,7 @@
       .photos{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.photo{border:1px solid var(--rule);border-radius:6px;padding:8px;background:var(--paper)}
       .photo img{display:block;width:100%;height:150px;object-fit:cover;border-radius:4px;background:var(--field)}.photo label{margin:5px 0}
       @media(min-width:680px){.photos{grid-template-columns:repeat(3,minmax(0,1fr))}.desktop-3{grid-template-columns:repeat(3,minmax(0,1fr))}.design-layout{grid-template-columns:minmax(0,1fr) 250px}}
+      @media(max-width:639px){input,header select,select,textarea{font-size:16px}} /* an iPhone zooms in on a tapped field with smaller text */
     </style>
   </head>
   <body>

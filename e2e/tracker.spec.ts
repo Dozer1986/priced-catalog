@@ -407,6 +407,51 @@ test('tracker: on a phone the time entries fit the screen without sideways scrol
   expect(await sideways()).toBe(0);
 });
 
+test('tracker: on a phone the invoice and quote lists show the amount and status without sideways scrolling', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await newJobWithHour(page, 'Garage opener');
+  for (const [link, field, button, list, status] of [
+    ['New quote', 'Scope of work', 'Save quote', 'Quotes', 'draft'],
+    ['Create invoice', 'One-sentence summary', 'Save invoice', 'Invoices', 'Unpaid'],
+  ] as const) {
+    await page.getByRole('link', { name: link }).click();
+    await page.getByLabel(field).fill('Replaced the opener.');
+    if (link === 'New quote') {
+      await page.getByRole('button', { name: '+ Add Labor' }).click();
+      await page.getByLabel('Labor task').fill('Opener');
+      await page.getByLabel('Estimated hours').fill('1');
+    }
+    await page.getByRole('button', { name: button }).click();
+    await page.getByRole('navigation').getByRole('link', { name: list }).click();
+    const row = page.getByRole('row').filter({ hasText: 'Garage opener' });
+    await expect(row.getByText('$100.00')).toBeInViewport({ ratio: 1 });
+    await expect(row.getByText(status)).toBeInViewport({ ratio: 1 });
+    expect(await page.locator('table').evaluate((t) => t.parentElement!.scrollWidth - t.parentElement!.clientWidth)).toBe(0);
+    await row.getByRole('link').first().click();
+    await page.getByRole('link', { name: 'Back to job' }).click();
+  }
+});
+
+test('tracker: on a phone no field has text so small that an iPhone zooms in, and date icons show on the dark page', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const smallFields = () =>
+    page.locator('input:not([type=checkbox]), select, textarea').evaluateAll((fields) =>
+      fields.filter((f) => parseFloat(getComputedStyle(f).fontSize) < 16).map((f) => f.outerHTML.slice(0, 100)));
+  await newJobWithHour(page, 'Garage opener');
+  expect(await smallFields()).toEqual([]);
+  await expect(page.locator('html')).toHaveCSS('color-scheme', 'dark');
+  await page.getByRole('link', { name: 'Create invoice' }).click();
+  await page.getByRole('button', { name: '+ Add Materials' }).click();
+  expect(await smallFields()).toEqual([]);
+  page.on('dialog', (d) => d.accept('Porch')); // the handrail page asks for a job name
+  for (const [file, ...buttons] of [['handrail-measure', 'New', '2 Enter'], ['room-design', 'New room'], ['backsplash', 'New wall']]) {
+    await page.goto(`/priced-catalog/${file}.html`);
+    for (const name of buttons) await page.getByRole('button', { name, exact: true }).first().click();
+    await expect(page.locator('input').first()).toBeAttached();
+    expect(await smallFields(), file).toEqual([]);
+  }
+});
+
 test('tracker: on a phone the header fits the screen without sideways scrolling', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/priced-catalog/tracker.html#/receipts');

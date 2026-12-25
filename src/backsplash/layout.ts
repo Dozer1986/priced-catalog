@@ -103,6 +103,26 @@ const FULL_TOL = 1 / 32;
 const r16 = (v: number) => Math.floor(v * 16 + 1e-6) / 16;
 const ceilClean = (v: number) => (v <= EPS ? 0 : Math.ceil(v - 1e-9));
 
+/** Sorted, and two lines a hair apart (decimals: 12.7 + 23.4 is not quite 36.1) count as one. */
+const lines = (at: number[]) => [...at].sort((p, q) => p - q).filter((v, i, all) => !i || v - all[i - 1]! > EPS);
+const sidesX = (areas: Rect[]) => lines(areas.flatMap((a) => [a.x, a.x + a.w]));
+const sidesY = (areas: Rect[]) => lines(areas.flatMap((a) => [a.y, a.y + a.h]));
+const covers = (areas: Rect[], x: number, y: number) => areas.some((a) => x >= a.x && x <= a.x + a.w && y >= a.y && y <= a.y + a.h);
+
+/** The stretches between neighbouring lines whose middle passes `keep`, joined where they touch: [from, to]. */
+function stretches(at: number[], keep: (middle: number) => boolean): [number, number][] {
+  const out: [number, number][] = [];
+  for (let i = 1; i < at.length; i++) {
+    const from = at[i - 1]!;
+    const to = at[i]!;
+    if (!keep((from + to) / 2)) continue;
+    const last = out[out.length - 1];
+    if (last?.[1] === from) last[1] = to;
+    else out.push([from, to]);
+  }
+  return out;
+}
+
 function intersect(a: Rect, b: Rect): Rect | null {
   const x = Math.max(a.x, b.x);
   const y = Math.max(a.y, b.y);
@@ -162,6 +182,33 @@ function clipHalfPlane(
   return out;
 }
 
+/** What is left of a convex CCW polygon outside another one, as convex pieces. */
+function outsideOf(poly: [number, number][], other: [number, number][]): [number, number][][] {
+  const out: [number, number][][] = [];
+  let rest = poly;
+  other.forEach((a, i) => {
+    const b = other[(i + 1) % other.length]!;
+    const side = (p: [number, number]) => (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]); // > 0 inside
+    const cross = (p: [number, number], q: [number, number]): [number, number] => {
+      const t = side(p) / (side(p) - side(q));
+      return [p[0] + t * (q[0] - p[0]), p[1] + t * (q[1] - p[1])];
+    };
+    out.push(clipHalfPlane(rest, (p) => side(p) < 0, cross));
+    rest = clipHalfPlane(rest, (p) => side(p) >= 0, cross);
+  });
+  return polyArea(rest) > EPS ? out.filter((p) => p.length >= 3) : [poly];
+}
+
+function polyArea(pts: [number, number][]): number {
+  let twice = 0;
+  for (let i = 0; i < pts.length; i++) {
+    const a = pts[i]!;
+    const b = pts[(i + 1) % pts.length]!;
+    twice += a[0] * b[1] - b[0] * a[1];
+  }
+  return Math.abs(twice) / 2;
+}
+
 /** Area of a convex polygon clipped to `r` (Sutherland-Hodgman + shoelace). */
 export function clippedPolyArea(poly: [number, number][], r: Rect): number {
   if (poly.length < 3 || r.w <= EPS || r.h <= EPS) return 0;
@@ -183,16 +230,7 @@ export function clippedPolyArea(poly: [number, number][], r: Rect): number {
   if (pts.length < 3) return 0;
   pts = clipHalfPlane(pts, (p) => p[1] >= y0, hitY(y0));
   if (pts.length < 3) return 0;
-  pts = clipHalfPlane(pts, (p) => p[1] <= y1, hitY(y1));
-  if (pts.length < 3) return 0;
-
-  let twice = 0;
-  for (let i = 0; i < pts.length; i++) {
-    const a = pts[i]!;
-    const b = pts[(i + 1) % pts.length]!;
-    twice += a[0] * b[1] - b[0] * a[1];
-  }
-  return Math.abs(twice) / 2;
+  return polyArea(clipHalfPlane(pts, (p) => p[1] <= y1, hitY(y1)));
 }
 
 function pointInConvexPoly(px: number, py: number, poly: [number, number][]): boolean {
@@ -205,21 +243,8 @@ function pointInConvexPoly(px: number, py: number, poly: [number, number][]): bo
   return true;
 }
 
-function rectInConvexPoly(r: Rect, poly: [number, number][]): boolean {
-  return (
-    pointInConvexPoly(r.x, r.y, poly) &&
-    pointInConvexPoly(r.x + r.w, r.y, poly) &&
-    pointInConvexPoly(r.x + r.w, r.y + r.h, poly) &&
-    pointInConvexPoly(r.x, r.y + r.h, poly)
-  );
-}
-
-function cutoutInteriorOutline(poly: [number, number][], areas: Rect[]): number {
-  if (poly.length < 2 || !areas.length) return 0;
-  const e = 1e-4;
-  const covered = (x: number, y: number) => areas.some((a) => x >= a.x && x <= a.x + a.w && y >= a.y && y <= a.y + a.h);
-  const strictlyInside = (x: number, y: number) =>
-    covered(x - e, y - e) && covered(x + e, y - e) && covered(x - e, y + e) && covered(x + e, y + e);
+/** Length of a cutout's edge with tile along it: not at a wall, and not where another cutout carries on. */
+function cutoutInteriorOutline(poly: [number, number][], areas: Rect[], others: [number, number][][]): number {
   let total = 0;
   for (let i = 0; i < poly.length; i++) {
     const a = poly[i]!;
@@ -227,10 +252,13 @@ function cutoutInteriorOutline(poly: [number, number][], areas: Rect[]): number 
     const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
     if (len <= EPS) continue;
     const steps = Math.max(1, Math.ceil(len / CAULK_SAMPLE_STEP));
-    const stepLen = len / steps;
+    const nx = ((b[1] - a[1]) / len) * 1e-4; // a hair outside this edge
+    const ny = ((a[0] - b[0]) / len) * 1e-4;
     for (let s = 0; s < steps; s++) {
       const t = (s + 0.5) / steps;
-      if (strictlyInside(a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t)) total += stepLen;
+      const x = a[0] + (b[0] - a[0]) * t;
+      const y = a[1] + (b[1] - a[1]) * t;
+      if (covers(areas, x - nx, y - ny) && covers(areas, x + nx, y + ny) && !others.some((o) => pointInConvexPoly(x + nx, y + ny, o))) total += len / steps;
     }
   }
   return total;
@@ -259,32 +287,74 @@ export function parseIn(text: string): number {
 
 /**
  * The tileable region: the union of the areas, pulled in by one joint width on every outer edge
- * (the gap that gets caulk, or the joint against the trim). Returns one rect per grid cell.
- * shortcut: an inside corner of the outline keeps a joint-sized square that should be gap; it lands
- * in a grout joint in normal layouts, revisit if notched pieces ever show a 3/16" error there.
+ * (the gap that gets caulk, or the joint against the trim). Returns rects that do not overlap.
  */
 export function tileRegion(areas: Rect[], joint: number): Rect[] {
-  const xs = [...new Set(areas.flatMap((a) => [a.x, a.x + a.w]))].sort((p, q) => p - q);
-  const ys = [...new Set(areas.flatMap((a) => [a.y, a.y + a.h]))].sort((p, q) => p - q);
-  const filled = (i: number, j: number) => {
-    if (i < 0 || j < 0 || i >= xs.length - 1 || j >= ys.length - 1) return false;
-    const cx = (xs[i]! + xs[i + 1]!) / 2;
-    const cy = (ys[j]! + ys[j + 1]!) / 2;
-    return areas.some((a) => cx > a.x && cx < a.x + a.w && cy > a.y && cy < a.y + a.h);
-  };
+  const xs = sidesX(areas);
+  const ys = sidesY(areas);
+  // Everything that is not tiled, grown by one joint: no tile there, inside corners included.
+  const X = [-Infinity, ...xs, Infinity];
+  const Y = [-Infinity, ...ys, Infinity];
+  const off: [number, number, number, number][] = [];
+  for (let i = 1; i < X.length; i++) {
+    for (let j = 1; j < Y.length; j++) {
+      if (covers(areas, (X[i - 1]! + X[i]!) / 2, (Y[j - 1]! + Y[j]!) / 2)) continue;
+      off.push([X[i - 1]! - joint, X[i]! + joint, Y[j - 1]! - joint, Y[j]! + joint]);
+    }
+  }
+  const around = (at: number[]) => lines(at.flatMap((v) => [v - joint, v, v + joint]));
+  const cols = around(xs);
+  const rows = around(ys);
   const cells: Rect[] = [];
-  for (let i = 0; i < xs.length - 1; i++) {
-    for (let j = 0; j < ys.length - 1; j++) {
-      if (!filled(i, j)) continue;
-      const l = filled(i - 1, j) ? 0 : joint;
-      const r = filled(i + 1, j) ? 0 : joint;
-      const b = filled(i, j - 1) ? 0 : joint;
-      const t = filled(i, j + 1) ? 0 : joint;
-      const cell = { x: xs[i]! + l, y: ys[j]! + b, w: xs[i + 1]! - xs[i]! - l - r, h: ys[j + 1]! - ys[j]! - b - t };
-      if (cell.w > EPS && cell.h > EPS) cells.push(cell);
+  for (let i = 1; i < cols.length; i++) {
+    const x = cols[i - 1]!;
+    const end = cols[i]!;
+    const mid = (x + end) / 2;
+    for (const [y, top] of stretches(rows, (v) => !off.some(([l, r, b, t]) => mid > l && mid < r && v > b && v < t))) {
+      const left = cells.find((c) => c.y === y && c.h === top - y && Math.abs(c.x + c.w - x) <= EPS);
+      if (left) left.w = end - left.x; // same height as its neighbour: one rect, no seam in the picture
+      else cells.push({ x, y, w: end - x, h: top - y });
     }
   }
   return cells;
+}
+
+/** The ticked sides, without the part where a neighbour's tile meets them: there is no edge to trim there. */
+export function trimRuns(areas: BsArea[]): Rect[] {
+  const xs = sidesX(areas);
+  const ys = sidesY(areas);
+  const d = 1e-3;
+  return areas.flatMap((a) => {
+    const up = (x: number, beside: number) =>
+      stretches(ys, (y) => y > a.y && y < a.y + a.h && !covers(areas, beside, y)).map(([y, top]) => ({ x, y, w: 0, h: top - y }));
+    const across = (y: number, beside: number) =>
+      stretches(xs, (x) => x > a.x && x < a.x + a.w && !covers(areas, x, beside)).map(([x, end]) => ({ x, y, w: end - x, h: 0 }));
+    return [
+      ...(a.trim.left ? up(a.x, a.x - d) : []),
+      ...(a.trim.right ? up(a.x + a.w, a.x + a.w + d) : []),
+      ...(a.trim.top ? across(a.y + a.h, a.y + a.h + d) : []),
+      ...(a.trim.bottom ? across(a.y, a.y - d) : []),
+    ];
+  });
+}
+
+/**
+ * Neighbours that almost touch, or that stick a bit into each other: usually one size was changed and the next area
+ * was not moved. Boxes that cross or lie inside each other are on purpose (an L shape, trim on part of an edge).
+ */
+function seamWarnings(areas: BsArea[]): string[] {
+  return areas.flatMap((a, i) =>
+    areas.slice(i + 1).flatMap((b) => {
+      const dx = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x); // > 0 shared width, < 0 gap
+      const dy = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y);
+      const offX = dx < Math.min(a.w, b.w) - EPS; // neither lies within the other's width
+      const offY = dy < Math.min(a.h, b.h) - EPS;
+      const by = offX && (dx < dy || !offY) ? dx : dy;
+      if (!(offX || offY) || Math.max(dx, dy) <= EPS || Math.abs(by) <= EPS || by <= -1) return [];
+      const size = fmtIn(Math.max(1 / 16, Math.abs(by)));
+      return `${a.label} and ${b.label} ${by > 0 ? `overlap by ${size}` : `are ${size} apart`}. If they should just touch, change ${by === dx ? 'Left (x) or Width' : 'Bottom (y) or Height'} of one: every cut past that spot is off by as much.`;
+    }),
+  );
 }
 
 /** First-fit decreasing: packs lengths into stock of `size`, `kerf` lost per cut. Returns the bins. */
@@ -315,24 +385,21 @@ export function layout(spec: BsSpec, areas: BsArea[], cutouts: BsCutout[], surfa
   const region = tileRegion(areas, joint);
   const regionArea = region.reduce((s, c) => s + c.w * c.h, 0);
   const cutoutPolys = cutouts.map((c) => cutoutPoly(c));
-  const netRegionArea = () => {
-    // shortcut: assumes cutouts do not overlap; overlapping cutouts double-subtract their shared area.
-    const cutoutArea = region.reduce(
-      (sum, cell) => sum + cutoutPolys.reduce((cs, poly) => cs + clippedPolyArea(poly, cell), 0),
-      0,
-    );
-    return Math.max(0, regionArea - cutoutArea);
-  };
-
-  const trimSegments = areas.flatMap((a) =>
-    [a.trim.left && a.h, a.trim.right && a.h, a.trim.top && a.w, a.trim.bottom && a.w].filter((v): v is number => !!v),
+  // Cut up so that no two overlap: the corner of an L-shaped vanity drawn as two boxes comes off once.
+  const holes = cutoutPolys.reduce<[number, number][][]>(
+    (done, poly) => [...done, ...done.reduce((left, d) => left.flatMap((p) => outsideOf(p, d)), [poly])],
+    [],
   );
+  const cutOut = (r: Rect) => holes.reduce((s, h) => s + clippedPolyArea(h, r), 0);
+  const netRegionArea = () => Math.max(0, regionArea - region.reduce((s, c) => s + cutOut(c), 0));
+
+  const trimSegments = trimRuns(areas).map((r) => r.w + r.h);
   const trimSticks = pack(trimSegments.flatMap((len) => splitToStock(len)), TRIM_STICK, KERF);
 
   // Wall edges not covered by trim are caulked; on a floor, wall edges stay open under the baseboard.
   const wallCaulk = surface === 'wall' ? Math.max(0, outlineLength(areas) - trimSegments.reduce((s, v) => s + v, 0)) : 0;
   const cutoutCaulk = cutouts.reduce(
-    (sum, c, i) => (c.caulk ? sum + cutoutInteriorOutline(cutoutPolys[i]!, areas) : sum),
+    (sum, c, i) => (c.caulk ? sum + cutoutInteriorOutline(cutoutPolys[i]!, areas, cutoutPolys.filter((_, j) => j !== i)) : sum),
     0,
   );
   const caulkInches = wallCaulk + cutoutCaulk;
@@ -368,6 +435,7 @@ export function layout(spec: BsSpec, areas: BsArea[], cutouts: BsCutout[], surfa
       groutCubicInches,
       groutGallons: groutCubicInches > EPS ? Math.ceil(groutCubicInches / GALLON_IN3) : 0,
       ...floorMaterials(sqft),
+      warnings: seamWarnings(areas),
     };
   }
 
@@ -380,6 +448,8 @@ export function layout(spec: BsSpec, areas: BsArea[], cutouts: BsCutout[], surfa
 
   const pieces: Piece[] = [];
   let dropped = false;
+  let tiled = 0;
+  let hidden = 0; // the part of `tiled` under cutouts
   for (let k = Math.floor((ymin - joint) / py) - 1; k <= Math.ceil((ymax - joint) / py); k++) {
     const offset = spec.pattern === 'running' && ((k % 2) + 2) % 2 === 1 ? px / 2 : 0;
     const start = spec.anchorX + offset;
@@ -392,12 +462,16 @@ export function layout(spec: BsSpec, areas: BsArea[], cutouts: BsCutout[], surfa
       const w = Math.max(...parts.map((p) => p.x + p.w)) - x;
       const h = Math.max(...parts.map((p) => p.y + p.h)) - y;
       if (w < 1 / 16 || h < 1 / 16) continue;
-      if (cutoutPolys.some((poly) => poly.length >= 3 && parts.every((p) => rectInConvexPoly(p, poly)))) {
+      const size = parts.reduce((s, p) => s + p.w * p.h, 0);
+      const under = parts.reduce((s, p) => s + cutOut(p), 0);
+      if (size - under <= EPS) {
         dropped = true;
         continue;
       }
-      const notched = Math.abs(w * h - parts.reduce((s, p) => s + p.w * p.h, 0)) > 1e-4;
-      const cutout = cutoutPolys.some((poly) => parts.some((p) => clippedPolyArea(poly, p) > EPS));
+      tiled += size;
+      hidden += under;
+      const notched = Math.abs(w * h - size) > 1e-4;
+      const cutout = under > EPS;
       const full = !notched && !cutout && Math.abs(w - tileW) < FULL_TOL && Math.abs(h - tileH) < FULL_TOL;
       pieces.push({ x, y, w, h, course: k, full, notched, cutout, parts });
     }
@@ -429,20 +503,7 @@ export function layout(spec: BsSpec, areas: BsArea[], cutouts: BsCutout[], surfa
 
   const subtractCutouts = surface === 'floor' || dropped;
   const area = subtractCutouts ? netRegionArea() : regionArea;
-  const tileArea = pieces.reduce(
-    (s, p) =>
-      s +
-      p.parts.reduce(
-        (t, q) =>
-          t +
-          Math.max(
-            0,
-            q.w * q.h - (subtractCutouts ? cutoutPolys.reduce((cs, poly) => cs + clippedPolyArea(poly, q), 0) : 0),
-          ),
-        0,
-      ),
-    0,
-  );
+  const tileArea = tiled - (subtractCutouts ? hidden : 0);
   const groutCubicInches = Math.max(0, area - tileArea) * spec.thickness * 1.2;
   const sqft = area / 144;
 
@@ -457,9 +518,9 @@ export function layout(spec: BsSpec, areas: BsArea[], cutouts: BsCutout[], surfa
     if (seen) seen.more++;
     else slivers.set(size, { first: p, more: 0 });
   }
-  const warnings = [...slivers].map(([size, { first, more }]) =>
+  const warnings = seamWarnings(areas).concat([...slivers].map(([size, { first, more }]) =>
     `Sliver ${size} at x ${fmtIn(first.x)}, course ${first.course + 1}${more ? ` and ${more} more` : ''}: shift the anchor or resize so cuts stay over ${fmtIn(minW)} wide and ${fmtIn(minH)} tall.`,
-  );
+  ));
 
   return {
     pieces,
@@ -468,7 +529,7 @@ export function layout(spec: BsSpec, areas: BsArea[], cutouts: BsCutout[], surfa
     cutPieces: cuts.length,
     groups,
     tilesUsed,
-    tilesToBuy: Math.ceil(tilesUsed * (1 + spec.wastePct / 100)),
+    tilesToBuy: ceilClean(tilesUsed * (1 + spec.wastePct / 100)),
     sheetsUsed: 0,
     sheetsToBuy: 0,
     sqft,
@@ -489,19 +550,16 @@ function splitToStock(len: number): number[] {
   return out;
 }
 
-/** Perimeter of the union of the areas. */
+/** Perimeter of the union of the areas: every line with tile on one side only. */
 export function outlineLength(areas: Rect[]): number {
-  const cells = tileRegion(areas, 0);
-  const inside = (x: number, y: number) => cells.some((c) => x > c.x && x < c.x + c.w && y > c.y && y < c.y + c.h);
+  const xs = sidesX(areas);
+  const ys = sidesY(areas);
   const d = 1e-3;
-  let total = 0;
-  for (const c of cells) {
-    if (!inside(c.x - d, c.y + c.h / 2)) total += c.h;
-    if (!inside(c.x + c.w + d, c.y + c.h / 2)) total += c.h;
-    if (!inside(c.x + c.w / 2, c.y - d)) total += c.w;
-    if (!inside(c.x + c.w / 2, c.y + c.h + d)) total += c.w;
-  }
-  return total;
+  const sum = (runs: [number, number][]) => runs.reduce((s, [from, to]) => s + to - from, 0);
+  return (
+    sum(xs.flatMap((x) => stretches(ys, (y) => covers(areas, x - d, y) !== covers(areas, x + d, y)))) +
+    sum(ys.flatMap((y) => stretches(xs, (x) => covers(areas, x, y - d) !== covers(areas, x, y + d))))
+  );
 }
 
 /** Smallest Schluter JOLLY/RONDEC height that covers the tile plus a thin-set bed. */

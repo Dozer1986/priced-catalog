@@ -2,7 +2,7 @@ import { db, mergeConflictRows, removeDoc, saveDoc, subscribeSyncStatus } from '
 import type { BacksplashDoc } from '../tracker/types';
 import { alertUnhandled } from '../tracker/unhandled';
 import { registerServiceWorker } from '../tracker/serviceWorker';
-import { KERF, TRIM_STICK, cutoutPoly, fmtIn, layout, parseIn, trimHeight } from './layout';
+import { KERF, TRIM_STICK, cutoutPoly, fmtIn, layout, parseIn, trimHeight, trimRuns } from './layout';
 import type { BsArea, BsCutout, BsSpec, Layout, Rect } from './layout';
 
 registerServiceWorker('backsplash.html');
@@ -141,11 +141,8 @@ function polyCenter(pts: [number, number][]): [number, number] {
   return [pts.reduce((s, p) => s + p[0], 0) / pts.length, pts.reduce((s, p) => s + p[1], 0) / pts.length];
 }
 
-function trimLines(a: BsArea, color: string, width: number): string {
-  const { x, y, w, h, trim } = a;
-  const seg = (x1: number, y1: number, x2: number, y2: number) => `<line x1="${x1}" y1="${-y1}" x2="${x2}" y2="${-y2}" stroke="${color}" stroke-width="${width}" stroke-linecap="square"/>`;
-  return [trim.left && seg(x, y, x, y + h), trim.right && seg(x + w, y, x + w, y + h), trim.top && seg(x, y + h, x + w, y + h), trim.bottom && seg(x, y, x + w, y)].filter(Boolean).join('');
-}
+const trimLines = (areas: BsArea[], color: string, width: number) =>
+  trimRuns(areas).map(({ x, y, w, h }) => `<line x1="${x}" y1="${-y}" x2="${x + w}" y2="${-(y + h)}" stroke="${color}" stroke-width="${width}" stroke-linecap="square"/>`).join('');
 
 function pennyFill(id: string, fill: string): string {
   if (!cur) return '';
@@ -200,7 +197,7 @@ function finalSvg(lay: Layout, size?: { w: number; h: number }): string {
       const outlet = (dy: number) => rect({ x: c.x + c.w / 2 - 0.65, y: c.y + c.h / 2 + dy, w: 1.3, h: 1.6 }, 'fill="#f2f2f0" stroke="#999" stroke-width="0.04" rx="0.2"');
       return rect(plate, 'fill="#fafaf8" stroke="#aaa" stroke-width="0.05" rx="0.15"') + outlet(0.15) + outlet(-1.75);
     }),
-    ...cur.areas.map((a) => trimLines(a, '#b9bec4', 0.35)),
+    trimLines(cur.areas, '#b9bec4', 0.35),
   ];
   const dims = size ? ` width="${size.w}" height="${size.h}"` : '';
   return `<svg id="final" xmlns="http://www.w3.org/2000/svg" viewBox="${box}"${dims} preserveAspectRatio="xMidYMid meet">${parts.join('')}</svg>`;
@@ -229,7 +226,8 @@ function sketchSvg(lay: Layout): string {
     .join('');
   return `<svg id="sketch" xmlns="http://www.w3.org/2000/svg" viewBox="${box}">${grid.join('')}${counterGuide}
     <g opacity="0.35">${preview}</g>
-    ${areas.map((a) => rect(a, `data-id="${a.id}" fill="#00e5a0" fill-opacity="0.12" stroke="${a.id === selected ? '#00e5a0' : '#5a6a7e'}" stroke-width="${a.id === selected ? 0.35 : 0.15}" style="cursor:move"`) + trimLines(a, '#e8edf2', 0.5) + label(a, a.label, `${fmtIn(a.w)} × ${fmtIn(a.h)}`)).join('')}
+    ${areas.map((a) => rect(a, `data-id="${a.id}" fill="#00e5a0" fill-opacity="0.12" stroke="${a.id === selected ? '#00e5a0' : '#5a6a7e'}" stroke-width="${a.id === selected ? 0.35 : 0.15}" style="cursor:move"`) + label(a, a.label, `${fmtIn(a.w)} × ${fmtIn(a.h)}`)).join('')}
+    ${trimLines(areas, '#e8edf2', 0.5)}
     ${cutoutsSvg}
   </svg>`;
 }
@@ -248,7 +246,6 @@ function cutList(lay: Layout): string {
       : `<p><b>${lay.sqft.toFixed(1)} sq ft</b> of tile. ${lay.fullTiles} full tiles + ${lay.cutPieces} cut pieces
           (cuts paired from shared tiles where they fit) = <b>${lay.tilesUsed} tiles</b>.
           With ${spec.wastePct}% extra: <b>buy ${lay.tilesToBuy} tiles</b> (${fmtIn(spec.tileW)} × ${fmtIn(spec.tileH)}).</p>
-        ${lay.warnings.length ? `<ul>${lay.warnings.map((w) => `<li class="bad">${esc(w)}</li>`).join('')}</ul>` : ''}
         <table><thead><tr><th>Cut to (W × H)</th><th>Qty</th><th>Note</th></tr></thead><tbody>
           <tr><td>${fmtIn(spec.tileW)} × ${fmtIn(spec.tileH)} (full)</td><td>${lay.fullTiles}</td><td>no cut</td></tr>
           ${lay.groups.map((g) => `<tr><td>${fmtIn(g.w)} × ${fmtIn(g.h)}</td><td>${g.count}</td><td>${esc(g.note)}</td></tr>`).join('')}
@@ -267,7 +264,8 @@ function cutList(lay: Layout): string {
     ? `<tr><td>Cement board 1/4" (3×5 ft)</td><td>${lay.backerSheets} sheet${lay.backerSheets === 1 ? '' : 's'} (incl. 10% extra)</td></tr>
        <tr><td>Thin-set mortar (50 lb)</td><td>${lay.thinsetBags} × 50 lb bag${lay.thinsetBags === 1 ? '' : 's'}</td></tr>`
     : '';
-  return `${summary}
+  const bad = [...(app.querySelector('.badin') ? ['A red box above cannot be read. This list still uses the last good entry.'] : []), ...lay.warnings];
+  return `${bad.length ? `<ul>${bad.map((w) => `<li class="bad">${esc(w)}</li>`).join('')}</ul>` : ''}${summary}
     <h2>Materials</h2>
     <table><tbody>
       ${trimRow}
@@ -287,6 +285,13 @@ function refresh() {
 }
 
 // ---------- form ----------
+
+/** Marks a refused entry red; the cut list then says that it still uses the last good one. */
+function accept(el: HTMLElement, ok: boolean): boolean {
+  el.classList.toggle('badin', !ok);
+  if (!ok) refresh();
+  return ok;
+}
 
 const tape = (key: string, label: string, v: number) => `<label>${label}<input data-tape="${key}" value="${esc(fmtIn(v).replace('"', ''))}"></label>`;
 
@@ -384,15 +389,13 @@ function wireEditor() {
       const v = parseIn(el.value);
       const key = el.dataset.tape as 'x' | 'y' | 'w' | 'h' | 'cornerSize';
       if (key === 'cornerSize') {
-        if (!Number.isFinite(v) || v <= 0) return void (el.style.borderColor = '#ff6b6b');
-        el.style.borderColor = '';
+        if (!accept(el, v > 0)) return;
         if (cutout?.corner) cutout.corner.size = v;
         void save('cutouts');
         refresh();
         return;
       }
-      if (!Number.isFinite(v) || ((key === 'w' || key === 'h') && v <= 0)) return void (el.style.borderColor = '#ff6b6b');
-      el.style.borderColor = '';
+      if (!accept(el, Number.isFinite(v) && !((key === 'w' || key === 'h') && v <= 0))) return;
       it[key] = v;
       void save(field);
       refresh();
@@ -468,8 +471,7 @@ function wire() {
     el.onchange = () => {
       const v = parseIn(el.value);
       const key = el.dataset.tape as 'tileW' | 'tileH' | 'thickness' | 'joint' | 'anchorX';
-      if (!Number.isFinite(v) || (key !== 'anchorX' && v < 0) || ((key === 'tileW' || key === 'tileH') && v === 0)) return void (el.style.borderColor = '#ff6b6b');
-      el.style.borderColor = '';
+      if (!accept(el, Number.isFinite(v) && !(key !== 'anchorX' && v < 0) && !((key === 'tileW' || key === 'tileH') && v === 0))) return;
       doc.spec[key] = v;
       void save('spec');
       refresh();
@@ -489,8 +491,7 @@ function wire() {
       }
       if (el.dataset.spec === 'sheetSqft') {
         const v = Number(el.value);
-        if (!Number.isFinite(v) || v <= 0) return void (el.style.borderColor = '#ff6b6b');
-        el.style.borderColor = '';
+        if (!accept(el, Number.isFinite(v) && v > 0)) return;
         doc.spec.sheetSqft = v;
       } else {
         doc.spec.wastePct = Math.max(0, Number(el.value) || 0);

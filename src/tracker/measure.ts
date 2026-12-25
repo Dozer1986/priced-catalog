@@ -54,7 +54,7 @@ export function parseLen(text: string | null | undefined): number | null {
   let s = String(text ?? '').replace(/["”]/g, ' ').trim(); // a space, or 5"5/8 would read as 55/8
   if (!s) return null;
   let ft = 0;
-  let m = s.match(/^(-?\d+(?:\.\d+)?)\s*['’]\s*-?\s*(.*)$/);
+  let m = s.match(/^(\d+(?:\.\d+)?)\s*['’]\s*-?\s*(.*)$/);
   if (m) {
     ft = Number(m[1]);
     s = (m[2] ?? '').trim();

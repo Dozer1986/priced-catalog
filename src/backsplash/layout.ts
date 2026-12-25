@@ -3,6 +3,8 @@
  * countertop on a wall (so a strip behind a range has negative y) or from the bottom wall on a floor.
  */
 
+import { parseLen } from '../tracker/measure';
+
 export interface Rect {
   x: number;
   y: number;
@@ -249,15 +251,10 @@ export function fmtIn(v: number): string {
   return whole ? `${sign}${whole}-${num}/${den}"` : `${sign}${num}/${den}"`;
 }
 
-/** Parses tape text: 36, 36.5, 36-1/2, 36 1/2, 3/16, with or without a trailing ". NaN when unreadable. */
+/** Tape text to inches as on the other pages, and with a minus for below the counter. NaN when blank or unreadable. */
 export function parseIn(text: string): number {
-  const t = text.trim().replace(/"$/, '').trim();
-  const m = /^(-?)(?:(\d+(?:\.\d+)?)(?:[\s-]+(\d+)\/(\d+))?|(\d+)\/(\d+))$/.exec(t);
-  if (!m) return NaN;
-  const sign = m[1] ? -1 : 1;
-  if (m[5]) return (sign * Number(m[5])) / Number(m[6]);
-  const frac = m[3] ? Number(m[3]) / Number(m[4]) : 0;
-  return sign * (Number(m[2]) + frac);
+  const t = text.trim();
+  return t.startsWith('-') ? -(parseLen(t.slice(1)) ?? NaN) : parseLen(t) ?? NaN;
 }
 
 /**

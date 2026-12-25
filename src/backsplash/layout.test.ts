@@ -11,7 +11,11 @@ describe('parseIn / fmtIn', () => {
     expect(parseIn('36 1/2"')).toBe(36.5);
     expect(parseIn('3/16')).toBe(0.1875);
     expect(parseIn('-2.5')).toBe(-2.5);
+    expect(parseIn('-2-11/16')).toBe(-2.6875);
+    expect(parseIn(`3' 1/2"`)).toBe(36.5);
     expect(parseIn('abc')).toBeNaN();
+    expect(parseIn('')).toBeNaN();
+    expect(parseIn('361/2')).toBeNaN(); // 36 1/2 with the space missing, not 180-1/2
   });
   it('writes sixteenths', () => {
     expect(fmtIn(5.375)).toBe('5-3/8"');

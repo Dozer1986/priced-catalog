@@ -332,7 +332,7 @@ function deletePhoto(index) {
 }
 
 const textInput = (path, value, extra = '') => `<input ${extra} value="${esc(value)}" onchange="set('${path}', this.value)">`;
-const lengthInput = (path, value) => `<input inputmode="decimal" value="${esc(formatRoomLength(value))}" onchange="setLength('${path}', this.value)">`;
+const lengthInput = (path, value) => `<input value="${esc(formatRoomLength(value))}" onchange="setLength('${path}', this.value)">`;
 const option = (value, current, label = value) => `<option value="${esc(value)}" ${value === current ? 'selected' : ''}>${esc(label)}</option>`;
 
 function jobSection(doc) {

@@ -34,6 +34,8 @@ test('backsplash: new layout from the tracker, edit it, draw an area and outlet,
   await expect(tileW).toHaveCSS('border-color', 'rgb(255, 107, 107)');
   expect(await buy()).toBe(before);
 
+  // an iPhone's number pad has no slash, dash, space or minus: a length needs the full keyboard
+  await expect(page.locator('[data-tape][inputmode]')).toHaveCount(0);
   // a 12" tile needs fewer tiles; stacked pattern accepted
   await tileW.fill('12');
   await tileW.press('Tab');

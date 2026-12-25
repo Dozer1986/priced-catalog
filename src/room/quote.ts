@@ -27,12 +27,6 @@ function partToLineItem(part: RoomDesignResult['parts'][number]): InvoiceLineIte
   };
 }
 
-function formatNotes(openQuestions: readonly string[]): string {
-  const questions = openQuestions.map((question) => question.trim()).filter(Boolean);
-  if (!questions.length) return '';
-  return `Open questions:\n${questions.map((question) => `- ${question}`).join('\n')}`;
-}
-
 /** Converts a room's generated design into a draft QuoteDoc without storing derived totals. */
 export function designToQuote(
   room: Pick<RoomDoc, 'jobId' | 'name'>,
@@ -54,7 +48,7 @@ export function designToQuote(
     date: today,
     validUntil: addDays(today, 30),
     summary: trimSummary(design.concept),
-    notes: formatNotes(design.openQuestions),
+    notes: '', // printed on the quote, so the design's open questions stay on the room page
     status: 'draft',
     businessName: settings.businessName,
     customer: job.customer,

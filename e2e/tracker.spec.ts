@@ -805,6 +805,46 @@ test('tracker: invoices from a quote keep its rate and tax, and the second leave
   await expect(sheet.locator('.row.grand')).toContainText('$32.10'); // 3 x $10 and 7%
 });
 
+test('tracker: Mark sent asks first when a part has no price', async ({ page }) => {
+  await newJobWithHour(page, 'Bar');
+  await page.getByRole('link', { name: 'New quote' }).click();
+  await page.getByLabel('Scope of work').fill('Build a bar.');
+  for (const [i, [part, price]] of [['Counter — price needed', '0'], ['Sink', '120']].entries()) {
+    await page.getByRole('button', { name: '+ Add Materials' }).click();
+    await page.getByPlaceholder('Description').nth(i).fill(part!);
+    await page.getByPlaceholder('0.00').nth(i).fill(price!);
+  }
+  await page.getByRole('button', { name: 'Save quote' }).click();
+  const asked: string[] = [];
+  let answer = false;
+  page.on('dialog', (dialog) => {
+    asked.push(dialog.message());
+    return answer ? dialog.accept() : dialog.dismiss();
+  });
+  await page.getByRole('button', { name: 'Mark sent' }).click();
+  expect(asked).toEqual(['The customer sees $0.00 for: Counter. Mark sent anyway?']);
+  await expect(page.getByText('Status: draft')).toBeVisible();
+  answer = true;
+  await page.getByRole('button', { name: 'Mark sent' }).click();
+  await expect(page.getByText('Status: sent')).toBeVisible();
+  await page.getByRole('button', { name: 'Mark accepted' }).click();
+  await expect(page.getByText('Status: accepted')).toBeVisible();
+  expect(asked).toHaveLength(2);
+});
+
+test('tracker: an invoice says "Payment due" once, and its small labels are dark enough to read', async ({ page }) => {
+  await newJobWithHour(page, 'Gate');
+  await page.getByRole('link', { name: 'Create invoice' }).click();
+  await page.getByLabel('One-sentence summary').fill('Built the gate.');
+  await page.getByRole('button', { name: 'Save invoice' }).click();
+  await expect(page.locator('.terms p').first()).toHaveText('Payment due on receipt. Cash, check, Venmo or Zelle.');
+  const contrast = await page.locator('.fact dt').first().evaluate((label) => {
+    const channels = getComputedStyle(label).color.match(/\d+/g)!.map((c) => Number(c) / 255).map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+    return 1.05 / (0.2126 * channels[0]! + 0.7152 * channels[1]! + 0.0722 * channels[2]! + 0.05); // on the white sheet
+  });
+  expect(contrast).toBeGreaterThanOrEqual(4.5);
+});
+
 test('tracker: an invoice lists the hours in the order they were worked', async ({ page }) => {
   await newJobWithHour(page, 'Bath');
   await page.evaluate(async () => {

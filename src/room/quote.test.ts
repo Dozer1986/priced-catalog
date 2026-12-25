@@ -154,7 +154,7 @@ describe('designToQuote', () => {
     expect(second.status).toBe('draft');
   });
 
-  it('trims long concepts and formats open questions into notes', () => {
+  it('trims long concepts and keeps the open questions off the quote the customer gets', () => {
     const longConcept = 'word '.repeat(80);
     const quote = designToQuote(
       sampleRoom,
@@ -167,19 +167,7 @@ describe('designToQuote', () => {
 
     expect(quote.summary.length).toBeLessThanOrEqual(280);
     expect(quote.summary.endsWith('…')).toBe(true);
-    expect(quote.notes).toBe(
-      'Open questions:\n- Confirm ceiling joist direction before cutting can lights.\n- Verify plumbing drain access behind the wet wall.',
-    );
-
-    const noQuestions = designToQuote(
-      sampleRoom,
-      { ...sampleDesign, openQuestions: [] },
-      sampleJob,
-      settings,
-      'Q-2026-002',
-      '2026-12-02',
-    );
-    expect(noQuestions.notes).toBe('');
+    expect(quote.notes).toBe('');
   });
 
   it('throws a clear error when the room has no linked job', () => {

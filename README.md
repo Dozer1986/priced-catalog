@@ -111,7 +111,7 @@ Copy an existing service block that is closest to the one you want, paste it dir
     name: "Attic ladder replacement",
     category: "carpentry",                     // water | smart-home | flooring | carpentry | doors | general
     blurb: "One line the customer sees on the list.",
-    description: "The longer explanation shown when they tap the name.",
+    description: "The longer explanation shown when they tap the row.",
     pricing: { model: "flat", price: 395, unit: "project" },
     basis: {
       hours: 4.5,

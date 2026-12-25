@@ -108,6 +108,21 @@ describe('merge of two offline edits of one receipt', () => {
     const merged = mergeEdits(base, laptop, other) as ReceiptDoc;
     expect(merged.lines).toEqual(other.lines);
   });
+  it('keeps a photo added on one device and drops the one removed on the other', () => {
+    const photo = (digest: string) => ({ content_type: 'image/jpeg', digest, length: 9, stub: true as const });
+    const [front, back, late] = [photo('md5-front'), photo('md5-back'), photo('md5-late')];
+    const before = { ...base, _attachments: { front, back } };
+    const added = { ...phone, _attachments: { front, back, late } };
+    const removed = { ...laptop, _attachments: { back } };
+    for (const [a, b] of [[added, removed], [removed, added]] as const) {
+      expect((mergeEdits(before, a, b) as ReceiptDoc)._attachments).toEqual({ back, late });
+    }
+    // the same name on both sides: the later save's photo, as for any other field
+    const [mine, theirs] = [{ ...phone, _attachments: { front: late } }, { ...laptop, _attachments: { front: back } }];
+    for (const [a, b] of [[mine, theirs], [theirs, mine]] as const) {
+      expect((mergeEdits(before, a, b) as ReceiptDoc)._attachments).toEqual({ front: late });
+    }
+  });
 });
 
 describe('merge of two offline edits of one quote', () => {

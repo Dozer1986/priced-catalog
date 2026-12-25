@@ -220,6 +220,14 @@ describe('billing pure functions', () => {
         dueCents: 65565,
       });
     });
+
+    it('rounds a line, the hours, the labor and the tax to the nearest cent, never just down', () => {
+      const materials = (qty: number, unitPriceCents: number) => [{ kind: 'materials' as const, description: 'Trim', qty, unitPriceCents }];
+      expect(invoiceTotals([], 0, materials(2.5, 503), 0).materialsCents).toBe(1258); // 1257.5
+      expect(invoiceTotals([], 0, materials(1, 1099), 0.07).taxCents).toBe(77); // 76.93
+      expect(invoiceTotals([1.25], 8750, [], 0).laborCents).toBe(10938); // 10937.5
+      expect(invoiceTotals([0.2, 0.7], 10000, [], 0)).toMatchObject({ laborHours: 0.9, laborCents: 9000 }); // adds up to 0.8999999999999999
+    });
   });
 
   describe('nextInvoiceNumber', () => {

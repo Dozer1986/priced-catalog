@@ -30,7 +30,7 @@ describe('Claude room helpers', () => {
 
   it('builds a room request without attachment stubs and with base64 photo data', async () => {
     const room = {
-      _id: 'room:smith',
+      _id: 'room:sample',
       inspiration: [{ attachmentName: 'inspiration-1.jpg', tag: 'design', note: 'Cabinet shape', referenceOnly: true }],
       _attachments: { 'inspiration-1.jpg': { stub: true } },
     } as unknown as RoomDoc;

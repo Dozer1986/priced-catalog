@@ -3,12 +3,12 @@ import { defaultBillable, lineTotalCents, linesTotalCents, totalMismatchCents, n
 
 describe('defaultBillable', () => {
   it('is yes for ordinary work', () => {
-    expect(defaultBillable('Materials', 'Smith kitchen')).toBe(true);
+    expect(defaultBillable('Materials', 'Sample kitchen')).toBe(true);
     expect(defaultBillable('', '')).toBe(true);
   });
   it('is no for Tools and personal categories', () => {
-    expect(defaultBillable('Tools', 'Smith kitchen')).toBe(false);
-    expect(defaultBillable('Personal (not business)', 'Smith kitchen')).toBe(false);
+    expect(defaultBillable('Tools', 'Sample kitchen')).toBe(false);
+    expect(defaultBillable('Personal (not business)', 'Sample kitchen')).toBe(false);
   });
   it('is no for Personal and "Home - " projects', () => {
     expect(defaultBillable('Materials', 'Personal')).toBe(false);
@@ -18,17 +18,17 @@ describe('defaultBillable', () => {
   it('is applied to a new line', () => {
     expect(newLine({ category: 'Tools' }).billable).toBe(false);
     expect(newLine({ project: 'Home - Deck' }).billable).toBe(false);
-    expect(newLine({ project: 'Smith', billable: false }).billable).toBe(false);
+    expect(newLine({ project: 'Sample kitchen', billable: false }).billable).toBe(false);
   });
 });
 
 describe('needsProject', () => {
   it('wants a project the ledger knows, or any name until its list is published', () => {
-    expect(needsProject({ project: 'Smith' }, ['Smith'])).toBe(false);
-    expect(needsProject({ project: 'Smith' })).toBe(false);
+    expect(needsProject({ project: 'Sample kitchen' }, ['Sample kitchen'])).toBe(false);
+    expect(needsProject({ project: 'Sample kitchen' })).toBe(false);
     expect(needsProject({ project: ' ' })).toBe(true);
-    expect(needsProject({ project: '' }, ['Smith'])).toBe(true);
-    expect(needsProject({ project: 'Old name' }, ['Smith'])).toBe(true);
+    expect(needsProject({ project: '' }, ['Sample kitchen'])).toBe(true);
+    expect(needsProject({ project: 'Old name' }, ['Sample kitchen'])).toBe(true);
   });
 });
 
@@ -97,7 +97,7 @@ describe('reading and saving', () => {
     expect(parseSignedCents('-$1,200.5', null)).toBe(-120050);
   });
   it('saves only the fields the user changed', () => {
-    const edited = { ...read, vendor: 'Menards #3305', lines: [{ ...read.lines[0]!, project: 'Smith' }] };
+    const edited = { ...read, vendor: 'Menards #3305', lines: [{ ...read.lines[0]!, project: 'Sample kitchen' }] };
     expect(Object.keys(changedFields(read, edited)).sort()).toEqual(['lines', 'vendor']);
     expect(changedFields(read, { ...read })).toEqual({});
   });

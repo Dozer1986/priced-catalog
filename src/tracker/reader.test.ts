@@ -7,11 +7,11 @@ vi.mock('./db', () => ({ getStoredSyncCredentials: vi.fn() }));
 const payload = {
   catalog: [],
   room: {
-    _id: 'room:smith' as const,
+    _id: 'room:sample' as const,
     type: 'room' as const,
     jobId: '',
-    name: 'Barffice',
-    site: 'Smith home',
+    name: 'Basement office',
+    site: 'Sample home',
     date: '2026-12-02',
     existing: { walls: [], openings: [], ceiling: { kind: 'drywall' as const, height: 96 }, floorKind: 'carpet', points: [] },
     proposed: null,

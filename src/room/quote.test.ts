@@ -14,22 +14,22 @@ const settings: SettingsDoc = {
 };
 
 const sampleJob: JobDoc = {
-  _id: 'job:ryans-barffice',
+  _id: 'job:basement-office',
   type: 'job',
-  customer: 'Ryan Smith',
-  address: '123 Oak St\nWestfield, IN 46074',
-  name: 'Barffice remodel',
+  customer: 'Sam Sample',
+  address: '12 Sample St\nWestfield, IN 46074',
+  name: 'Basement office remodel',
   rate: 110,
   status: 'open',
   createdAt: '2026-12-01T10:00:00.000Z',
 };
 
 const sampleRoom: RoomDoc = {
-  _id: 'room:barffice',
+  _id: 'room:basement-office',
   type: 'room',
   jobId: sampleJob._id,
-  name: 'Basement barffice',
-  site: 'Smith home',
+  name: 'Basement office',
+  site: 'Sample home',
   date: '2026-12-02',
   existing: {
     walls: [],

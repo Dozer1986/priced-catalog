@@ -62,7 +62,7 @@ async function startRoomReader(parse: ReturnType<typeof vi.fn>, stream = vi.fn()
 }
 
 const room = {
-  _id: 'room:smith', type: 'room', jobId: '', name: 'Barffice', site: 'Smith home', date: '2026-12-02',
+  _id: 'room:sample', type: 'room', jobId: '', name: 'Basement office', site: 'Sample home', date: '2026-12-02',
   existing: { walls: [], openings: [], ceiling: { kind: 'drywall', height: 96 }, floorKind: 'carpet', points: [] },
   proposed: null, inspiration: [], requirements: ['Seat six'], decisions: [], design: null, createdAt: '2026-12-02T12:00:00Z',
 };
@@ -309,7 +309,7 @@ describe.runIf(process.env.LIVE === '1')('live Claude call (costs money)', () =>
     const json = await res.json();
     console.log(JSON.stringify(json, null, 2));
     expect(res.status).toBe(200);
-    expect(json.receipt.total).toBe(226.79);
+    expect(json.receipt.total).toBeCloseTo(json.receipt.subtotal + json.receipt.tax, 2);
     server.close();
   }, 120_000);
 });

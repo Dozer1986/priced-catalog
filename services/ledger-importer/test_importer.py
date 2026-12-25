@@ -5,8 +5,8 @@ import json
 import os
 import secrets
 import shutil
+import socket
 import threading
-import urllib.request
 import zipfile
 
 import pytest
@@ -108,32 +108,170 @@ def test_syncthing_behind_means_no_write(setup):
     assert "importedAt" not in couch.get("receipt:1")
 
 
-def test_ledger_saved_meanwhile_means_no_write(setup, monkeypatch):
+@pytest.mark.parametrize("step", ["write_rows", "backup"])
+def test_ledger_saved_meanwhile_means_no_write(setup, monkeypatch, step):
     folder, couch, args = setup
     add_receipt(couch, 1)
-    original = importer.write_rows
+    module, name = (importer, "write_rows") if step == "write_rows" else (importer.shutil, "copy2")
+    original = getattr(module, name)
 
-    def write_then_laptop_saves(*a):
-        original(*a)
+    def step_then_laptop_saves(*a, **k):
+        original(*a, **k)
         os.utime(folder / LEDGER, ns=(1, 1))
 
-    monkeypatch.setattr(importer, "write_rows", write_then_laptop_saves)
+    monkeypatch.setattr(module, name, step_then_laptop_saves)
     content = (folder / LEDGER).read_bytes()
     importer.main(args)
     assert (folder / LEDGER).read_bytes() == content
     assert "importedAt" not in couch.get("receipt:1")
     assert not list((folder / "Receipts" / "2026").iterdir())
-    assert not list(folder.glob(".*.bak-*"))
+    assert sorted(os.listdir(folder)) == [LEDGER, "Receipts"]
 
 
-def test_receipt_with_no_lines_is_left_out_and_others_go_in(setup, capsys):
+def test_receipt_edited_meanwhile_goes_in_next_run_with_the_edit(setup, monkeypatch):
+    folder, couch, args = setup
+    add_receipt(couch, 1)
+    original = importer.write_rows
+
+    def write_then_price_changes(*a):
+        original(*a)
+        receipt = couch.get("receipt:1")
+        receipt["lines"][0]["unitPriceCents"] = 2000
+        couch.call("PUT", "/receipt:1", receipt)
+
+    monkeypatch.setattr(importer, "write_rows", write_then_price_changes)
+    before = snapshot(folder)
+    importer.main(args)
+    assert snapshot(folder) == before and "importedAt" not in couch.get("receipt:1")
+
+    monkeypatch.setattr(importer, "write_rows", original)
+    importer.main(args)
+    rows, _ = read_ledger(folder / LEDGER)
+    assert rows[couch.get("receipt:1")["ledgerRows"][0]][importer.K][1] == 20
+
+
+def test_receipt_conflicted_meanwhile_changes_nothing(setup, monkeypatch):
+    folder, couch, args = setup
+    add_receipt(couch, 1)
+    original = importer.write_rows
+
+    def write_then_losing_conflict(*a):
+        original(*a)
+        phone = couch.get("receipt:1")
+        n, _ = phone["_rev"].split("-")
+        phone.pop("_attachments", None)
+        phone.update(notes="typed offline", _rev=f"{n}-{'0' * 32}",
+                     _revisions={"start": int(n), "ids": ["0" * 32]})
+        couch.call("POST", "/_bulk_docs", {"docs": [phone], "new_edits": False})
+
+    monkeypatch.setattr(importer, "write_rows", write_then_losing_conflict)
+    before = snapshot(folder)
+    importer.main(args)
+    assert snapshot(folder) == before and "importedAt" not in couch.get("receipt:1")
+    assert not list((folder / "Receipts" / "2026").iterdir())
+    assert sorted(os.listdir(folder)) == [LEDGER, "Receipts"]
+
+
+def test_run_that_dies_after_saving_the_ledger_is_finished_by_the_next(setup, monkeypatch):
+    folder, couch, args = setup
+    add_receipt(couch, 1)
+    original = importer.Couch.update
+
+    def database_goes_away(self, doc_id, change):
+        if doc_id.startswith("receipt:"):
+            raise OSError("connection reset")
+        return original(self, doc_id, change)
+
+    monkeypatch.setattr(importer.Couch, "update", database_goes_away)
+    with pytest.raises(OSError):
+        importer.main(args)
+    monkeypatch.setattr(importer.Couch, "update", original)
+    saved = snapshot(folder)
+
+    importer.main(args)
+    assert snapshot(folder) == saved  # marked, not added again
+    receipt = couch.get("receipt:1")
+    assert receipt["importedAt"] and "_attachments" not in receipt
+    assert [p.name for p in (folder / "Receipts" / "2026").iterdir()] == [receipt["photoName"]]
+    rows, _ = read_ledger(folder / LEDGER)
+    assert receipt["ledgerRows"] == [max(rows) - 1, max(rows)]
+
+
+def test_full_disk_leaves_the_ledger_and_folder_as_they_were(setup, monkeypatch):
+    folder, couch, args = setup
+    add_receipt(couch, 1)
+    before = snapshot(folder)
+
+    def full(fd):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(importer.os, "fsync", full)
+    with pytest.raises(OSError):
+        importer.main(args)
+    assert snapshot(folder) == before and "importedAt" not in couch.get("receipt:1")
+    assert not list((folder / "Receipts" / "2026").iterdir())
+    assert sorted(os.listdir(folder)) == [LEDGER, "Receipts"]
+
+
+def test_receipt_with_unmerged_offline_edits_waits(setup):
+    folder, couch, args = setup
+    add_receipt(couch, 1)
+    phone = couch.get("receipt:1")
+    importer.main(args)
+    # A phone that was offline saved twice from the version before the import: its branch is longer, so it hides importedAt
+    n, start = phone["_rev"].split("-")
+    del phone["_attachments"]
+    phone.update(notes="typed offline", _rev=f"{int(n) + 2}-{'f' * 32}",
+                 _revisions={"start": int(n) + 2, "ids": ["f" * 32, "e" * 32, start]})
+    couch.call("POST", "/_bulk_docs", {"docs": [phone], "new_edits": False})
+    assert "importedAt" not in couch.get("receipt:1")
+    before = snapshot(folder)
+    importer.main(args)
+    assert snapshot(folder) == before
+
+
+def test_database_that_never_answers_ends_the_run(monkeypatch):
+    monkeypatch.setattr(importer, "TIMEOUT", 0.2)
+    with socket.create_server(("127.0.0.1", 0)) as silent:
+        couch = importer.Couch(f"http://127.0.0.1:{silent.getsockname()[1]}", "db", ENV_FILE)
+        with pytest.raises(TimeoutError):
+            couch.get("lists")
+
+
+def test_bad_receipts_are_left_out_and_others_go_in(setup, capsys):
     folder, couch, args = setup
     add_receipt(couch, 1, lines=[])
-    add_receipt(couch, 2)
+    add_receipt(couch, 2, date="2026-02-30")
+    add_receipt(couch, 3)
+    no_quantity = couch.get("receipt:3")
+    no_quantity["lines"][1]["qty"] = None
+    couch.call("PUT", "/receipt:3", no_quantity)
+    add_receipt(couch, 4)
+    null_date = couch.get("receipt:4")
+    null_date.update(date=None, createdAt=None)
+    couch.call("PUT", "/receipt:4", null_date)
+    add_receipt(couch, 5)
+    nan_qty = couch.get("receipt:5")
+    nan_qty["lines"][0]["qty"] = "nan"
+    couch.call("PUT", "/receipt:5", nan_qty)
+    add_receipt(couch, 6)
+    null_text = couch.get("receipt:6")
+    null_text.update(vendor=None, storeCity=None)
+    null_text["lines"][0]["sku"] = None
+    couch.call("PUT", "/receipt:6", null_text)
+    add_receipt(couch, 7)
     importer.main(args)
-    assert "importedAt" not in couch.get("receipt:1")
-    assert couch.get("receipt:2")["importedAt"]
-    assert "receipt:1: left out of the ledger: it has no lines" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "receipt:1: left out of the ledger: it has no lines" in out
+    for n in (1, 2, 3, 4, 5):
+        assert "importedAt" not in couch.get(f"receipt:{n}")
+        assert f"receipt:{n}: left out of the ledger" in out
+    rows, _ = read_ledger(folder / LEDGER)
+    r6, r7 = couch.get("receipt:6"), couch.get("receipt:7")
+    assert r6["importedAt"] and r6["photoName"] == "2026-11-14.jpg"
+    assert r6["ledgerRows"] == [max(rows) - 3, max(rows) - 2]
+    assert r7["ledgerRows"] == [max(rows) - 1, max(rows)]
+    assert rows[max(rows) - 4][importer.A][0]  # no gap where the bad ones would have gone
 
 
 def test_nothing_to_save_means_no_backup(setup):

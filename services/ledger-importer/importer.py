@@ -12,6 +12,7 @@ import base64
 import datetime as dt
 import glob
 import json
+import math
 import os
 import re
 import shutil
@@ -30,6 +31,8 @@ A, B, C, D, E, F, G, H, I, J, K, M, P, Q, R = 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 
 COL_O = 14
 USER_COLS = (A, B, C, D, E, F, G, H, I, J, K, M, P, Q, R)
 KEEP_BACKUPS = 5
+TIMEOUT = 60  # seconds a CouchDB call may stay silent; without it one lost answer stops every later run
+LAST_IMPORT = "KAMO Services last import"  # custom property of the ledger file, see Office.last_import
 
 
 def log(*args):
@@ -56,7 +59,7 @@ class Couch:
             data=None if body is None else json.dumps(body).encode(),
             headers={"Content-Type": "application/json", "Authorization": self.auth},
         )
-        with urllib.request.urlopen(req) as res:
+        with urllib.request.urlopen(req, timeout=TIMEOUT) as res:
             return res.read() if raw else json.load(res)
 
     def get(self, doc_id):
@@ -80,12 +83,23 @@ class Couch:
                     raise
 
     def waiting_receipts(self):
-        query = urllib.parse.urlencode({"include_docs": "true", "startkey": '"receipt:"', "endkey": '"receipt:\\ufff0"'})
+        """Confirmed receipts not in the ledger yet. One with offline edits still to merge waits: importedAt may be on the other side."""
+        query = urllib.parse.urlencode({"include_docs": "true", "conflicts": "true",
+                                        "startkey": '"receipt:"', "endkey": '"receipt:\\ufff0"'})
         rows = self.call("GET", "/_all_docs?" + query)["rows"]
         docs = [r["doc"] for r in rows if r.get("doc")]
         return sorted(
-            (d for d in docs if d.get("type") == "receipt" and d.get("status") == "confirmed" and not d.get("importedAt")),
-            key=lambda d: (d["date"], d["createdAt"]),
+            (d for d in docs if d.get("type") == "receipt" and d.get("status") == "confirmed"
+             and not d.get("importedAt") and not d.get("_conflicts")),
+            key=lambda d: (str(d.get("date") or ""), str(d.get("createdAt") or "")),
+        )
+
+    def unchanged(self, docs):
+        """True when nobody saved, deleted or conflicted any of these docs since they were read."""
+        rows = self.call("POST", "/_all_docs?include_docs=true&conflicts=true", {"keys": [d["_id"] for d in docs]})["rows"]
+        return len(rows) == len(docs) and all(
+            (doc := row.get("doc")) and doc.get("_rev") == d["_rev"] and not doc.get("_conflicts")
+            for row, d in zip(rows, docs)
         )
 
     def attachment(self, doc):
@@ -184,6 +198,17 @@ def syncthing_settled(url, config_xml, folder, device_name):
 
 # ---------- what goes in the ledger ----------
 
+def as_text(value):
+    return str(value or "")
+
+
+def finite(value):
+    n = float(value)
+    if not math.isfinite(n):
+        raise ValueError(f"non-finite number: {value!r}")
+    return n
+
+
 def money(cents):
     return f"${abs(cents) / 100:,.2f}" if cents >= 0 else f"-${abs(cents) / 100:,.2f}"
 
@@ -195,8 +220,9 @@ def first_line_note(r):
                      f"tax {money(r['taxCents'])}" if r.get("taxCents") is not None else None]
         breakdown = " + ".join(b for b in breakdown if b)
         parts.append(f"Receipt total {money(r['totalCents'])}" + (f" ({breakdown})." if breakdown else "."))
-    if r.get("notes", "").strip():
-        parts.append(r["notes"].strip())
+    notes = as_text(r.get("notes")).strip()
+    if notes:
+        parts.append(notes)
     return " ".join(parts)
 
 
@@ -207,7 +233,7 @@ def clean(text):
 def photo_name(r, attachment_name, folder, taken):
     """Receipts/<YYYY>/<YYYY-MM-DD> <Vendor> <City>.<ext>, with " 2", " 3" on a clash. Never an existing name."""
     ext = attachment_name.rsplit(".", 1)[-1].lower()
-    stem = " ".join(x for x in (r["date"], clean(r.get("vendor", "")), clean(r.get("storeCity", ""))) if x)
+    stem = " ".join(x for x in (r["date"], clean(as_text(r.get("vendor"))), clean(as_text(r.get("storeCity")))) if x)
     n = 1
     while True:
         name = f"{stem}{'' if n == 1 else f' {n}'}.{ext}"
@@ -219,15 +245,15 @@ def photo_name(r, attachment_name, folder, taken):
 
 def ledger_rows(r):
     """The values for each Expenses row of a receipt, by column."""
-    store = ", ".join(x for x in (r.get("storeCity", "").strip(), r.get("storeState", "").strip()) if x)
+    store = ", ".join(x for x in (as_text(r.get("storeCity")).strip(), as_text(r.get("storeState")).strip()) if x)
     rows = []
     for i, line in enumerate(r["lines"]):
         rows.append({
             A: dt.date.fromisoformat(r["date"]),
-            B: line["project"], C: r.get("vendor", ""), D: store,
-            F: line["item"], G: line["description"], H: line["sku"], I: line["category"],
-            J: line["qty"], K: line["unitPriceCents"] / 100, M: line["taxRate"],
-            P: "Yes" if line["billable"] else "No", Q: r.get("paidWith", ""),
+            B: as_text(line["project"]), C: as_text(r.get("vendor")), D: store,
+            F: as_text(line["item"]), G: as_text(line["description"]), H: as_text(line["sku"]), I: as_text(line["category"]),
+            J: finite(line["qty"]), K: finite(line["unitPriceCents"] / 100), M: finite(line["taxRate"]),
+            P: "Yes" if line["billable"] else "No", Q: as_text(r.get("paidWith")),
             R: first_line_note(r) if i == 0 else "",
         })
     return rows
@@ -281,6 +307,21 @@ class Office:
 
     def file_url(self, path):
         return self.uno.systemPathToFileUrl(os.path.abspath(path))
+
+    def last_import(self, doc):
+        """Receipt id -> [ledger rows, photo name] of the last import. It is saved with the rows, in the same file,
+        so a receipt named here is in the ledger even if the run died before marking it in the app."""
+        props = doc.DocumentProperties.UserDefinedProperties
+        return json.loads(props.getPropertyValue(LAST_IMPORT)) if props.PropertySetInfo.hasPropertyByName(LAST_IMPORT) else {}
+
+    def store(self, doc, path, last_import):
+        props = doc.DocumentProperties.UserDefinedProperties
+        if not props.PropertySetInfo.hasPropertyByName(LAST_IMPORT):
+            props.addProperty(LAST_IMPORT, self.uno.getConstantByName("com.sun.star.beans.PropertyAttribute.REMOVABLE"), "")
+        props.setPropertyValue(LAST_IMPORT, json.dumps(last_import))
+        doc.storeToURL(self.file_url(path), (self.prop("FilterName", "calc8"),))
+        with open(path, "rb+") as f:
+            os.fsync(f.fileno())
 
     def close(self):
         try:
@@ -349,16 +390,28 @@ def check_rows(doc, start_row, rows, summary_before):
         total = sheet.getCellByPosition(COL_O, start_row - 1 + n).getValue()
         expected = values[J] * values[K] * (1 + values[M])
         # Exact up to float noise, which also makes round(total, 2) == round(expected, 2)
-        if abs(total - expected) > 1e-6:
+        if not abs(total - expected) <= 1e-6:
             return f"row {start_row + n}: Total {total} but {values[J]} x {values[K]} x (1 + {values[M]}) = {expected}"
         added += total
     rose = summary_total(doc) - summary_before
-    if abs(rose - added) > 1e-6:
+    if not abs(rose - added) <= 1e-6:
         return f"Summary total rose by {rose:.4f}, new rows add up to {added:.4f} (is every project on the Lists sheet?)"
     return None
 
 
 # ---------- the run ----------
+
+def mark_imported(couch, doc_id, rows, name):
+    now = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+
+    def mark(doc):
+        doc.update(importedAt=now, ledgerRows=rows, photoName=name)
+        if name:
+            doc.pop("_attachments", None)  # filed under Receipts/; every phone would otherwise keep a copy
+
+    couch.update(doc_id, mark)
+    log(f"{doc_id}: imported to rows {rows[0]}-{rows[-1]}" + (f", photo {name}" if name else ""))
+
 
 def run(args):
     couch = Couch(args.couch_url, args.db, args.env_file)
@@ -381,18 +434,29 @@ def run(args):
     mtime = os.stat(args.ledger).st_mtime_ns
 
     office = Office()
+    made = []  # files of this run, taken away again unless the ledger gets saved
     try:
         doc = office.load(args.ledger)  # a dry run edits it in memory and never stores
         next_row = last_used_row(doc.Sheets.getByName("Expenses")) + 1
+        last_import = office.last_import(doc)
         taken, done = set(), []
         for r in receipts:
-            rows = ledger_rows(r)
+            if r["_id"] in last_import:
+                log(f"{r['_id']}: already in the ledger, the last import stopped before marking it")
+                if not args.dry_run:
+                    mark_imported(couch, r["_id"], *last_import[r["_id"]])
+                continue
+            try:
+                rows = ledger_rows(r)
+                att_name, data = couch.attachment(r)
+                year_dir = os.path.join(folder, "Receipts", r["date"][:4])
+                name = photo_name(r, att_name, year_dir, taken) if att_name else None
+            except Exception as err:  # a receipt that can't be read must not hold up the others
+                log(f"{r['_id']}: left out of the ledger: {type(err).__name__}: {err}")
+                continue
             if not rows:
                 log(f"{r['_id']}: left out of the ledger: it has no lines")
                 continue
-            att_name, data = couch.attachment(r)
-            year_dir = os.path.join(folder, "Receipts", r["date"][:4])
-            name = photo_name(r, att_name, year_dir, taken) if att_name else None
             if next_row + len(rows) - 1 > LAST_ROW:
                 log(f"{r['_id']}: no room left in Expenses rows {FIRST_ROW}-{LAST_ROW}")
                 break
@@ -416,39 +480,38 @@ def run(args):
         if args.dry_run or not done:
             doc.close(True)
             return 0
-        # Someone saved or opened the ledger while it was being edited: drop the edit, next run tries again
-        if os.stat(args.ledger).st_mtime_ns != mtime or os.path.exists(lock):
-            log("the ledger changed while importing; trying again next run")
-            doc.close(True)
-            return 0
-        stamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
-        shutil.copy2(args.ledger, os.path.join(folder, f".{os.path.basename(args.ledger)}.bak-{stamp}"))
-        for old in sorted(glob.glob(os.path.join(folder, f".{glob.escape(os.path.basename(args.ledger))}.bak-*")))[:-KEEP_BACKUPS]:
-            os.remove(old)
-        doc.store()
+        path = os.path.join(folder, f".{os.path.basename(args.ledger)}.new")
+        made.append(path)
+        office.store(doc, path, {r["_id"]: [rows, name] for r, rows, name, _, _ in done})
         doc.close(True)
+        for _, _, name, data, year_dir in done:
+            if name:
+                os.makedirs(year_dir, exist_ok=True)
+                with open(os.path.join(year_dir, name), "xb") as f:  # x: never overwrite a photo
+                    made.append(f.name)
+                    f.write(data)
+                    f.flush()
+                    os.fsync(f.fileno())
+        stamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
+        made.append(os.path.join(folder, f".{os.path.basename(args.ledger)}.bak-{stamp}"))
+        shutil.copy2(args.ledger, made[-1])
+        shutil.copymode(args.ledger, path)
+        # Someone saved or opened the ledger, or edited a receipt, during this run: drop it all, next run tries again
+        if not couch.unchanged([r for r, *_ in done]) or os.path.exists(lock) or os.stat(args.ledger).st_mtime_ns != mtime:
+            log("the ledger or a receipt changed while importing; trying again next run")
+            return 0
+        os.replace(path, args.ledger)
+        made.clear()
     finally:
+        for path in made:
+            if os.path.exists(path):
+                os.remove(path)
         office.close()
 
-    # shortcut: a crash between the ledger save and marking the receipt imports it again next run; fine for one
-    # user every 5 minutes, check the ledger for the receipt's rows first if duplicates ever show up
-    for r, rows, name, data, year_dir in done:
-        if name:
-            os.makedirs(year_dir, exist_ok=True)
-            path = os.path.join(year_dir, name)
-            with open(path, "xb") as f:  # x: never overwrite a photo
-                f.write(data)
-                f.flush()
-                os.fsync(f.fileno())
-        now = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
-
-        def mark(doc, rows=rows, name=name, now=now):
-            doc.update(importedAt=now, ledgerRows=rows, photoName=name)
-            if name:
-                doc.pop("_attachments", None)  # filed under Receipts/; every phone would otherwise keep a copy
-
-        couch.update(r["_id"], mark)
-        log(f"{r['_id']}: imported to rows {rows[0]}-{rows[-1]}" + (f", photo {name}" if name else ""))
+    for r, rows, name, _, _ in done:
+        mark_imported(couch, r["_id"], rows, name)
+    for old in sorted(glob.glob(os.path.join(folder, f".{glob.escape(os.path.basename(args.ledger))}.bak-*")))[:-KEEP_BACKUPS]:
+        os.remove(old)
     return 0
 
 

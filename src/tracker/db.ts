@@ -224,7 +224,7 @@ async function mergeConflicts(id: string): Promise<void> {
       : undefined;
     // Without that version one side's edit would be dropped. The device that was offline still has it, so the merge is
     // left to that one, unless it stays away for good.
-    const lastEdit = Math.max(...[winner, loser].map((doc) => Date.parse(doc.updatedAt ?? '')));
+    const lastEdit = Math.max(...[winner, loser].map((doc) => Date.parse(doc.updatedAt ?? '') || 0));
     if (baseRev && !base && Date.now() - lastEdit < WAIT_FOR_BASE) return;
     merged = mergeEdits(base, merged, loser);
   }

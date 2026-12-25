@@ -717,18 +717,18 @@ export function JobScreen({
                             Stop
                           </button>
                         ) : (
-                          <div className="flex justify-end gap-2">
+                          <div className="-my-2 -mr-2 flex justify-end">
                             <button
                               type="button"
                               onClick={() => handleStartEditEntry(entry)}
-                              className="text-ink-2 hover:text-ink"
+                              className="p-2 text-ink-2 hover:text-ink"
                             >
                               Edit
                             </button>
                             <button
                               type="button"
                               onClick={() => handleDeleteEntry(entry)}
-                              className="text-red-400 hover:text-red-300"
+                              className="p-2 text-red-400 hover:text-red-300"
                             >
                               Delete
                             </button>

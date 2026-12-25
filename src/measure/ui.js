@@ -80,7 +80,7 @@ function autoPosts(fi) { edit(p => p.flights[fi].steps.forEach(s => s.post = nul
 /** A length that can't be read, or a blank setting that is needed (trim and bracket height may be blank). */
 const unreadable = (path, val) => !/name|site|date|note/.test(path) &&
   isNaN(parseLen(val) ?? (/^settings\.(?!trim|stack)/.test(path) ? NaN : 0));
-const inp = (path, val, cls = '') => `<input class="${cls}${unreadable(path, val) ? ' badin' : ''}" value="${esc(val)}"
+const inp = (path, val, cls = '', name = '') => `<input class="${cls}${unreadable(path, val) ? ' badin' : ''}"${name && ` aria-label="${name}"`} value="${esc(val)}"
   onchange="this.classList.toggle('badin', unreadable('${path}', this.value)); set('${path}', this.value)">`;
 const badSettings = S => settingsReadable(S) ? '' : '<p class="bad">A design setting is blank or cannot be read: fix the red box on tab 2.</p>';
 
@@ -140,13 +140,13 @@ function data() {
 <span class="muted">Measure it on the real bracket at the stair angle.</span></section>
 <div class="noprint"><button onclick="addFlight()">+ Add flight</button></div>`;
   p.flights.forEach((f, fi) => {
-    h += `<section><h2>${inp(`flights.${fi}.name`, f.name, 'wide')}</h2>
+    h += `<section><h2>${inp(`flights.${fi}.name`, f.name, 'wide', 'Flight name')}</h2>
 <div style="overflow-x:auto"><table><tr><th>Timber</th><th>Rise</th><th>Run</th><th>Post</th><th>Notes (level, rot, loose)</th></tr>
 ${f.steps.map((st, si) => `<tr><td>${si + 1}${si === 0 ? ' (bottom)' : si === f.steps.length - 1 ? ' (top)' : ''}</td>
-<td>${inp(`flights.${fi}.steps.${si}.rise`, st.rise)}</td>
-<td>${si ? inp(`flights.${fi}.steps.${si}.run`, st.run) : '<span class="muted">none</span>'}</td>
-<td><input type="checkbox" id="pc-${fi}-${si}" onchange="togglePost(${fi},${si},this.checked)"></td>
-<td>${inp(`flights.${fi}.steps.${si}.note`, st.note)}</td></tr>`).join('')}</table></div>
+<td>${inp(`flights.${fi}.steps.${si}.rise`, st.rise, '', `Timber ${si + 1} rise`)}</td>
+<td>${si ? inp(`flights.${fi}.steps.${si}.run`, st.run, '', `Timber ${si + 1} run`) : '<span class="muted">none</span>'}</td>
+<td><label><input type="checkbox" id="pc-${fi}-${si}" aria-label="Timber ${si + 1} post" onchange="togglePost(${fi},${si},this.checked)"></label></td>
+<td>${inp(`flights.${fi}.steps.${si}.note`, st.note, '', `Timber ${si + 1} notes`)}</td></tr>`).join('')}</table></div>
 <label>Check: total rise bottom to top nosing ${inp(`flights.${fi}.totRise`, f.totRise)}</label>
 <label>total run ${inp(`flights.${fi}.totRun`, f.totRun)}</label><br>
 <label>Notes ${inp(`flights.${fi}.notes`, f.notes, 'wide')}</label>
@@ -242,13 +242,15 @@ function render() {
   renderResults();
 }
 
+/** Redrawing now would throw away what is being typed, or the click on a button that is still held down. */
+const busy = () => document.querySelector(':active') || document.activeElement?.matches('input, select');
+
 /** Called by main.ts on load and whenever the database changes (this device or a sync). */
 export function update(nextDocs, nextJobs) {
   if (saving) { stale = true; return; }
   docs = nextDocs.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   jobs = nextJobs;
-  // Redrawing would throw away what is being typed; draw once the field is left.
-  if (document.activeElement?.matches('input, select')) pending = true; else render();
+  if (busy()) pending = true; else render();
 }
 
 export function start(s) {
@@ -256,9 +258,9 @@ export function start(s) {
   Object.assign(window, { unreadable, newProject, dupProject, delProject, exportJSON, importJSON, set, addFlight, stepCount, delFlight, togglePost, autoPosts });
   document.getElementById('proj').onchange = e => { setCur(e.target.value); render(); };
   document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => { tab = b.dataset.t; render(); });
-  document.addEventListener('focusout', () => setTimeout(() => {
-    if (pending && !document.activeElement?.matches('input, select')) render();
-  }));
+  const catchUp = () => setTimeout(() => { if (pending && !busy()) render(); });
+  document.addEventListener('focusout', catchUp);
+  document.addEventListener('pointerup', catchUp);
   s.onSyncStatus(t => { syncText = t; renderSync(); });
   importOldJobs();
 }

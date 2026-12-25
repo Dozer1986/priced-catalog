@@ -29,12 +29,13 @@ test('measure: enter a flight on the phone, get checks and a cut list, survive a
   const rows = page.locator('table tr');
   await expect(rows).toHaveCount(13); // header + 12 timbers
   for (let i = 1; i <= 12; i++) {
-    const inputs = rows.nth(i).locator('input:not([type=checkbox])');
-    await inputs.nth(0).fill('5-5/8');
-    await inputs.nth(0).press('Tab');
+    const rise = page.getByLabel(`Timber ${i} rise`, { exact: true });
+    await rise.fill('5-5/8');
+    await rise.press('Tab');
     if (i > 1) {
-      await inputs.nth(1).fill('19-7/8');
-      await inputs.nth(1).press('Tab');
+      const run = page.getByLabel(`Timber ${i} run`, { exact: true });
+      await run.fill('19-7/8');
+      await run.press('Tab');
     }
   }
   await expect(page.getByText(/Slope 15\.8°/)).toBeVisible();
@@ -50,11 +51,33 @@ test('measure: enter a flight on the phone, get checks and a cut list, survive a
   await rise2.press('Tab');
   await expect(page.getByText(/Slope 15\.8°/)).toBeVisible();
 
+  // The first click straight from a box counts, also while the box is still being saved
+  const timbers = await rows.count();
+  await rise2.fill('5-3/4');
+  await page.getByRole('button', { name: '+ timber' }).click({ delay: 100 });
+  await expect(rows).toHaveCount(timbers + 1);
+  await rise2.fill('5-5/8');
+  await page.getByRole('button', { name: '- timber' }).click({ delay: 100 });
+  await expect(rows).toHaveCount(timbers);
+  await expect(page.getByText(/Slope 15\.8°/)).toBeVisible();
+
+  // A tap near any corner of a Post cell ticks its box
+  const post3 = page.getByLabel('Timber 3 post', { exact: true });
+  const cell = page.getByRole('cell').filter({ has: post3 });
+  const { width, height } = (await cell.boundingBox())!;
+  for (const [i, position] of [{ x: 2, y: 2 }, { x: width - 2, y: 2 }, { x: 2, y: height - 3 }, { x: width - 2, y: height - 3 }].entries()) {
+    await cell.click({ position });
+    await expect(post3).toBeChecked({ checked: i % 2 === 0 });
+  }
+  await post3.check();
+  await page.getByRole('button', { name: 'Auto posts' }).click();
+  await expect(post3).not.toBeChecked();
+
   // Saved in the app's database, not just on screen
   await expect(page.getByText('Sync not set up')).toBeVisible();
   await page.reload();
   await page.getByRole('button', { name: '2 Enter' }).click();
-  await expect(page.locator('select#proj')).toContainText('Cottage test');
+  await expect(page.getByLabel('Measure job')).toContainText('Cottage test');
   await expect(page.getByText(/Slope 15\.8°/)).toBeVisible();
   await expect(page.getByLabel('KAMO Services job')).toContainText('Not linked');
 

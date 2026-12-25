@@ -403,6 +403,10 @@ test('tracker: on a phone the time entries fit the screen without sideways scrol
       return box.scrollWidth - box.clientWidth;
     });
   expect(await sideways()).toBe(0);
+  for (const name of ['Edit', 'Delete']) { // side by side, so each has to be big enough for a thumb
+    const box = (await page.getByRole('button', { name, exact: true }).boundingBox())!;
+    expect(Math.min(box.width, box.height), name).toBeGreaterThanOrEqual(30);
+  }
   await page.getByRole('button', { name: 'Edit', exact: true }).click();
   expect(await sideways()).toBe(0);
 });

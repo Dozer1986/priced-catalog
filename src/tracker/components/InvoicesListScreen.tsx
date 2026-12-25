@@ -52,8 +52,9 @@ export function InvoicesListScreen({ invoices, entries }: InvoicesListScreenProp
               </tr>
             </thead>
             <tbody className="divide-y divide-rule max-sm:block">
+              {/* Older Safari ignores position: relative on a table row (WebKit bug 240961), so the row gets a transform to keep the stretched link inside it. */}
               {sortedInvoices.map((inv) => (
-                <tr key={inv._id} className="relative hover:bg-paper/40 transition-colors max-sm:grid max-sm:grid-cols-[minmax(0,1fr)_auto] max-sm:gap-x-3 max-sm:gap-y-1 max-sm:px-4 max-sm:py-3 max-sm:[&>td]:p-0">
+                <tr key={inv._id} className="[transform:translate(0)] hover:bg-paper/40 transition-colors max-sm:grid max-sm:grid-cols-[minmax(0,1fr)_auto] max-sm:gap-x-3 max-sm:gap-y-1 max-sm:px-4 max-sm:py-3 max-sm:[&>td]:p-0">
                   <td className="px-4 py-3 whitespace-nowrap font-semibold text-mark">
                     <a href={`#/invoice/${inv._id}`} className="hover:underline after:absolute after:inset-0">
                       {inv.number}

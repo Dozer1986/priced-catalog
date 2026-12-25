@@ -196,7 +196,7 @@ Nothing else needs to change. All of the identity and contact details are in `sr
 
 A second page for logging the hours you spend on a job and billing for them: https://dozer1986.github.io/priced-catalog/tracker.html. The catalog doesn't link to it.
 
-- Track time with the Start button on a job, or type the hours in (`2.5` or `2:30`). Each entry is billed to the nearest 15 minutes.
+- Track time with the Start button on a job, or type the hours in (`2.5` or `2:30`). Each entry is billed to the nearest 15 minutes, with a 15-minute minimum once it reaches half a minute (shorter timers and 0 stay 0).
 - To install it on the iPhone, open the page in Safari and tap Share, then Add to Home Screen. It then opens like an app and works offline. A running timer keeps counting after you close it.
 - To make an invoice, open the job and tap Create invoice. Tick the entries to bill, add any equipment and materials, save it, then use Print / Save as PDF. Sales tax is charged on equipment and materials. Labor is never taxed.
 - To make a quote, open the job and tap New quote. Add the scope of work, the estimated hours for each task, materials, and any exclusions, then save it. Pricing is valid for 30 days unless you change the date. A quote can be edited while it's a draft. Mark it sent, accepted or declined from the quote, and use Print / Save as PDF to give the customer a copy. All quotes are under Quotes. On an accepted quote, tap Create invoice to start the invoice with the quote's summary and materials already filled in; labor still comes from the hours you logged. After you save the invoice, the quote links to it and offers to create another invoice.

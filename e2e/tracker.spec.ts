@@ -290,6 +290,11 @@ test('tracker: when a save fails, the next tap on Save tries again', async ({ pa
       return request;
     };
   });
+  const alerts: string[] = []; // accepted here: a click waits for its dialog, so accepting after the click can hang
+  page.on('dialog', (dialog) => {
+    alerts.push(dialog.message());
+    return dialog.accept();
+  });
   for (const [link, field, button] of [['Create invoice', 'One-sentence summary', 'Save invoice'], ['New quote', 'Scope of work', 'Save quote']] as const) {
     await page.getByRole('link', { name: link }).click();
     await page.getByLabel(field).fill('Built the gate.');
@@ -301,11 +306,9 @@ test('tracker: when a save fails, the next tap on Save tries again', async ({ pa
       await page.getByLabel('Price ($)').fill('10');
     }
     for (const tap of ['first', 'second']) {
-      const dialog = page.waitForEvent('dialog', { timeout: 5000 });
+      alerts.length = 0;
       await page.getByRole('button', { name: button }).click();
-      const alert = await dialog.catch(() => null);
-      expect(alert?.message(), `${button}, ${tap} tap`).toContain('Close the app, open it again and check');
-      await alert?.accept();
+      await expect.poll(() => alerts, `${button}, ${tap} tap`).toContainEqual(expect.stringContaining('Close the app, open it again and check'));
       await expect(page.getByRole('alert')).toHaveCount(0);
     }
     await page.getByRole('link', { name: /Back/ }).click();
@@ -324,6 +327,64 @@ test('tracker: editing only the task keeps the real minutes', async ({ page }) =
   await editRow.locator('input[type="text"]').first().fill('Wired the dryer outlet');
   await editRow.getByRole('button', { name: 'Save' }).click();
   await expect(page.getByRole('row', { name: /Wired the dryer outlet/ })).toContainText('52m');
+});
+
+test('tracker: a rate of 0 stays 0 and an empty rate box uses the default rate, on a new and on an old job', async ({ page }) => {
+  for (const [typed, rate] of [['0', '$0/hr'], ['', '$100/hr']] as const) {
+    await page.goto('/priced-catalog/tracker.html#/job/new');
+    await page.getByLabel('Customer name').fill('Pat Example');
+    await page.getByLabel('Job name').fill(`Favor ${rate}`);
+    await page.getByLabel('Hourly rate ($)').fill(typed);
+    await page.getByRole('button', { name: 'Create job' }).click();
+    await expect(page.getByRole('heading', { name: `Favor ${rate}` })).toBeVisible();
+    await expect(page.getByText(rate, { exact: true })).toBeVisible();
+  }
+  for (const [typed, rate] of [['0', '$0/hr'], ['', '$100/hr']] as const) {
+    await page.getByRole('button', { name: 'Edit job' }).click();
+    await page.getByLabel('Rate ($/hr)').fill(typed);
+    await page.getByRole('button', { name: /Save/ }).click();
+    await expect(page.getByText(rate, { exact: true })).toBeVisible();
+  }
+});
+
+test('tracker: more than 16 hours is asked about when it is typed, not when only the task changes', async ({ page }) => {
+  await newJobWithHour(page, 'Fence');
+  const asked: string[] = [];
+  let answer = false;
+  page.on('dialog', (dialog) => {
+    asked.push(dialog.message());
+    return answer ? dialog.accept() : dialog.dismiss();
+  });
+  const hours = page.getByLabel(/Hours/);
+  await page.getByLabel('Task description').fill('Set the posts');
+  await hours.fill('16');
+  await page.getByRole('button', { name: 'Add time' }).click();
+  await expect(page.getByRole('row', { name: /Set the posts/ })).toContainText('16 hrs');
+  expect(asked).toEqual([]);
+
+  await page.getByLabel('Task description').fill('Hung the gate');
+  await hours.fill('25');
+  await page.getByRole('button', { name: 'Add time' }).click();
+  expect(asked).toEqual(['Really 25 hours?']);
+  await expect(hours).toHaveValue('25'); // No: nothing saved, ready to correct
+  await expect(page.getByRole('row', { name: /Hung the gate/ })).toHaveCount(0);
+  answer = true;
+  await page.getByRole('button', { name: 'Add time' }).click();
+  await expect(page.getByRole('row', { name: /Hung the gate/ })).toContainText('25 hrs');
+
+  asked.length = 0;
+  await page.getByRole('row', { name: /Hung the gate/ }).getByRole('button', { name: 'Edit' }).click();
+  const editHours = page.getByPlaceholder('Hours e.g. 2.5');
+  const editRow = page.locator('tr').filter({ has: editHours });
+  await editRow.locator('input[type="text"]').first().fill('Hung both gates');
+  await editRow.getByRole('button', { name: 'Save' }).click();
+  await expect(page.getByRole('row', { name: /Hung both gates/ })).toContainText('25 hrs');
+  expect(asked).toEqual([]);
+  await page.getByRole('row', { name: /Hung both gates/ }).getByRole('button', { name: 'Edit' }).click();
+  await editHours.fill('30');
+  await editRow.getByRole('button', { name: 'Save' }).click();
+  await expect(page.getByRole('row', { name: /Hung both gates/ })).toContainText('30 hrs');
+  expect(asked).toEqual(['Really 30 hours?']);
 });
 
 test('tracker: a double tap on Start starts one timer', async ({ page }) => {

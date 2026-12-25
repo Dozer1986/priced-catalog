@@ -3,10 +3,16 @@ import type { EntryDoc, InvoiceDoc, InvoiceLineItem, InvoiceTotals, QuoteDoc, Re
 export const PRIOR_ISSUED_INVOICE_NUMBERS: readonly string[] = ['INV-2026-001', 'INV-2026-002', 'INV-2026-003']; // issued outside the app
 
 /**
- * Rounds duration in minutes to billable hours (nearest 15 minutes = 0.25 h).
+ * Rounds duration in minutes to billable hours (nearest 15 minutes = 0.25 h). Any work bills at least a quarter hour;
+ * under half a minute is a timer tapped by mistake.
  */
 export function billableHours(minutes: number): number {
-  return Math.round(minutes / 15) / 4;
+  return minutes < 0.5 ? 0 : Math.max(1, Math.round(minutes / 15)) / 4;
+}
+
+/** False when the hours typed are more than a long day and the user says they are a slip (25 for 2.5). */
+export function confirmLongDay(minutes: number): boolean {
+  return minutes <= 16 * 60 || window.confirm(`Really ${hoursLabel(billableHours(minutes))}?`);
 }
 
 /**

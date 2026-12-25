@@ -168,10 +168,15 @@ describe('billing pure functions', () => {
     it('rounds minutes to the nearest 15 minutes as specified', () => {
       expect(billableHours(67)).toBe(1);
       expect(billableHours(68)).toBe(1.25);
-      expect(billableHours(7)).toBe(0);
       expect(billableHours(8)).toBe(0.25);
       expect(billableHours(150)).toBe(2.5);
       expect(billableHours(0)).toBe(0);
+    });
+
+    it('bills short work as a quarter hour, but not a timer tapped by mistake', () => {
+      expect(billableHours(7)).toBe(0.25);
+      expect(billableHours(1)).toBe(0.25);
+      expect(billableHours(0.4)).toBe(0);
     });
   });
 

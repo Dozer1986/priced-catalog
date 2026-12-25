@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { defaultBillable, lineTotalCents, linesTotalCents, totalMismatchCents, newLine, dollarsToCents, fieldsFromExtract, changedFields, needsProject, parseSignedCents } from './receipt';
+import type { ReceiptDoc } from './types';
+import { defaultBillable, lineTotalCents, linesTotalCents, totalMismatchCents, newLine, dollarsToCents, fieldsFromExtract, changedFields, needsProject, parseSignedCents, sameReceipt } from './receipt';
 
 describe('defaultBillable', () => {
   it('is yes for ordinary work', () => {
@@ -29,6 +30,24 @@ describe('needsProject', () => {
     expect(needsProject({ project: ' ' })).toBe(true);
     expect(needsProject({ project: '' }, ['Sample kitchen'])).toBe(true);
     expect(needsProject({ project: 'Old name' }, ['Sample kitchen'])).toBe(true);
+  });
+});
+
+describe('sameReceipt', () => {
+  const lines = [newLine({ qty: 2, unitPriceCents: 1000, taxRate: 0.07 })];
+  const saved = { _id: 'receipt:1', date: '2026-11-14', vendor: 'Menards', totalCents: 2140, lines } as unknown as ReceiptDoc;
+  const again = { date: '2026-11-14', vendor: ' MENARDS', totalCents: 2140, lines: [] };
+
+  it('finds the receipt with the same store, date and total, and never the receipt itself', () => {
+    expect(sameReceipt(again, 'receipt:2', [saved])).toBe(saved);
+    expect(sameReceipt(again, 'receipt:1', [saved])).toBeUndefined();
+    expect(sameReceipt({ ...again, totalCents: null, lines }, 'receipt:2', [saved])).toBe(saved); // total not read: the lines add up to it
+  });
+
+  it('lets another day, store or total through', () => {
+    for (const other of [{ date: '2026-11-15' }, { vendor: 'Lowes' }, { totalCents: 2141 }]) {
+      expect(sameReceipt({ ...again, ...other }, 'receipt:2', [saved])).toBeUndefined();
+    }
   });
 });
 

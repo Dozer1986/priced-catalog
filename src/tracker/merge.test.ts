@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { mergeEdits, sameData } from './merge';
-import type { EntryDoc, QuoteDoc, ReceiptDoc } from './types';
+import type { EntryDoc, QuoteDoc, ReceiptDoc, TrackerDoc } from './types';
 import { newLine } from './receipt';
 import { quoteTotals } from './billing';
 
@@ -109,18 +109,18 @@ describe('merge of two offline edits of one receipt', () => {
     expect(merged.lines).toEqual(other.lines);
   });
   it('keeps a photo added on one device and drops the one removed on the other', () => {
-    const photo = (digest: string) => ({ content_type: 'image/jpeg', digest, length: 9, stub: true as const });
-    const [front, back, late] = [photo('md5-front'), photo('md5-back'), photo('md5-late')];
-    const before = { ...base, _attachments: { front, back } };
-    const added = { ...phone, _attachments: { front, back, late } };
-    const removed = { ...laptop, _attachments: { back } };
-    for (const [a, b] of [[added, removed], [removed, added]] as const) {
-      expect((mergeEdits(before, a, b) as ReceiptDoc)._attachments).toEqual({ back, late });
-    }
+    const photo = (digest: string) => ({ content_type: 'image/jpeg', digest, revpos: 1, data: '' });
+    const again = (digest: string) => ({ digest, content_type: 'image/jpeg', revpos: 2, data: '' }); // the same photo as PouchDB lists it after a sync
+    const names = (a: TrackerDoc, b: TrackerDoc) => Object.keys((mergeEdits(before, a, b) as ReceiptDoc)._attachments ?? {});
+    const before = { ...base, _attachments: { front: photo('md5-front'), back: photo('md5-back') } };
+    const added = { ...phone, _attachments: { front: again('md5-front'), back: again('md5-back'), late: photo('md5-late') } };
+    const removed = { ...laptop, _attachments: { back: again('md5-back') } };
+    expect(names(added, removed)).toEqual(['back', 'late']);
+    expect(names(removed, added)).toEqual(['back', 'late']);
     // the same name on both sides: the later save's photo, as for any other field
-    const [mine, theirs] = [{ ...phone, _attachments: { front: late } }, { ...laptop, _attachments: { front: back } }];
+    const [mine, theirs] = [{ ...phone, _attachments: { front: photo('md5-late') } }, { ...laptop, _attachments: { front: photo('md5-back') } }];
     for (const [a, b] of [[mine, theirs], [theirs, mine]] as const) {
-      expect((mergeEdits(before, a, b) as ReceiptDoc)._attachments).toEqual({ front: late });
+      expect((mergeEdits(before, a, b) as ReceiptDoc)._attachments).toEqual({ front: photo('md5-late') });
     }
   });
 });

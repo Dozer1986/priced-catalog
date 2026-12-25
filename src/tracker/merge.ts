@@ -3,10 +3,13 @@ import type { TrackerDoc } from './types';
 type Fields = Record<string, unknown>;
 
 const same = (x: unknown, y: unknown) => JSON.stringify(x) === JSON.stringify(y);
+type Photo = { digest?: string } | undefined;
+// Two versions of a doc list the fields of one photo in a different order; the digest of its content tells whether it changed.
+const samePhoto = (x: unknown, y: unknown) => (x as Photo)?.digest === (y as Photo)?.digest;
 // _rev, _revisions, _conflicts and the like describe one revision. Attachments are room/receipt data.
 const isData = (key: string) => key === '_id' || key === '_attachments' || !key.startsWith('_');
 
-function mergeObjectFields(baseKnown: boolean, base: unknown, a: unknown, b: unknown, newer: unknown): Record<string, unknown> | undefined {
+function mergePhotos(baseKnown: boolean, base: unknown, a: unknown, b: unknown, newer: unknown): Record<string, unknown> | undefined {
   const o = (base ?? {}) as Record<string, unknown>;
   const x = (a ?? {}) as Record<string, unknown>;
   const y = (b ?? {}) as Record<string, unknown>;
@@ -14,9 +17,9 @@ function mergeObjectFields(baseKnown: boolean, base: unknown, a: unknown, b: unk
   const merged: Record<string, unknown> = {};
   for (const key of new Set([...Object.keys(o), ...Object.keys(x), ...Object.keys(y)])) {
     let value: unknown;
-    if (same(x[key], y[key])) value = x[key];
-    else if (baseKnown && same(x[key], o[key])) value = y[key];
-    else if (baseKnown && same(y[key], o[key])) value = x[key];
+    if (samePhoto(x[key], y[key])) value = x[key];
+    else if (baseKnown && samePhoto(x[key], o[key])) value = y[key];
+    else if (baseKnown && samePhoto(y[key], o[key])) value = x[key];
     else value = latest[key];
     if (value !== undefined) merged[key] = value;
   }
@@ -57,7 +60,7 @@ export function mergeEdits(base: TrackerDoc | undefined, a: TrackerDoc, b: Track
     merged.end = first.end;
     merged.minutes = first.minutes;
   }
-  const attachments = mergeObjectFields(!!base, o._attachments, x._attachments, y._attachments, newer._attachments);
+  const attachments = mergePhotos(!!base, o._attachments, x._attachments, y._attachments, newer._attachments);
   if (attachments) merged._attachments = attachments;
   return merged as unknown as TrackerDoc;
 }

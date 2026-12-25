@@ -263,11 +263,11 @@ test('receipts: one pick fills every line, a second photo of the same receipt is
   await page.evaluate(async (url) => {
     const { db } = await import(url);
     const { rows } = await db.allDocs({ include_docs: true, startkey: 'receipt:', endkey: 'receipt:\uffff' });
-    const get = db.get.bind(db);
-    db.get = async (id: string, ...rest: unknown[]) => {
-      db.get = get;
+    const del = db.remove.bind(db);
+    db.remove = async (...args: unknown[]) => {
+      db.remove = del;
       await db.put({ ...rows[0].doc, importedAt: '2026-11-15T10:00:00Z' });
-      return get(id, ...rest);
+      return del(...args);
     };
   }, dbModule);
   await remove.click();

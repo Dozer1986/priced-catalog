@@ -32,9 +32,9 @@ export function QuotesListScreen({ quotes }: { quotes: QuoteDoc[] }) {
             </thead>
             <tbody className="divide-y divide-rule max-sm:block">
               {sorted.map((q) => (
-                <tr key={q._id} className="hover:bg-paper/40 transition-colors max-sm:grid max-sm:grid-cols-[minmax(0,1fr)_auto] max-sm:gap-x-3 max-sm:gap-y-1 max-sm:px-4 max-sm:py-3 max-sm:[&>td]:p-0">
+                <tr key={q._id} className="relative hover:bg-paper/40 transition-colors max-sm:grid max-sm:grid-cols-[minmax(0,1fr)_auto] max-sm:gap-x-3 max-sm:gap-y-1 max-sm:px-4 max-sm:py-3 max-sm:[&>td]:p-0">
                   <td className="px-4 py-3 whitespace-nowrap font-semibold text-mark">
-                    <a href={`#/quote/${q._id}`} className="hover:underline">
+                    <a href={`#/quote/${q._id}`} className="hover:underline after:absolute after:inset-0">
                       {q.number}
                     </a>
                   </td>

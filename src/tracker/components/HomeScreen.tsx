@@ -145,7 +145,7 @@ export function HomeScreen({ jobs, entries, invoices }: HomeScreenProps) {
                 <div
                   key={job._id}
                   data-job-card
-                  className="flex flex-col justify-between gap-3 rounded border border-rule bg-field p-4 transition-colors sm:flex-row sm:items-center"
+                  className="relative flex flex-col justify-between gap-3 rounded border border-rule bg-field p-4 transition-colors hover:border-ink-2 sm:flex-row sm:items-center"
                 >
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2">
@@ -161,7 +161,7 @@ export function HomeScreen({ jobs, entries, invoices }: HomeScreenProps) {
                     </div>
                     <a
                       href={`#/job/${job._id}`}
-                      className="block truncate text-lg font-bold text-ink hover:text-mark transition-colors"
+                      className="block truncate text-lg font-bold text-ink hover:text-mark transition-colors after:absolute after:inset-0"
                     >
                       {job.name}
                     </a>
@@ -178,7 +178,7 @@ export function HomeScreen({ jobs, entries, invoices }: HomeScreenProps) {
                   <div className="flex items-center gap-2 pt-2 sm:pt-0">
                     <a
                       href={`#/job/${job._id}`}
-                      className="flex min-h-[44px] min-w-[70px] items-center justify-center rounded border border-rule bg-paper px-3 py-2 text-sm font-medium text-ink hover:border-ink-2"
+                      className="relative flex min-h-[44px] min-w-[70px] items-center justify-center rounded border border-rule bg-paper px-3 py-2 text-sm font-medium text-ink hover:border-ink-2"
                     >
                       View
                     </a>
@@ -186,7 +186,7 @@ export function HomeScreen({ jobs, entries, invoices }: HomeScreenProps) {
                       <button
                         type="button"
                         onClick={() => startJobTimer(job._id)}
-                        className="flex min-h-[56px] min-w-[100px] flex-1 sm:flex-none items-center justify-center rounded bg-mark px-6 py-3 text-base font-bold text-on-mark hover:opacity-90 active:opacity-100 transition-opacity"
+                        className="relative flex min-h-[56px] min-w-[100px] flex-1 sm:flex-none items-center justify-center rounded bg-mark px-6 py-3 text-base font-bold text-on-mark hover:opacity-90 active:opacity-100 transition-opacity"
                       >
                         Start
                       </button>
@@ -209,13 +209,13 @@ export function HomeScreen({ jobs, entries, invoices }: HomeScreenProps) {
             {closedJobs.map((job) => (
               <div
                 key={job._id}
-                className="flex items-center justify-between rounded border border-rule bg-paper/50 p-3"
+                className="relative flex items-center justify-between rounded border border-rule bg-paper/50 p-3 hover:border-ink-2"
               >
                 <div className="min-w-0 flex-1">
                   <span className="text-xs text-ink-2">{job.customer}</span>
                   <a
                     href={`#/job/${job._id}`}
-                    className="block truncate text-sm font-medium text-ink hover:text-mark"
+                    className="block truncate text-sm font-medium text-ink hover:text-mark after:absolute after:inset-0"
                   >
                     {job.name}
                   </a>
@@ -224,7 +224,7 @@ export function HomeScreen({ jobs, entries, invoices }: HomeScreenProps) {
                   <span className="fig text-xs text-ink-2">${job.rate}/hr</span>
                   <a
                     href={`#/job/${job._id}`}
-                    className="rounded border border-rule px-2.5 py-1 text-xs text-ink hover:border-ink-2"
+                    className="relative rounded border border-rule px-2.5 py-1 text-xs text-ink hover:border-ink-2"
                   >
                     View
                   </a>

@@ -53,9 +53,9 @@ export function InvoicesListScreen({ invoices, entries }: InvoicesListScreenProp
             </thead>
             <tbody className="divide-y divide-rule max-sm:block">
               {sortedInvoices.map((inv) => (
-                <tr key={inv._id} className="hover:bg-paper/40 transition-colors max-sm:grid max-sm:grid-cols-[minmax(0,1fr)_auto] max-sm:gap-x-3 max-sm:gap-y-1 max-sm:px-4 max-sm:py-3 max-sm:[&>td]:p-0">
+                <tr key={inv._id} className="relative hover:bg-paper/40 transition-colors max-sm:grid max-sm:grid-cols-[minmax(0,1fr)_auto] max-sm:gap-x-3 max-sm:gap-y-1 max-sm:px-4 max-sm:py-3 max-sm:[&>td]:p-0">
                   <td className="px-4 py-3 whitespace-nowrap font-semibold text-mark">
-                    <a href={`#/invoice/${inv._id}`} className="hover:underline">
+                    <a href={`#/invoice/${inv._id}`} className="hover:underline after:absolute after:inset-0">
                       {inv.number}
                     </a>
                     {invoiceProblems(inv, invoices, entries).length > 0 && <span className="block text-xs text-red-500">Needs a look</span>}
@@ -78,7 +78,7 @@ export function InvoicesListScreen({ invoices, entries }: InvoicesListScreenProp
                   <td className="px-4 py-3 whitespace-nowrap text-right text-xs">
                     <a
                       href={`#/invoice/${inv._id}`}
-                      className="rounded border border-rule bg-paper px-3 py-1.5 font-medium text-ink hover:border-ink-2"
+                      className="relative rounded border border-rule bg-paper px-3 py-1.5 font-medium text-ink hover:border-ink-2"
                     >
                       View
                     </a>

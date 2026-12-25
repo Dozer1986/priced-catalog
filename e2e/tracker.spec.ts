@@ -1,4 +1,4 @@
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Locator, type Page } from '@playwright/test';
 
 test('tracker: Aaron tracks hours and creates an invoice', async ({ page }) => {
   const errors: string[] = [];
@@ -407,7 +407,32 @@ test('tracker: on a phone the time entries fit the screen without sideways scrol
   expect(await sideways()).toBe(0);
 });
 
-test('tracker: on a phone the invoice and quote lists show the amount and status without sideways scrolling', async ({ page }) => {
+/** A tap near any corner of a card or row opens it, on a laptop and on a phone. */
+async function opensFromEveryCorner(page: Page, card: Locator, opens: RegExp) {
+  const list = page.url();
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    for (const [right, bottom] of [[0, 0], [1, 0], [0, 1], [1, 1]]) {
+      const box = (await card.boundingBox())!;
+      await page.mouse.click(box.x + (right ? box.width - 6 : 6), box.y + (bottom ? box.height - 6 : 6));
+      await expect(page).toHaveURL(opens);
+      await page.goto(list);
+      await expect(card).toBeVisible();
+    }
+  }
+}
+
+test('tracker: a job card opens from any point on it, and Start on it still starts the timer', async ({ page }) => {
+  await newJobWithHour(page, 'Garage opener');
+  await page.goto('/priced-catalog/tracker.html#/');
+  const card = page.locator('[data-job-card]');
+  await opensFromEveryCorner(page, card, /#\/job\/job:/);
+  await card.getByRole('button', { name: 'Start' }).click();
+  await expect(card).toContainText('Running');
+  expect(page.url()).toMatch(/#\/$/);
+});
+
+test('tracker: on a phone the invoice and quote lists show the amount and status without sideways scrolling, and open from any point', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await newJobWithHour(page, 'Garage opener');
   for (const [link, field, button, list, status] of [
@@ -427,6 +452,7 @@ test('tracker: on a phone the invoice and quote lists show the amount and status
     await expect(row.getByText('$100.00')).toBeInViewport({ ratio: 1 });
     await expect(row.getByText(status)).toBeInViewport({ ratio: 1 });
     expect(await page.locator('table').evaluate((t) => t.parentElement!.scrollWidth - t.parentElement!.clientWidth)).toBe(0);
+    await opensFromEveryCorner(page, row, /#\/(invoice|quote)\/(invoice|quote):/);
     await row.getByRole('link').first().click();
     await page.getByRole('link', { name: 'Back to job' }).click();
   }

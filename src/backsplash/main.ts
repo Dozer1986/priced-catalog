@@ -288,13 +288,13 @@ function refresh() {
 
 // ---------- form ----------
 
-const tape = (key: string, label: string, v: number) => `<label>${label}<input data-tape="${key}" value="${esc(fmtIn(v).replace('"', ''))}" inputmode="decimal"></label>`;
+const tape = (key: string, label: string, v: number) => `<label>${label}<input data-tape="${key}" value="${esc(fmtIn(v).replace('"', ''))}"></label>`;
 
 function editor(): string {
   const floor = isFloor();
   const it = items().find((i) => i.id === selected);
   if (!it) {
-    return `<p class="muted">Tap an area or ${floor ? 'cutout' : 'outlet'} to edit it; drag a selected one to move it. Draw area: drag a box. Lengths take 36, 36.5 or 36-1/2.</p>`;
+    return `<p class="muted">Tap an area or ${floor ? 'cutout' : 'outlet'} to edit it; drag a selected one to move it. Draw area: drag a box. Lengths take 36, 36.5, 36-1/2 or 3' 1/2".</p>`;
   }
   const area = 'trim' in it ? it : null;
   const cutout = area ? null : (it as BsCutout);

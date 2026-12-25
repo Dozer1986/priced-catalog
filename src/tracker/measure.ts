@@ -49,20 +49,21 @@ export const DEFAULT_SETTINGS: MeasureSettings = {
   bracket: false, stack: '', trim: '1/2',
 };
 
-/** Tape-measure text to inches: "5 5/8", "5-5/8", "5.625", "4' 3-1/2\"", "15/16". Blank -> null, junk -> NaN. */
+/** Tape-measure text to inches: "5 5/8", "5-5/8", "5\"5/8", "5.625", ".5", "4' 3-1/2\"", "15/16". Blank -> null, junk -> NaN. */
 export function parseLen(text: string | null | undefined): number | null {
-  let s = String(text ?? '').trim().replace(/["”]/g, '');
+  let s = String(text ?? '').replace(/["”]/g, ' ').trim(); // a space, or 5"5/8 would read as 55/8
   if (!s) return null;
   let ft = 0;
-  let m = s.match(/^(-?\d+(?:\.\d+)?)\s*['’]\s*-?\s*(.*)$/);
+  let m = s.match(/^(\d+(?:\.\d+)?)\s*['’]\s*-?\s*(.*)$/);
   if (m) {
     ft = Number(m[1]);
     s = (m[2] ?? '').trim();
     if (!s) return ft * 12;
   }
   // A whole number needs a space or dash before its fraction, so "15/16" stays a fraction.
-  m = s.match(/^(?:(\d+(?:\.\d+)?)(?:[\s-]+|$))?(?:(\d+)\/(\d+))?$/);
-  if (!m || (m[1] == null && m[2] == null) || (m[3] != null && Number(m[3]) === 0)) return NaN;
+  m = s.match(/^(?:(\d*\.\d+|\d+)(?:[\s-]+|$))?(?:(\d+)\/(\d+))?$/);
+  // No tape reads 55/8: that is 5 5/8 with the space missing.
+  if (!m || (m[1] == null && m[2] == null) || Number(m[2]) >= Number(m[3])) return NaN;
   return ft * 12 + (m[1] ? Number(m[1]) : 0) + (m[2] ? Number(m[2]) / Number(m[3]) : 0);
 }
 
@@ -96,15 +97,19 @@ export function settings(s: MeasureSettings): Settings {
   const n = (k: keyof MeasureSettings) => parseLen(String(s[k] ?? '')) ?? NaN;
   return {
     H: n('H'), lo: n('lo'), hi: n('hi'), span: n('span'), back: n('back'), tail: n('tail'), railH: n('railH'),
-    plate: n('plate'), bracket: !!s.bracket, stack: parseLen(s.stack) || 0, trim: parseLen(s.trim) || 0,
+    plate: n('plate'), bracket: !!s.bracket, stack: s.bracket ? parseLen(s.stack) ?? 0 : 0, trim: parseLen(s.trim) ?? 0,
   };
 }
+
+/** False when a setting that goes into a length is blank or can't be read. `lo` and `hi` are only a check. */
+export const settingsReadable = (S: Settings) =>
+  ![S.H, S.span, S.back, S.tail, S.railH, S.plate, S.stack, S.trim].some(Number.isNaN);
 
 /** Nose i sits rise_i above nose i-1 and run_i past it; timber 1's rise is from the landing and its run is unused. */
 export function computeFlight(f: Pick<MeasureFlight, 'steps'>, S: Settings): FlightResult {
   const steps = f.steps.map((s) => ({ rise: parseLen(s.rise), run: parseLen(s.run), post: s.post }));
   const missing = steps.some((s, i) => !((s.rise ?? NaN) > 0) || (i > 0 && !((s.run ?? NaN) > 0)));
-  if (missing || steps.length < 2) return { missing: true };
+  if (missing || steps.length < 2 || !settingsReadable(S)) return { missing: true };
   let x = 0;
   let y = 0;
   const noses = steps.map((s, i): [number, number] => {

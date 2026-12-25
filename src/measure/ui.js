@@ -1,6 +1,6 @@
 // Measure page UI (plain JS, HTML strings): one MeasureDoc per job, saved and synced through the tracker's PouchDB.
 // Geometry lives in src/tracker/measure.ts; this file only draws and edits. Types: ./ui.d.ts.
-import { parseLen, fmt, computeFlight, settings as toSettings, DEFAULT_SETTINGS } from '../tracker/measure';
+import { parseLen, fmt, computeFlight, settings as toSettings, settingsReadable, DEFAULT_SETTINGS } from '../tracker/measure';
 
 let store, docs = [], jobs = [], tab = 'guide', pending = false, syncText = '';
 let saving = 0, stale = false, queue = Promise.resolve(); // saves waiting; a reload arrived during one
@@ -77,8 +77,12 @@ function togglePost(fi, si, on) {
 }
 function autoPosts(fi) { edit(p => p.flights[fi].steps.forEach(s => s.post = null)); }
 
-const inp = (path, val, cls = '') => `<input class="${cls}${isNaN(parseLen(val)) && !/name|site|date|note/.test(path) ? ' badin' : ''}" value="${esc(val)}"
-  onchange="this.classList.toggle('badin', isNaN(parseLen(this.value)) && !/name|site|date|note/.test('${path}')); set('${path}', this.value)">`;
+/** A length that can't be read, or a blank setting that is needed (trim and bracket height may be blank). */
+const unreadable = (path, val) => !/name|site|date|note/.test(path) &&
+  isNaN(parseLen(val) ?? (/^settings\.(?!trim|stack)/.test(path) ? NaN : 0));
+const inp = (path, val, cls = '') => `<input class="${cls}${unreadable(path, val) ? ' badin' : ''}" value="${esc(val)}"
+  onchange="this.classList.toggle('badin', unreadable('${path}', this.value)); set('${path}', this.value)">`;
+const badSettings = S => settingsReadable(S) ? '' : '<p class="bad">A design setting is blank or cannot be read: fix the red box on tab 2.</p>';
 
 function guide() {
   return `<section><h2>Before you go</h2><ol>
@@ -156,13 +160,17 @@ ${f.steps.map((st, si) => `<tr><td>${si + 1}${si === 0 ? ' (bottom)' : si === f.
 function check(f, r) {
   const S = settings(P()), out = [];
   const tr = parseLen(f.totRise), tn = parseLen(f.totRun);
-  if (tr != null) out.push(Math.abs(tr - r.sumRise) > 0.25 ? `<span class="bad">Check rise ${fmt(tr)} vs steps ${fmt(r.sumRise)}: re-measure</span>` : `<span class="ok">Rise check OK</span>`);
-  if (tn != null) out.push(Math.abs(tn - r.sumRun) > 0.25 ? `<span class="bad">Check run ${fmt(tn)} vs steps ${fmt(r.sumRun)}: re-measure</span>` : `<span class="ok">Run check OK</span>`);
+  // "OK" only when the comparison holds: one with an unreadable number (NaN) never does
+  if (tr != null) out.push(Math.abs(tr - r.sumRise) <= 0.25 ? `<span class="ok">Rise check OK</span>` : `<span class="bad">Check rise ${fmt(tr)} vs steps ${fmt(r.sumRise)}: re-measure</span>`);
+  if (tn != null) out.push(Math.abs(tn - r.sumRun) <= 0.25 ? `<span class="ok">Run check OK</span>` : `<span class="bad">Check run ${fmt(tn)} vs steps ${fmt(r.sumRun)}: re-measure</span>`);
   const badH = r.heights.map((v, i) => [i + 1, v]).filter(([, v]) => v < S.lo - 1e-6 || v > S.hi + 1e-6);
-  out.push(badH.length ? `<span class="bad">Rail out of ${fmt(S.lo)}-${fmt(S.hi)} at timber ${badH.map(([i, v]) => `${i} (${fmt(v)})`).join(', ')}</span>` : `<span class="ok">Rail height OK at every nosing</span>`);
+  out.push(isNaN(S.lo + S.hi) ? '<span class="bad">Rail height not checked: the allowed range is blank or cannot be read</span>' : badH.length ? `<span class="bad">Rail out of ${fmt(S.lo)}-${fmt(S.hi)} at timber ${badH.map(([i, v]) => `${i} (${fmt(v)})`).join(', ')}</span>` : `<span class="ok">Rail height OK at every nosing</span>`);
   const longS = r.spans.filter(v => v > S.span + 1e-6);
   if (longS.length) out.push(`<span class="bad">Span over ${fmt(S.span)}: ${longS.map(fmt).join(', ')}</span>`);
   if (r.posts.length < 2) out.push('<span class="bad">A rail needs at least 2 posts</span>');
+  const first = r.posts[0], last = r.posts.at(-1);
+  if (first.riser > 1) out.push(`<span class="bad">Rail runs ${fmt(first.along)} before the first post</span>`);
+  if (last.riser < f.steps.length) out.push(`<span class="bad">Rail runs ${fmt(r.rail - last.along)} past the last post</span>`);
   return out.join(' · ');
 }
 
@@ -179,14 +187,16 @@ ${r.posts.map(p => `<line x1="${X(p.px)}" y1="${Y(r.noses[p.riser - 1][1])}" x2=
 }
 
 function cut() {
-  const p = P(), S = settings(p); let h = `<section><h2>${esc(p.name)}: shop cut list</h2><p class="muted">${esc(p.site)} · measured ${esc(p.date)} · rail ${fmt(S.H)} to top above nosings · post tube = timber top to rail underside, minus ${fmt(S.plate)} plate${S.bracket ? `, minus ${fmt(S.stack)} bracket` : ''}, plus ${fmt(S.trim)} trim</p>`;
+  const p = P(), S = settings(p);
+  if (badSettings(S)) return `<section><h2>${esc(p.name)}: shop cut list</h2>${badSettings(S)}</section>`;
+  let h = `<section><h2>${esc(p.name)}: shop cut list</h2><p class="muted">${esc(p.site)} · measured ${esc(p.date)} · rail ${fmt(S.H)} to top above nosings · post tube = timber top to rail underside, minus ${fmt(S.plate)} plate${S.bracket ? `, minus ${fmt(S.stack)} bracket` : ''}, plus ${fmt(S.trim)} trim</p>`;
   let nPosts = 0, railTot = 0, postTot = 0, bad = [];
   p.flights.forEach(f => {
     const r = computeFlight(f, S);
     if (r.missing) { bad.push(f.name); return; }
     nPosts += r.posts.length; railTot += r.rail;
-    h += `<h3>${esc(f.name)}: ${r.deg.toFixed(1)}°, rail cut ${fmt(r.rail)} (before end plates)</h3>
-<div style="overflow-x:auto"><table><tr><th>Post</th><th>Timber</th><th>Along rail from bottom end</th><th>Span to next</th><th>Timber top to rail top</th><th>Cut tube</th><th>Top cut</th></tr>
+    h += `<h3>${esc(f.name)}: ${r.deg.toFixed(1)}°, rail cut ${fmt(r.rail)} (before end plates)</h3><p>${check(f, r)}</p>
+<div style="overflow-x:auto"><table><tr><th>Post</th><th>Timber</th><th>Along rail from bottom end</th><th>Span to next</th><th>Timber top to rail top</th><th>Cut tube${S.bracket ? '' : ', at its centre'}</th><th>Top cut</th></tr>
 ${r.posts.map((q, i) => { const c = q.tube + S.trim; postTot += c;
   return `<tr><td>P${i + 1}</td><td>${q.riser}</td><td>${fmt(q.along)}</td><td>${r.spans[i] != null ? fmt(r.spans[i]) : ''}</td><td>${fmt(q.top)}</td><td><b>${fmt(c)}</b></td><td>${S.bracket ? 'square' : r.deg.toFixed(1) + '°'}</td></tr>`; }).join('')}</table></div>`;
   });
@@ -198,7 +208,7 @@ ${r.posts.map((q, i) => { const c = q.tube + S.trim; postTot += c;
 <tr><td>Base plates</td><td>${nPosts}</td></tr><tr><td>Gussets (4 per post)</td><td>${4 * nPosts}</td></tr>
 <tr><td>Lag screws + flat washers (4 per plate + 4 spare)</td><td>${4 * nPosts + 4} each</td></tr>
 ${S.bracket ? `<tr><td>Post-top brackets</td><td>${nPosts}</td></tr>` : ''}
-<tr><td>Rail end caps / end plates</td><td>${2 * p.flights.length}</td></tr></table></section>`;
+<tr><td>Rail end caps / end plates</td><td>${2 * (p.flights.length - bad.length)}</td></tr></table></section>`;
   return h;
 }
 
@@ -212,7 +222,7 @@ function renderResults() {
       const c = document.getElementById(`pc-${fi}-${si}`);
       if (c) c.checked = r.missing ? st.post === true : r.posts.some(q => q.riser === si + 1);
     });
-    el.innerHTML = r.missing ? '<p class="muted">Fill in every rise and run to see the rail and posts.</p>' :
+    el.innerHTML = r.missing ? badSettings(S) || '<p class="muted">Fill in every rise and run to see the rail and posts.</p>' :
       `<p>Slope ${r.deg.toFixed(1)}°, rail ${fmt(r.rail)} long, ${r.posts.length} posts (${r.manual ? 'set by hand' : 'auto'}), timbers ${r.posts.map(q => q.riser).join(', ')}<br>${check(f, r)}</p>${elevation(r, S)}`;
   });
 }
@@ -243,7 +253,7 @@ export function update(nextDocs, nextJobs) {
 
 export function start(s) {
   store = s;
-  Object.assign(window, { parseLen, newProject, dupProject, delProject, exportJSON, importJSON, set, addFlight, stepCount, delFlight, togglePost, autoPosts });
+  Object.assign(window, { unreadable, newProject, dupProject, delProject, exportJSON, importJSON, set, addFlight, stepCount, delFlight, togglePost, autoPosts });
   document.getElementById('proj').onchange = e => { setCur(e.target.value); render(); };
   document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => { tab = b.dataset.t; render(); });
   document.addEventListener('focusout', () => setTimeout(() => {

@@ -1,4 +1,4 @@
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Locator, type Page } from '@playwright/test';
 
 test('tracker: Aaron tracks hours and creates an invoice', async ({ page }) => {
   const errors: string[] = [];
@@ -405,6 +405,77 @@ test('tracker: on a phone the time entries fit the screen without sideways scrol
   expect(await sideways()).toBe(0);
   await page.getByRole('button', { name: 'Edit', exact: true }).click();
   expect(await sideways()).toBe(0);
+});
+
+/** A tap near any corner of a card or row opens it, on a laptop and on a phone. */
+async function opensFromEveryCorner(page: Page, card: Locator, opens: RegExp) {
+  const list = page.url();
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    for (const [right, bottom] of [[0, 0], [1, 0], [0, 1], [1, 1]]) {
+      const box = (await card.boundingBox())!;
+      await page.mouse.click(box.x + (right ? box.width - 6 : 6), box.y + (bottom ? box.height - 6 : 6));
+      await expect(page).toHaveURL(opens);
+      await page.goto(list);
+      await expect(card).toBeVisible();
+    }
+  }
+}
+
+test('tracker: a job card opens from any point on it, and Start on it still starts the timer', async ({ page }) => {
+  await newJobWithHour(page, 'Garage opener');
+  await page.goto('/priced-catalog/tracker.html#/');
+  const card = page.locator('[data-job-card]');
+  await opensFromEveryCorner(page, card, /#\/job\/job:/);
+  await card.getByRole('button', { name: 'Start' }).click();
+  await expect(card).toContainText('Running');
+  expect(page.url()).toMatch(/#\/$/);
+});
+
+test('tracker: on a phone the invoice and quote lists show the amount and status without sideways scrolling, and open from any point', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await newJobWithHour(page, 'Garage opener');
+  for (const [link, field, button, list, status] of [
+    ['New quote', 'Scope of work', 'Save quote', 'Quotes', 'draft'],
+    ['Create invoice', 'One-sentence summary', 'Save invoice', 'Invoices', 'Unpaid'],
+  ] as const) {
+    await page.getByRole('link', { name: link }).click();
+    await page.getByLabel(field).fill('Replaced the opener.');
+    if (link === 'New quote') {
+      await page.getByRole('button', { name: '+ Add Labor' }).click();
+      await page.getByLabel('Labor task').fill('Opener');
+      await page.getByLabel('Estimated hours').fill('1');
+    }
+    await page.getByRole('button', { name: button }).click();
+    await page.getByRole('navigation').getByRole('link', { name: list }).click();
+    const row = page.getByRole('row').filter({ hasText: 'Garage opener' });
+    await expect(row.getByText('$100.00')).toBeInViewport({ ratio: 1 });
+    await expect(row.getByText(status)).toBeInViewport({ ratio: 1 });
+    expect(await page.locator('table').evaluate((t) => t.parentElement!.scrollWidth - t.parentElement!.clientWidth)).toBe(0);
+    await opensFromEveryCorner(page, row, /#\/(invoice|quote)\/(invoice|quote):/);
+    await row.getByRole('link').first().click();
+    await page.getByRole('link', { name: 'Back to job' }).click();
+  }
+});
+
+test('tracker: on a phone no field has text so small that an iPhone zooms in, and date icons show on the dark page', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const smallFields = () =>
+    page.locator('input:not([type=checkbox]), select, textarea').evaluateAll((fields) =>
+      fields.filter((f) => parseFloat(getComputedStyle(f).fontSize) < 16).map((f) => f.outerHTML.slice(0, 100)));
+  await newJobWithHour(page, 'Garage opener');
+  expect(await smallFields()).toEqual([]);
+  await expect(page.locator('html')).toHaveCSS('color-scheme', 'dark');
+  await page.getByRole('link', { name: 'Create invoice' }).click();
+  await page.getByRole('button', { name: '+ Add Materials' }).click();
+  expect(await smallFields()).toEqual([]);
+  page.on('dialog', (d) => d.accept('Porch')); // the handrail page asks for a job name
+  for (const [file, ...buttons] of [['handrail-measure', 'New', '2 Enter'], ['room-design', 'New room'], ['backsplash', 'New wall']]) {
+    await page.goto(`/priced-catalog/${file}.html`);
+    for (const name of buttons) await page.getByRole('button', { name, exact: true }).first().click();
+    await expect(page.locator('input').first()).toBeAttached();
+    expect(await smallFields(), file).toEqual([]);
+  }
 });
 
 test('tracker: on a phone the header fits the screen without sideways scrolling', async ({ page }) => {

@@ -20,8 +20,8 @@ export function QuotesListScreen({ quotes }: { quotes: QuoteDoc[] }) {
         </div>
       ) : (
         <div className="overflow-x-auto rounded border border-rule bg-field">
-          <table className="w-full text-left text-sm">
-            <thead className="border-b border-rule bg-paper text-xs uppercase tracking-wider text-ink-2">
+          <table className="w-full text-left text-sm max-sm:block">
+            <thead className="border-b border-rule bg-paper text-xs uppercase tracking-wider text-ink-2 max-sm:hidden">
               <tr>
                 <th className="px-4 py-3">Number</th>
                 <th className="px-4 py-3">Customer</th>
@@ -30,21 +30,21 @@ export function QuotesListScreen({ quotes }: { quotes: QuoteDoc[] }) {
                 <th className="px-4 py-3 text-right">Estimated Total</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-rule">
+            <tbody className="divide-y divide-rule max-sm:block">
               {sorted.map((q) => (
-                <tr key={q._id} className="hover:bg-paper/40 transition-colors">
-                  <td className="px-4 py-3 font-semibold text-mark">
-                    <a href={`#/quote/${q._id}`} className="hover:underline">
+                <tr key={q._id} className="[transform:translate(0)] hover:bg-paper/40 transition-colors max-sm:grid max-sm:grid-cols-[minmax(0,1fr)_auto] max-sm:gap-x-3 max-sm:gap-y-1 max-sm:px-4 max-sm:py-3 max-sm:[&>td]:p-0">
+                  <td className="px-4 py-3 whitespace-nowrap font-semibold text-mark">
+                    <a href={`#/quote/${q._id}`} className="hover:underline after:absolute after:inset-0">
                       {q.number}
                     </a>
                   </td>
-                  <td className="px-4 py-3 text-ink">
+                  <td className="px-4 py-3 text-ink max-sm:order-first">
                     <span className="font-medium">{q.customer}</span>
                     <span className="block text-xs text-ink-2 truncate max-w-xs">{q.jobName}</span>
                   </td>
-                  <td className="fig px-4 py-3 whitespace-nowrap text-xs text-ink-2">{q.date}</td>
+                  <td className="fig px-4 py-3 whitespace-nowrap text-xs text-ink-2 max-sm:text-right">{q.date}</td>
                   <td className="px-4 py-3 text-xs capitalize text-ink-2">{q.status}</td>
-                  <td className="fig px-4 py-3 whitespace-nowrap text-right font-bold text-ink">
+                  <td className="fig px-4 py-3 whitespace-nowrap text-right font-bold text-ink max-sm:order-first">
                     {formatMoney(quoteTotals(q).dueCents)}
                   </td>
                 </tr>

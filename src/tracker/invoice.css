@@ -1,5 +1,6 @@
 /* Scoped styles for the white paper invoice view */
 .invoice-container {
+  color-scheme: light;
   --paper: #ffffff;
   --panel: #eff3f3;
   --panel-2: #e3eaea;
@@ -290,6 +291,10 @@
 
 /* Print CSS */
 @media print {
+  :root {
+    color-scheme: light;
+  }
+
   body {
     background: #ffffff !important;
     color: #000000 !important;

@@ -2,7 +2,8 @@
 """Puts receipts confirmed in the KAMO Services app into the KAMOTec expense ledger and files their photos.
 
 Runs every 5 minutes inside the kamo-ledger-uno image (LibreOffice + Python UNO). Each run:
-1. publishes the ledger's Projects, Categories and "Paid with" values as the CouchDB doc `lists`;
+1. publishes the ledger's Projects, Categories and "Paid with" values as the CouchDB doc `lists`, and the
+   prices by area from the rates workbook as the doc `rates`;
 2. if confirmed receipts wait, the ledger is not open anywhere and Syncthing is settled, appends one
    Expenses row per receipt line, files the photo under Receipts/<year>/, and marks the receipt imported.
 Every path and URL is a flag (or env var) so tests run against copies. --dry-run changes nothing.
@@ -113,10 +114,11 @@ class Couch:
 # ---------- reading the ledger without LibreOffice ----------
 
 NS_TABLE = "{urn:oasis:names:tc:opendocument:xmlns:table:1.0}"
+NS_OFFICE = "{urn:oasis:names:tc:opendocument:xmlns:office:1.0}"
 
 
-def read_sheet_columns(ods, sheet, cols, max_rows):
-    """Text of the given 0-based columns of a sheet, row by row, straight from content.xml."""
+def read_sheet_columns(ods, sheet, cols, max_rows, numbers=False):
+    """Text (or with `numbers` the full stored number, where there is one) of the given 0-based columns, row by row, from content.xml."""
     with zipfile.ZipFile(ods) as z:
         root = ET.fromstring(z.read("content.xml"))
     for table in root.iter(NS_TABLE + "table"):
@@ -127,7 +129,7 @@ def read_sheet_columns(ods, sheet, cols, max_rows):
             values, c = {}, 0
             for cell in row:
                 rep = int(cell.get(NS_TABLE + "number-columns-repeated", "1"))
-                text = "".join(cell.itertext())
+                text = (numbers and cell.get(NS_OFFICE + "value")) or "".join(cell.itertext())
                 for k in range(c, min(c + rep, max(cols) + 1)):
                     values[k] = text
                 c += rep
@@ -162,6 +164,51 @@ def publish_lists(couch, ods, dry_run):
         return
     couch.update("lists", lambda doc: doc.update(type="lists", **lists))
     log(f"published lists: {len(lists['projects'])} projects, {len(lists['categories'])} categories, {len(lists['paidWith'])} paid-with")
+
+
+def read_rates(ods):
+    """Prices by area from the rates workbook. Raises when its layout is not the expected one, so nothing wrong is published."""
+    head = {r[0]: r[1:] for r in read_sheet_columns(ods, "Rates", range(5), 40, numbers=True)}
+    rows = read_sheet_columns(ods, "Services", range(9), 400, numbers=True)
+    areas = head["Type of work, per hour"]
+    if rows[0][5:] != areas or not all(areas):
+        raise ValueError(f"areas differ: Rates {areas}, Services {rows[0][5:]}")
+
+    def money(cells):
+        values = [float(c) for c in cells]
+        if not all(math.isfinite(v) and v >= 0 for v in values):
+            raise ValueError(f"not prices: {cells}")
+        return values
+
+    services, group, parent = [], "", ""
+    for name, _, unit, _, _, *prices in rows[1:]:
+        name = name.strip()
+        if name and not unit:
+            group = name
+        elif name:
+            if name.startswith("add: "):
+                name = f"{parent}: {name[5:]}"
+            else:
+                parent = name
+            services.append({"group": group, "name": name, "unit": unit, "prices": money(prices)})
+    if not services:
+        raise ValueError("no services")
+    services.append({"group": "Drive", "name": "Drive", "unit": "trip", "prices": money(head["Drive, cost per trip"])})
+    return {"areas": areas, "skilled": money(head["Skilled"]), "smallestVisit": money(head["Smallest visit"][:1])[0], "services": services}
+
+
+def publish_rates(couch, ods, dry_run):
+    """An extra: a missing or half-edited workbook, or a failed save, must never hold up the receipts."""
+    try:
+        rates = read_rates(ods)
+        current = couch.get("rates") or {}
+        if all(current.get(k) == v for k, v in rates.items()) and current.get("type") == "rates":
+            return
+        if not dry_run:
+            couch.update("rates", lambda doc: doc.update(type="rates", **rates))
+        log(f"{'would publish' if dry_run else 'published'} rates: {len(rates['services'])} services, {len(rates['areas'])} areas")
+    except (Exception, SystemExit) as err:
+        log(f"rates not published, the app keeps the last ones: {type(err).__name__}: {err}")
 
 
 # ---------- is it safe to edit? ----------
@@ -416,6 +463,7 @@ def mark_imported(couch, doc_id, rows, name):
 def run(args):
     couch = Couch(args.couch_url, args.db, args.env_file)
     publish_lists(couch, args.ledger, args.dry_run)
+    publish_rates(couch, args.rates, args.dry_run)
     receipts = couch.waiting_receipts()
     if not receipts:
         return 0
@@ -519,6 +567,7 @@ def main(argv=None):
     env = os.environ.get
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--ledger", default=env("LEDGER", "/opt/docker/syncthing/data/Documents/KAMOTec/KAMOTec Expenses.ods"))
+    p.add_argument("--rates", default=env("RATES", "/opt/docker/syncthing/data/Documents/KAMOTec/KAMO Services Rates.ods"))
     p.add_argument("--couch-url", default=env("COUCH_URL", "http://127.0.0.1:5984"))
     p.add_argument("--db", default=env("COUCH_DB", "kamotec-time"))
     p.add_argument("--env-file", default=env("COUCH_ENV_FILE", "/opt/beihl-ai/obsidian-livesync/.env"))

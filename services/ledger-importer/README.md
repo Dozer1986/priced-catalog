@@ -1,7 +1,8 @@
 # ledger-importer
 
 Every 5 minutes: publishes the ledger's Projects, Categories and "Paid with" values to the CouchDB doc
-`lists`, then, when confirmed receipts wait, the ledger has no `.~lock` file and Syncthing shows the laptop
+`lists` and the prices by area in `KAMO Services Rates.ods` to the doc `rates` (a workbook it can't read is logged
+and the last published prices stay), then, when confirmed receipts wait, the ledger has no `.~lock` file and Syncthing shows the laptop
 (`hp-640-laptop`, connected) at 100% with nothing pending on CT100, appends one Expenses row per receipt line,
 files the photo under `Receipts/<year>/`, sets `importedAt`, `ledgerRows`, `photoName` on the receipt and removes
 its attached photo, so phones don't keep a copy (they compact once a day after a clean sync).

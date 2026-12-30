@@ -8,6 +8,7 @@ import {
   invoiceTotals,
   nextInvoiceNumber,
   nextQuoteNumber,
+  quoteTotals,
   addDays,
   formatMoney,
   unpaidCents,
@@ -321,6 +322,16 @@ describe('billing pure functions', () => {
       expect(unpaidCents([])).toBe(0);
       expect(unpaidCents([inv(26316), inv(10001), inv(50000, '2026-11-27')])).toBe(36317);
       expect(unpaidCents([inv(50000, '2026-11-27')])).toBe(0);
+    });
+  });
+});
+
+describe('quoteTotals', () => {
+  it('adds set prices to hours at the quote rate, and never taxes them', () => {
+    const labor = [{ task: 'Trim', hours: 2.5 }, { task: 'Storm door', hours: 0, priceCents: 24500 }];
+    const items = [{ kind: 'materials' as const, description: 'Door', qty: 1, unitPriceCents: 10000 }];
+    expect(quoteTotals({ labor, items, rateCents: 8000, taxRate: 0.07 })).toMatchObject({
+      laborHours: 2.5, laborCents: 44500, subtotalCents: 54500, taxCents: 700, dueCents: 55200,
     });
   });
 });

@@ -1,12 +1,14 @@
 import { useState } from 'react';
-import type { JobDoc, SettingsDoc, QuoteDoc } from '../types';
+import type { JobDoc, SettingsDoc, QuoteDoc, RatesDoc } from '../types';
 import { saveDoc } from '../db';
 import {
   addDays,
+  formatMoney,
   getLocalDateString,
   hasBadPrice,
   nextQuoteNumber,
   parseHours,
+  parsePriceCents,
   PRICE_ERROR,
   quoteTotals,
   toEditableItems,
@@ -21,12 +23,14 @@ interface QuoteNewScreenProps {
   jobs: JobDoc[];
   quotes: QuoteDoc[];
   settings: SettingsDoc;
+  rates?: RatesDoc;
 }
 
 interface EditableLabor {
   id: string;
   task: string;
   hoursStr: string;
+  priceStr?: string; // a set price instead of hours
 }
 
 interface Form {
@@ -51,13 +55,17 @@ function fields(form: Form, labor: EditableLabor[], items: EditableItem[]) {
     summary: form.summary.trim(),
     notes: form.notes.trim(),
     labor: labor
-      .filter((row) => row.task.trim() || row.hoursStr.trim())
-      .map((row) => ({ task: row.task.trim(), hours: parseEstimate(row.hoursStr) ?? 0 })),
+      .filter((row) => row.task.trim() || row.hoursStr.trim() || row.priceStr?.trim())
+      .map((row) => ({
+        task: row.task.trim(),
+        hours: parseEstimate(row.hoursStr) ?? 0,
+        ...(row.priceStr !== undefined && { priceCents: parsePriceCents(row.priceStr) ?? 0 }),
+      })),
     items: toLineItems(items),
   };
 }
 
-export function QuoteNewScreen({ jobId, quoteId, jobs, quotes, settings }: QuoteNewScreenProps) {
+export function QuoteNewScreen({ jobId, quoteId, jobs, quotes, settings, rates }: QuoteNewScreenProps) {
   const quote = quotes.find((q) => q._id === quoteId);
   const job = jobs.find((j) => j._id === (quote?.jobId ?? jobId));
 
@@ -68,7 +76,12 @@ export function QuoteNewScreen({ jobId, quoteId, jobs, quotes, settings }: Quote
       form: quote
         ? { number: quote.number, date: quote.date, validUntil: quote.validUntil, summary: quote.summary, notes: quote.notes }
         : { number: nextQuoteNumber(quotes.map((q) => q.number), today), date: today, validUntil: addDays(today, 30), summary: '', notes: '' },
-      labor: (quote?.labor ?? []).map((row) => ({ id: crypto.randomUUID(), task: row.task, hoursStr: String(row.hours) })),
+      labor: (quote?.labor ?? []).map((row) => ({
+        id: crypto.randomUUID(),
+        task: row.task,
+        hoursStr: String(row.hours),
+        ...(row.priceCents !== undefined && { priceStr: (row.priceCents / 100).toFixed(2) }),
+      })),
       items: toEditableItems(quote?.items ?? []),
     };
   });
@@ -76,6 +89,9 @@ export function QuoteNewScreen({ jobId, quoteId, jobs, quotes, settings }: Quote
   const [labor, setLabor] = useState<EditableLabor[]>(initial.labor);
   const [items, setItems] = useState<EditableItem[]>(initial.items);
   const [error, setError] = useState('');
+  const [area, setArea] = useState(job?.area ?? '');
+  const [service, setService] = useState(''); // index into rates.services
+  const [qty, setQty] = useState('1');
   // One id per new quote, so a second tap on Save rewrites it instead of making a duplicate
   const [newId] = useState(() => `quote:${crypto.randomUUID()}` as const);
 
@@ -104,6 +120,18 @@ export function QuoteNewScreen({ jobId, quoteId, jobs, quotes, settings }: Quote
   const totals = quoteTotals({ ...current, rateCents, taxRate });
   const backHref = quote ? `#/quote/${quote._id}` : `#/job/${job._id}`;
 
+  const areaIndex = rates?.areas.indexOf(area) ?? -1;
+  const picked = service ? rates?.services[Number(service)] : undefined;
+  const pickedCents = Math.round((picked?.prices[areaIndex] ?? 0) * Number(qty) * 100);
+  const canAdd = !!picked && areaIndex >= 0 && Number(qty) > 0;
+  const addService = () => {
+    if (!picked || !canAdd) return;
+    const task = qty === '1' ? picked.name : `${picked.name}, ${qty} ${picked.unit}`;
+    setLabor((rows) => [...rows, { id: crypto.randomUUID(), task, hoursStr: '', priceStr: (pickedCents / 100).toFixed(2) }]);
+    setService('');
+    setQty('1');
+  };
+
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!current.number) return setError('Quote number is required.');
@@ -111,7 +139,7 @@ export function QuoteNewScreen({ jobId, quoteId, jobs, quotes, settings }: Quote
     if (labor.some((row) => row.hoursStr.trim() && parseEstimate(row.hoursStr) === null)) {
       return setError('Enter each estimate in hours, like 2.5 or 2:30.');
     }
-    if (hasBadPrice(items)) return setError(PRICE_ERROR);
+    if (hasBadPrice(items) || labor.some((row) => row.priceStr !== undefined && !(row.priceStr.trim() && parsePriceCents(row.priceStr) !== null))) return setError(PRICE_ERROR);
     setError('');
 
     let id: QuoteDoc['_id'];
@@ -206,6 +234,35 @@ export function QuoteNewScreen({ jobId, quoteId, jobs, quotes, settings }: Quote
               + Add Labor
             </button>
           </div>
+          {rates && (
+            <div className="mb-3 space-y-2 rounded border border-rule bg-paper p-3">
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-[10rem_1fr_5rem_auto]">
+                <select aria-label="Area" value={area} onChange={(e) => setArea(e.target.value)} className="min-w-0 rounded border border-rule bg-field px-2 py-1 text-xs text-ink">
+                  <option value="">Pick the area</option>
+                  {rates.areas.map((a) => <option key={a} value={a}>{a}</option>)}
+                </select>
+                <select aria-label="Service" value={service} disabled={areaIndex < 0} onChange={(e) => setService(e.target.value)} className="min-w-0 rounded border border-rule bg-field px-2 py-1 text-xs text-ink disabled:opacity-50">
+                  <option value="">Pick a service</option>
+                  {[...new Set(rates.services.map((s) => s.group))].map((group) => (
+                    <optgroup key={group} label={group}>
+                      {rates.services.map((s, i) => s.group === group && (
+                        <option key={i} value={i}>{s.name}: {formatMoney(Math.round((s.prices[areaIndex] ?? 0) * 100))} / {s.unit}</option>
+                      ))}
+                    </optgroup>
+                  ))}
+                </select>
+                <input type="number" aria-label="Quantity" min={0} step="any" value={qty} onChange={(e) => setQty(e.target.value)} className="fig min-w-0 rounded border border-rule bg-field px-2 py-1 text-xs text-ink" />
+                <button type="button" disabled={!canAdd} onClick={addService} className="rounded border border-rule px-2.5 py-1 text-xs font-medium text-ink hover:border-ink-2 disabled:opacity-50">
+                  {canAdd ? `Add ${formatMoney(pickedCents)}` : 'Add service'}
+                </button>
+              </div>
+              <p className="text-xs text-ink-2">
+                Any visit costs at least {formatMoney(rates.smallestVisit * 100)}.
+                {areaIndex >= 0 && rates.skilled[areaIndex] !== rateCents / 100 &&
+                  ` This job pays $${rateCents / 100}/hr and ${area} is $${rates.skilled[areaIndex]}/hr, so check each price.`}
+              </p>
+            </div>
+          )}
           {labor.length === 0 ? (
             <p className="text-xs text-ink-2 italic">No labor added yet.</p>
           ) : (
@@ -223,10 +280,10 @@ export function QuoteNewScreen({ jobId, quoteId, jobs, quotes, settings }: Quote
                   <input
                     type="text"
                     inputMode="decimal"
-                    aria-label="Estimated hours"
-                    placeholder="Hours"
-                    value={row.hoursStr}
-                    onChange={(e) => setRow(row.id, { hoursStr: e.target.value })}
+                    aria-label={row.priceStr === undefined ? 'Estimated hours' : 'Set price ($)'}
+                    placeholder={row.priceStr === undefined ? 'Hours' : 'Price'}
+                    value={row.priceStr ?? row.hoursStr}
+                    onChange={(e) => setRow(row.id, row.priceStr === undefined ? { hoursStr: e.target.value } : { priceStr: e.target.value })}
                     className="fig w-20 rounded border border-rule bg-field px-2 py-1 text-xs text-ink"
                   />
                   <button

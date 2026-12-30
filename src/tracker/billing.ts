@@ -224,9 +224,18 @@ export function invoiceTotals(
   };
 }
 
-/** A quote's totals, worked out from its labor and items. */
+/** What one labor row of a quote costs: its set price, or its hours at the quote's rate. */
+export function quoteLaborCents(row: QuoteDoc['labor'][number], rateCents: number): number {
+  return row.priceCents ?? Math.round(row.hours * rateCents);
+}
+
+/** A quote's totals, worked out from its labor and items. Labor is the sum of the row prices the customer sees. */
 export function quoteTotals(quote: Pick<QuoteDoc, 'labor' | 'rateCents' | 'items' | 'taxRate'>): InvoiceTotals {
-  return invoiceTotals(quote.labor.map((row) => row.hours), quote.rateCents, quote.items, quote.taxRate);
+  const hours = quote.labor.filter((row) => row.priceCents === undefined).map((row) => row.hours);
+  const totals = invoiceTotals(hours, quote.rateCents, quote.items, quote.taxRate);
+  const laborCents = quote.labor.reduce((sum, row) => sum + quoteLaborCents(row, quote.rateCents), 0);
+  const added = laborCents - totals.laborCents;
+  return { ...totals, laborCents, subtotalCents: totals.subtotalCents + added, dueCents: totals.dueCents + added };
 }
 
 /**

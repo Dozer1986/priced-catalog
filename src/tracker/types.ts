@@ -19,6 +19,7 @@ export interface JobDoc {
   type: 'job';
   customer: string;
   address: string;
+  area?: string; // one of RatesDoc.areas
   name: string;
   rate: number; // hourly rate, e.g. 100 ($/hr)
   status: 'open' | 'closed';
@@ -111,7 +112,7 @@ export interface QuoteDoc {
   rateCents: number;
   taxRate: number;
   taxLabel: string;
-  labor: { task: string; hours: number }[]; // estimated hours at rateCents
+  labor: { task: string; hours: number; priceCents?: number }[]; // estimated hours at rateCents, or a set price from the rate table
   items: InvoiceLineItem[];
   createdAt: string;
 }
@@ -161,6 +162,18 @@ export interface ListsDoc {
   projects: string[];
   categories: string[];
   paidWith: string[];
+}
+
+/** Prices by area, published from the rates workbook by the importer. Arrays follow the order of `areas`. */
+export interface RatesDoc {
+  _id: 'rates';
+  _rev?: string;
+  updatedAt?: string;
+  type: 'rates';
+  areas: string[];
+  skilled: number[]; // $/hr, the rate a new customer's job starts with
+  smallestVisit: number; // $
+  services: { group: string; name: string; unit: string; prices: number[] }[]; // $ per unit
 }
 
 /** A stair handrail site-measure job from the Measure page (handrail-measure.html). Lengths are tape text, e.g. "5-5/8". */
@@ -353,7 +366,7 @@ export interface BacksplashDoc {
   createdAt: string;
 }
 
-export type TrackerDoc = SettingsDoc | JobDoc | EntryDoc | InvoiceDoc | QuoteDoc | ReceiptDoc | ListsDoc | MeasureDoc | RoomDoc | BacksplashDoc;
+export type TrackerDoc = SettingsDoc | JobDoc | EntryDoc | InvoiceDoc | QuoteDoc | ReceiptDoc | ListsDoc | RatesDoc | MeasureDoc | RoomDoc | BacksplashDoc;
 
 export interface SyncCredentials {
   url: string;

@@ -149,7 +149,7 @@ export function TotalsPreview({ totals, taxLabel, taxRate, dueLabel }: TotalsPro
         <span className="fig">{formatMoney(totals.materialsCents)}</span>
       </div>
       <div className="flex justify-between text-sm text-ink-2">
-        <span>Labor, {hoursLabel(totals.laborHours)}</span>
+        <span>{totals.laborHours > 0 ? `Labor, ${hoursLabel(totals.laborHours)}` : 'Labor'}</span>
         <span className="fig">{formatMoney(totals.laborCents)}</span>
       </div>
       <div className="flex justify-between text-sm border-t border-rule pt-2 font-medium text-ink">
@@ -209,7 +209,7 @@ export function SheetItemSections({ items, totals }: { items: InvoiceLineItem[];
 }
 
 /** The totals block of the printed sheet. */
-export function SheetTotals({ totals, taxLabel, taxRate, dueLabel }: TotalsProps) {
+export function SheetTotals({ totals, taxLabel, taxRate, dueLabel, hideHours }: TotalsProps & { hideHours?: boolean }) {
   return (
     <section className="total">
       <div className="row">
@@ -221,7 +221,7 @@ export function SheetTotals({ totals, taxLabel, taxRate, dueLabel }: TotalsProps
         <span className="num">{formatMoney(totals.materialsCents)}</span>
       </div>
       <div className="row">
-        <span>Labor, {hoursLabel(totals.laborHours)}</span>
+        <span>{hideHours ? 'Labor' : `Labor, ${hoursLabel(totals.laborHours)}`}</span>
         <span className="num">{formatMoney(totals.laborCents)}</span>
       </div>
       <div className="row">

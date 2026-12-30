@@ -1,5 +1,5 @@
 import { useState, useId, useRef } from 'react';
-import type { JobDoc, EntryDoc, SettingsDoc, InvoiceDoc } from '../types';
+import type { JobDoc, EntryDoc, SettingsDoc, InvoiceDoc, RatesDoc } from '../types';
 import {
   saveDoc,
   removeDoc,
@@ -22,6 +22,7 @@ interface JobScreenProps {
   entries: EntryDoc[];
   invoices: InvoiceDoc[];
   settings: SettingsDoc;
+  rates?: RatesDoc;
 }
 
 function formatDuration(minutes: number): string {
@@ -44,6 +45,7 @@ export function JobScreen({
   entries,
   invoices,
   settings,
+  rates,
 }: JobScreenProps) {
   const customerDatalistId = useId();
 
@@ -55,6 +57,7 @@ export function JobScreen({
   // New / Edit Job Form State
   const [customer, setCustomer] = useState(existingJob?.customer ?? '');
   const [address, setAddress] = useState(existingJob?.address ?? '');
+  const [area, setArea] = useState(existingJob?.area ?? '');
   const [name, setName] = useState(existingJob?.name ?? '');
   const [rate, setRate] = useState(String(existingJob?.rate ?? settings.defaultRate)); // as typed: 0 is a free job, blank the default rate
   const [status, setStatus] = useState<'open' | 'closed'>(existingJob?.status ?? 'open');
@@ -80,6 +83,7 @@ export function JobScreen({
   // Auto-fill address when picking previously used customer
   const handleCustomerChange = (val: string) => {
     setCustomer(val);
+    startRate(area, val);
     const trimmed = val.trim().toLowerCase();
     if (trimmed) {
       // Find the most recent job for this customer with an address
@@ -91,6 +95,34 @@ export function JobScreen({
       }
     }
   };
+
+  // A new job starts at the area's Skilled rate; a customer Aaron already works for keeps the rate they have
+  const startRate = (newArea: string, forCustomer: string) => {
+    const areaRate = rates?.skilled[rates.areas.indexOf(newArea)];
+    if (mode !== 'new' || areaRate === undefined) return;
+    const last = jobs
+      .filter((j) => j.customer.trim().toLowerCase() === forCustomer.trim().toLowerCase())
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
+    setRate(String(last?.rate ?? areaRate));
+  };
+
+  const areaField = (id: string, className: string) => rates && (
+    <div>
+      <label htmlFor={id} className="block text-sm font-medium text-ink">Area</label>
+      <select
+        id={id}
+        value={area}
+        onChange={(e) => {
+          setArea(e.target.value);
+          startRate(e.target.value, customer);
+        }}
+        className={className}
+      >
+        <option value="">Not set</option>
+        {[...new Set([...rates.areas, ...(area ? [area] : [])])].map((a) => <option key={a} value={a}>{a}</option>)}
+      </select>
+    </div>
+  );
 
   const handleSaveJob = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -110,6 +142,7 @@ export function JobScreen({
         type: 'job',
         customer: customer.trim(),
         address: address.trim(),
+        ...((area || existingJob?.area) && { area }),
         name: name.trim(),
         rate: rate.trim() ? Number(rate) : settings.defaultRate,
         status,
@@ -122,6 +155,7 @@ export function JobScreen({
         ...j,
         customer: customer.trim(),
         address: address.trim(),
+        ...((area || existingJob?.area) && { area }),
         name: name.trim(),
         rate: rate.trim() ? Number(rate) : settings.defaultRate,
         status,
@@ -251,6 +285,8 @@ export function JobScreen({
             />
           </div>
 
+          {areaField('area', 'mt-1 w-full rounded border border-rule bg-field px-3 py-2 text-ink focus:border-mark focus:outline-none')}
+
           <div>
             <label htmlFor="name" className="block text-sm font-medium text-ink">
               Job name
@@ -348,6 +384,7 @@ export function JobScreen({
               if (!isEditingJob) {
                 setCustomer(existingJob.customer);
                 setAddress(existingJob.address);
+                setArea(existingJob.area ?? '');
                 setName(existingJob.name);
                 setRate(String(existingJob.rate));
                 setStatus(existingJob.status);
@@ -423,6 +460,8 @@ export function JobScreen({
                 className="mt-1 w-full rounded border border-rule bg-paper px-2.5 py-1.5 text-sm text-ink"
               />
             </div>
+
+            {areaField('edit-area', 'mt-1 w-full rounded border border-rule bg-paper px-2.5 py-1.5 text-sm text-ink')}
 
             <div className="grid grid-cols-2 gap-3">
               <div>

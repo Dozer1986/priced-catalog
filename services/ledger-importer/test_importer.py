@@ -61,7 +61,7 @@ def setup(tmp_path, syncthing):
     couch.call("PUT", "")
     FakeSyncthing.completion = 100
     args = ["--ledger", str(folder / LEDGER), "--couch-url", COUCH, "--db", db, "--env-file", ENV_FILE,
-            "--syncthing-url", syncthing, "--syncthing-config", str(config)]
+            "--syncthing-url", syncthing, "--syncthing-config", str(config), "--rates", str(folder / "no rates.ods")]
     yield folder, couch, args
     couch.call("DELETE", "")
 
@@ -353,3 +353,46 @@ def test_dry_run_prints_rows_and_changes_nothing(setup, capsys):
     assert snapshot(folder) == before
     assert couch.get("lists") is None and "importedAt" not in couch.get("receipt:1")
     assert not list((folder / "Receipts" / "2026").iterdir()) and not list(folder.glob(".*.bak-*"))
+
+
+def rates_ods(path, monticello="70", areas=("Carmel", "Monticello", "Frankfort", "Mount Washington")):
+    """A small rates workbook with made-up numbers. What a cell shows is rounded; its stored value is not."""
+    def cell(v):
+        number = str(v).replace(".", "", 1).isdigit()
+        return (f'<table:table-cell office:value-type="float" office:value="{v}"><text:p>${float(v):.0f}</text:p></table:table-cell>'
+                if number else f"<table:table-cell><text:p>{v}</text:p></table:table-cell>")
+    sheets = {
+        "Rates": [["Type of work, per hour", *areas], ["Skilled", "82.5", monticello, "71", "72"],
+                  ["Drive, cost per trip", "10", "20", "30", "0"], ["Smallest visit", "99", "", "", ""]],
+        "Services": [["Service", "Type", "Unit", "Hours", "Set price", "Carmel", "Monticello", "Frankfort", "Mount Washington"],
+                     ["Trim", "", "", "", "", "", "", "", ""],
+                     ["Baseboard", "Skilled", "linear ft", "", "4.5", "4.5", "4.25", "4.25", "4.25"],
+                     ["  add: Paint", "Skilled", "linear ft", "", "1.5", "1.5", "1.25", "1.25", "1.25"]],
+    }
+    body = "".join(f'<table:table table:name="{n}">' + "".join("<table:table-row>" + "".join(map(cell, r)) + "</table:table-row>" for r in rows)
+                   + "</table:table>" for n, rows in sheets.items())
+    ns = "urn:oasis:names:tc:opendocument:xmlns:"
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("content.xml", f'<x xmlns:table="{ns}table:1.0" xmlns:office="{ns}office:1.0" xmlns:text="{ns}text:1.0">{body}</x>')
+
+
+def test_rates_publish_and_a_broken_workbook_keeps_the_last_ones(setup, capsys):
+    folder, couch, args = setup
+    book = folder / "rates.ods"
+    args = args + ["--rates", str(book)]
+    rates_ods(book)
+    assert importer.main(args) == 0
+    doc = couch.get("rates")
+    assert doc["skilled"] == [82.5, 70, 71, 72] and doc["smallestVisit"] == 99
+    assert [(s["group"], s["name"], s["prices"]) for s in doc["services"]] == [
+        ("Trim", "Baseboard", [4.5, 4.25, 4.25, 4.25]), ("Trim", "Baseboard: Paint", [1.5, 1.25, 1.25, 1.25]), ("Drive", "Drive", [10, 20, 30, 0])]
+    importer.main(args)
+    assert couch.get("rates")["_rev"] == doc["_rev"]  # nothing changed, nothing saved
+
+    add_receipt(couch, 1)
+    for broken in (lambda: rates_ods(book, monticello="#REF!"), lambda: rates_ods(book, areas=("Carmel", "Elsewhere", "Frankfort", "Mount Washington")),
+                   lambda: book.write_bytes(b"half a file"), book.unlink):
+        broken()
+        assert importer.main(args) == 0
+        assert "rates not published" in capsys.readouterr().out and couch.get("rates")["_rev"] == doc["_rev"]
+    assert couch.get("receipt:1")["importedAt"]  # the receipts went in all the same

@@ -1,6 +1,6 @@
 import type { InvoiceDoc, QuoteDoc } from '../types';
 import { removeDoc, saveDoc } from '../db';
-import { formatMoney, hoursLabel, PRICE_NEEDED, quoteTotals } from '../billing';
+import { formatMoney, PRICE_NEEDED, quoteLaborCents, quoteTotals } from '../billing';
 import { SheetItemSections, SheetTotals } from './InvoiceParts';
 import '../invoice.css';
 
@@ -26,7 +26,7 @@ export function QuoteViewScreen({ quoteId, quotes, invoices }: { quoteId: string
 
   const totals = quoteTotals(quote);
   const quoteInvoices = invoices.filter((invoice) => invoice.quoteId === quote._id);
-  const laborRows = quote.labor.filter((row) => row.hours > 0);
+  const laborRows = quote.labor.filter((row) => row.hours > 0 || row.priceCents !== undefined);
   const setStatus = (status: QuoteDoc['status']) => {
     const free = quote.items.filter((item) => item.unitPriceCents === 0).map((item) => item.description.replace(PRICE_NEEDED, ''));
     if (status === 'sent' && free.length && !window.confirm(`The customer sees $0.00 for: ${free.join(', ')}. Mark sent anyway?`)) return;
@@ -144,29 +144,20 @@ export function QuoteViewScreen({ quoteId, quotes, invoices }: { quoteId: string
             </div>
             <div className="hours">
               <table>
-                <caption>Estimated labor, {hoursLabel(totals.laborHours)}</caption>
                 <thead>
                   <tr>
                     <th>Task</th>
-                    <th className="hrs">Hours</th>
+                    <th className="hrs">Price</th>
                   </tr>
                 </thead>
                 <tbody>
                   {laborRows.map((row, idx) => (
                     <tr key={idx}>
                       <td>{row.task || 'Labor'}</td>
-                      <td className="hrs num">{row.hours}</td>
+                      <td className="hrs num">{formatMoney(quoteLaborCents(row, quote.rateCents))}</td>
                     </tr>
                   ))}
                 </tbody>
-                <tfoot>
-                  <tr>
-                    <td>
-                      {hoursLabel(totals.laborHours)} @ {formatMoney(quote.rateCents)}
-                    </td>
-                    <td className="hrs num">{formatMoney(totals.laborCents)}</td>
-                  </tr>
-                </tfoot>
               </table>
             </div>
             <div className="subtotal">
@@ -176,7 +167,7 @@ export function QuoteViewScreen({ quoteId, quotes, invoices }: { quoteId: string
           </section>
         )}
 
-        <SheetTotals totals={totals} taxLabel={quote.taxLabel} taxRate={quote.taxRate} dueLabel="Estimated total" />
+        <SheetTotals hideHours totals={totals} taxLabel={quote.taxLabel} taxRate={quote.taxRate} dueLabel="Estimated total" />
 
         {quote.notes && (
           <section>

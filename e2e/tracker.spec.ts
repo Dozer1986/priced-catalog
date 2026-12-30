@@ -910,3 +910,58 @@ test('tracker: a used invoice number is refused, and an offline twin can be renu
   await page.getByRole('link', { name: 'Create invoice' }).click();
   await expect(page.getByText('No un-invoiced time entries available')).toBeVisible();
 });
+
+test('tracker: a job gets its area rate, and a quote adds services at that area price', async ({ page }) => {
+  await page.goto('/priced-catalog/tracker.html');
+  await expect(page.getByRole('link', { name: '+ New job' })).toBeVisible();
+  await page.evaluate(async (url) => {
+    const { db } = await import(url);
+    await db.put({
+      _id: 'rates', type: 'rates', areas: ['North', 'South'], skilled: [90, 80], smallestVisit: 111,
+      services: [
+        { group: 'Trim', name: 'Baseboard', unit: 'linear ft', prices: [4.5, 4.25] },
+        { group: 'Doors', name: 'Storm door', unit: 'job', prices: [270, 240] },
+      ],
+    });
+  }, '/priced-catalog/src/tracker/db.ts');
+
+  const newJob = async (customer: string, name: string) => {
+    await page.goto('/priced-catalog/tracker.html#/job/new');
+    await page.getByLabel('Customer name').fill(customer);
+    await page.getByLabel('Job name').fill(name);
+  };
+  await newJob('Sam Sample', 'Trim job');
+  await page.getByLabel('Area', { exact: true }).selectOption('South');
+  await expect(page.getByLabel('Hourly rate ($)')).toHaveValue('80');
+  await page.getByLabel('Hourly rate ($)').fill('60'); // this customer pays less
+  await page.getByRole('button', { name: 'Create job' }).click();
+
+  await page.getByRole('link', { name: 'New quote' }).click();
+  await expect(page.getByLabel('Area', { exact: true })).toHaveValue('South');
+  await expect(page.getByText('This job pays $60/hr and South is $80/hr')).toBeVisible();
+  await page.getByLabel('Scope of work').fill('Trim and a storm door.');
+  await page.getByLabel('Service', { exact: true }).selectOption({ label: 'Baseboard: $4.25 / linear ft' });
+  await page.getByLabel('Quantity').fill('100');
+  await page.getByRole('button', { name: 'Add $425.00' }).click();
+  await page.getByLabel('Service', { exact: true }).selectOption({ label: 'Storm door: $240.00 / job' });
+  await page.getByRole('button', { name: 'Add $240.00' }).click();
+  await page.getByLabel('Set price ($)').nth(1).fill('');
+  await page.getByRole('button', { name: 'Save quote' }).click();
+  await expect(page.getByRole('alert')).toBeVisible(); // a cleared price is not a free job
+  await page.getByLabel('Set price ($)').nth(1).fill('250');
+  await page.getByRole('button', { name: 'Save quote' }).click();
+
+  const sheet = page.locator('.invoice-sheet');
+  await expect(sheet).toContainText('Baseboard, 100 linear ft');
+  await expect(sheet.locator('.row.grand')).toContainText('$675.00');
+  await expect(sheet).not.toContainText(/hour|hrs|\$60|\$80/i); // the customer sees prices, never hours or a rate
+  await page.getByRole('link', { name: 'Edit quote' }).click();
+  await expect(page.getByLabel('Set price ($)').nth(0)).toHaveValue('425.00');
+
+  // The customer's next job keeps the rate they have; a new customer gets the area's
+  await newJob('Sam Sample', 'Next job');
+  await page.getByLabel('Area', { exact: true }).selectOption('North');
+  await expect(page.getByLabel('Hourly rate ($)')).toHaveValue('60');
+  await page.getByLabel('Customer name').fill('New Person');
+  await expect(page.getByLabel('Hourly rate ($)')).toHaveValue('90');
+});

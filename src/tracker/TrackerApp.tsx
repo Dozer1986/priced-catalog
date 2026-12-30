@@ -82,7 +82,7 @@ function parseHash(hash: string): ParsedRoute {
 }
 
 export function TrackerApp() {
-  const { loaded, settings, jobs, entries, invoices, quotes, receipts, lists, syncStatus } = useTrackerData();
+  const { loaded, settings, jobs, entries, invoices, quotes, receipts, lists, rates, syncStatus } = useTrackerData();
   const [hash, setHash] = useState(() => window.location.hash || '#/');
 
   useEffect(() => {
@@ -113,6 +113,7 @@ export function TrackerApp() {
             entries={entries}
             invoices={invoices}
             settings={settings}
+            rates={rates}
           />
         )}
 
@@ -124,6 +125,7 @@ export function TrackerApp() {
             entries={entries}
             invoices={invoices}
             settings={settings}
+            rates={rates}
           />
         )}
 
@@ -160,6 +162,7 @@ export function TrackerApp() {
             jobs={jobs}
             quotes={quotes}
             settings={settings}
+            rates={rates}
           />
         )}
 

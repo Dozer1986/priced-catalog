@@ -9,6 +9,7 @@ import type {
   QuoteDoc,
   ReceiptDoc,
   ListsDoc,
+  RatesDoc,
   SyncCredentials,
 } from './types';
 import { getLocalDateString } from './billing';
@@ -360,6 +361,7 @@ export function useTrackerData() {
   const quotes = all.filter((d): d is QuoteDoc => d.type === 'quote');
   const receipts = all.filter((d): d is ReceiptDoc => d.type === 'receipt');
   const lists = all.find((d): d is ListsDoc => d._id === 'lists' && d.type === 'lists');
+  const rates = all.find((d): d is RatesDoc => d._id === 'rates' && d.type === 'rates');
 
   return {
     loaded: docs !== null,
@@ -370,6 +372,7 @@ export function useTrackerData() {
     quotes,
     receipts,
     lists,
+    rates,
     syncStatus,
   };
 }

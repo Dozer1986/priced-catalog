@@ -14,7 +14,7 @@ import numpy as np
 from playwright.sync_api import sync_playwright
 
 from build_pdf import chromium_exe
-from layers import compose
+from layers import compose, shown_layers
 from price import is_final_price, load_prices, option_price, quote
 from schema import selected, split_removable
 
@@ -26,47 +26,7 @@ def _expected_layers(
     selected_ids: list[str],
 ) -> set[str]:
     on = selected(full_design, [*selected_ids, *boxes.get("KEEP", {})])
-    layers_meta = boxes["views"][view_id]["layers"]
-    light_ids = set(boxes.get("LIGHTS", []))
-    lit = bool(on & light_ids)
-    want: set[str] = set()
-
-    room_lname = "room-lit" if (lit and "room-lit" in layers_meta) else "room"
-    if room_lname in layers_meta:
-        want.add(room_lname)
-
-    for lid in sorted(on & light_ids):
-        if f"U_{lid}" in layers_meta:
-            want.add(f"U_{lid}")
-
-    for fid in boxes.get("FIN", []):
-        if fid in on:
-            for name in (f"bounce_{fid}", f"fin_{fid}"):
-                key = f"{name}-lit" if lit else name
-                if key in layers_meta:
-                    want.add(key)
-            for lid in sorted(on & light_ids):
-                gk = f"U_{lid}_on_{fid}"
-                if gk in layers_meta:
-                    want.add(gk)
-
-    front_map = boxes.get("FRONT", {})
-    for key in boxes["ORDER"][view_id]:
-        if key in front_map:
-            front, back = front_map[key]
-            if not (front in on and back in on):
-                continue
-            base_lname = key
-        else:
-            if key not in on:
-                continue
-            base_lname = f"opt_{key}"
-        lit_lname = f"{base_lname}-lit"
-        if lit and lit_lname in layers_meta:
-            want.add(lit_lname)
-        elif base_lname in layers_meta:
-            want.add(base_lname)
-    return want
+    return {name for name, _ in shown_layers(boxes, view_id, on)}
 
 
 def _check_html_forbidden(html_text: str, design: dict[str, Any], prices: dict[str, Any]) -> tuple[bool, str]:

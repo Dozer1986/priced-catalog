@@ -22,8 +22,8 @@ from jobs import DIM, Plan
 from schema import can_be_together, selected, split_removable
 
 EXP = 1.12
-DARK = DIM ** (1.0 / 2.4)
-WEBP_QUALITY = {"view": 85, "stop": 72}
+WEBP_QUALITY = {"view": 85, "stop": 85}
+CHANGE_QUALITY = 95  # shadows and reflected light are smooth: they stay small, and blotches would show on a plain wall
 
 
 def show(x: np.ndarray) -> np.ndarray:
@@ -38,21 +38,39 @@ def show(x: np.ndarray) -> np.ndarray:
     return (np.clip(srgb, 0.0, 1.0) * 255.0).astype(np.float32)
 
 
-def extract_thing(b: np.ndarray, a: np.ndarray, m: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """Extract foreground color and alpha (including cast shadow) from with/without renders."""
+def _fill(x: np.ndarray, free: np.ndarray) -> np.ndarray:
+    """``x`` where ``free`` is 1, and its surroundings blurred in where it is 0."""
+    h, w = free.shape
+    out = np.ones_like(x)
+    for z in (240.0, 80.0, 24.0, 8.0, 2.5):
+        k = 8 if z >= 24 else 1  # a wide blur does not need every pixel
+        size = (max(w // k, 1), max(h // k, 1))
+        f = cv2.resize(free, size, interpolation=cv2.INTER_AREA)
+        xf = cv2.resize(x * free[..., None], size, interpolation=cv2.INTER_AREA)
+        q = cv2.resize(cv2.GaussianBlur(f, (0, 0), z / k), (w, h))[..., None]
+        near = cv2.resize(cv2.GaussianBlur(xf, (0, 0), z / k), (w, h)) / np.maximum(q, 1e-6)
+        t = np.clip((q - 0.02) / 0.1, 0.0, 1.0) if z < 240 else (q > 1e-5)
+        out = out * (1.0 - t) + near * t
+    return np.where(free[..., None] > 0.5, x, out).astype(np.float32)
+
+
+def change(b: np.ndarray, a: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """What turns picture ``a`` into ``b``: a multiply layer (darker) and a color-dodge layer (brighter), both 0..1.
+
+    Both are a factor on what lies under them, as light is, so they also fit when that gets another color.
+    """
+    a, b = a + 3.0, b + 3.0
+    return np.minimum(b / a, 1.0), 1.0 - np.minimum(a / b, 1.0)
+
+
+def extract_thing(b: np.ndarray, a: np.ndarray, m: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """From the pictures with (b) and without (a) a thing and its mask: its own color, and what it does to the
+    light around it (shadow, reflection) as ``change`` layers."""
     free = (cv2.dilate(m, np.ones((5, 5), np.uint8)) < 0.01).astype(np.float32)
-    s = np.ones_like(m)
-    for z in (24.0, 8.0, 2.5):
-        q = cv2.GaussianBlur(free, (0, 0), z)
-        gb = cv2.GaussianBlur((b.mean(-1) * free).astype(np.float32), (0, 0), z)
-        ga = cv2.GaussianBlur((a.mean(-1) * free).astype(np.float32), (0, 0), z)
-        s = np.where(q > 0.02, gb / np.maximum(ga, 1e-3), s)
-    s = np.clip((s - 0.015) / 0.965, 0.0, 1.0)
-    k = (1.0 - m) * s
-    al = 1.0 - k
-    w = np.maximum((m > 0.0).astype(np.float32), np.clip(al / 0.2, 0.0, 1.0))
-    col = (b - k[..., None] * a) / np.maximum(al, 1e-3)[..., None] * w[..., None]
-    return np.clip(col, 0.0, 255.0), np.clip(al, 0.0, 1.0)
+    darker, brighter = (_fill(x, free) for x in change(b, a))
+    behind = a * darker / np.maximum(1.0 - brighter, 1e-3)
+    m3 = m[..., None]
+    return np.clip((b - (1.0 - m3) * behind) / np.maximum(m3, 1e-3), 0.0, 255.0), darker, brighter
 
 
 def bbox(a: np.ndarray, thresh: float = 0.015) -> tuple[int, int, int, int]:
@@ -88,8 +106,6 @@ def compute_order(
     depths: dict[str, np.ndarray],
     compat_fn: Callable[[str, str], bool],
     *,
-    alphas: dict[str, np.ndarray] | None = None,
-    near_map: dict[str, set[str]] | None = None,
     step: int = 4,
     eps: float = 0.15,
     thresh: int = 5,
@@ -100,13 +116,10 @@ def compute_order(
     ``f"{front}_over_{back}"`` extra front-part layer ids, and ``front_pairs``
     lists ``(front, back)`` for every pair that hides each other both ways.
     """
-    near_map = near_map or {}
     M = {k: (masks[k][::step, ::step] > 0.5) for k in keys}
     Z = {k: depths[k][::step, ::step] for k in keys}
-    A = {k: (alphas[k][::step, ::step] > 0.06) for k in keys} if alphas else {}
 
     after: dict[str, set[str]] = {k: set() for k in keys}
-    soft: dict[str, set[str]] = {k: set() for k in keys}
     shared: dict[frozenset[str], int] = {}
     front_pairs: list[tuple[str, str]] = []
 
@@ -134,12 +147,6 @@ def compute_order(
                 elif b_behind > thresh:
                     after[b].add(a)
                     shared[frozenset((a, b))] = b_behind
-            else:
-                for x, y in ((a, b), (b, a)):
-                    if x in near_map.get(y, ()):
-                        after[x].add(y)
-                    elif alphas and int((A[x] & M[y]).sum()) > 8 and y not in near_map.get(x, ()):
-                        soft[y].add(x)
 
     before: dict[str, set[str]] = {k: {a for a in keys if k in after[a]} for k in keys}
     while cyc := _find_cycle(before):
@@ -156,9 +163,7 @@ def compute_order(
     remaining = dict.fromkeys(sorted(keys, key=median_depth))
     out: list[str] = []
     while remaining:
-        k = next((x for x in remaining if not ((before[x] | soft[x]) & remaining.keys())), None)
-        if k is None:
-            k = next(x for x in remaining if not (before[x] & remaining.keys()))
+        k = next(x for x in remaining if not (before[x] & remaining.keys()))
         out.append(k)
         del remaining[k]
         out.extend(front_by_back.get(k, ()))
@@ -197,20 +202,6 @@ def _save_webp(path: Path, rgb: np.ndarray, alpha: np.ndarray | None, quality: i
         )
 
 
-def _finish_tint(reader: _ViewReader, fid: str) -> np.ndarray | float:
-    """How much light the finish gives back against the bare wall, per color."""
-    m = reader.mask(f"fin_{fid}")
-    if (m > 0.99).sum() < 20:
-        return 1.0
-    q = reader.raw(f"fin_{fid}", "L") / np.maximum(reader.raw("room", "L"), 1e-4)
-    return 1.0 + (np.median(q[m > 0.99], axis=0) - 1.0) * m[..., None]
-
-
-def _glow(lit: np.ndarray, unlit: np.ndarray) -> np.ndarray:
-    """The layer that turns ``unlit`` into ``lit`` with a screen blend."""
-    return np.clip(1.0 - (258.0 - show(lit)) / np.maximum(258.0 - show(unlit), 1e-3), 0.0, 1.0) * 255.0
-
-
 def build_layers(job_dir: Path, view_filter: set[str] | None = None) -> dict[str, Any]:
     """Process EXRs in ``job_dir/gen/`` into ``site/img/`` WebP layers and ``site/boxes.json``."""
     room = json.loads((job_dir / "room.json").read_text(encoding="utf-8"))
@@ -224,11 +215,9 @@ def build_layers(job_dir: Path, view_filter: set[str] | None = None) -> dict[str
         targets = [t for t in targets if t[1] in view_filter]
 
     boxes_path = job_dir / "site" / "boxes.json"
-    boxes: dict[str, Any] = {"ORDER": {}, "FRONT": {}, "views": {}}
+    boxes: dict[str, Any] = {"views": {}}
     if view_filter is not None and boxes_path.exists():
         boxes = json.loads(boxes_path.read_text(encoding="utf-8"))
-    boxes["DARK"] = round(DARK, 5)
-    boxes["FIN"] = plan.fins
     boxes["LIGHTS"] = plan.lights
     # Room things some option removes: a layer that is on while its expression holds
     boxes["KEEP"] = {o["id"]: o["needs"] for o in plan.options if o["id"].startswith("keep_")}
@@ -242,120 +231,105 @@ def build_layers(job_dir: Path, view_filter: set[str] | None = None) -> dict[str
 
         q = WEBP_QUALITY[vkind]
         reader = _ViewReader(gen_dir)
-        layers_meta: dict[str, list[int]] = {}
-
-        # Base room (and dimmed -lit base when design has light options)
         room_lin = reader.raw("room", "L")
-        room_rgb = show(room_lin)
-        h, w = room_rgb.shape[:2]
-        _save_webp(out_dir / "room.webp", room_rgb, None, q)
-        layers_meta["room"] = [0, 0, w, h]
-        if plan.lights:
-            _save_webp(out_dir / "room-lit.webp", show(room_lin * DIM), None, q)
-            layers_meta["room-lit"] = [0, 0, w, h]
+        h, w = room_lin.shape[:2]
+        layers_meta: dict[str, list[int]] = {}
+        # Back to front: [layer, how it is laid on, options that must all be on]. compose(), the page and its check
+        # all read this list; with a light on they take "<layer>-lit" where there is one.
+        stack: list[tuple[str, str, list[str]]] = []
 
-        # Finishes, and in a layer of its own the light each one throws on the rest of the room (bounce_*).
-        # All bounces are drawn before any finish, so none paints the bare wall over another finish.
-        fin_masks: dict[str, np.ndarray] = {}
+        def save(name: str, rgb: np.ndarray, alpha: np.ndarray | None, b: tuple[int, int, int, int], q: int = q) -> None:
+            x0, y0, x1, y1 = b
+            _save_webp(out_dir / f"{name}.webp", rgb[y0:y1, x0:x1], None if alpha is None else alpha[y0:y1, x0:x1], q)
+            layers_meta[name] = list(b)
+
+        def add_over(name: str, ids: list[str], pics: list[np.ndarray], alpha: np.ndarray) -> None:
+            """The thing itself; ``pics`` is by day and, if there is one, with the lights on."""
+            b = bbox(alpha)
+            if b[2] - b[0] >= 2 and alpha.sum() >= 10:
+                for end, rgb in zip(("", "-lit"), pics):
+                    save(name + end, rgb, alpha, b)
+                stack.append((name, "over", ids))
+
+        def add_change(name: str, ids: list[str], pics: list[tuple[np.ndarray, np.ndarray]], where: Any = 1.0) -> None:
+            """What it does to the light on the rest, inside ``where``."""
+            for kind, how, i in (("", "multiply", 0), ("_up", "color-dodge", 1)):
+                # shown as the size of the change: 0 is none
+                size = [((1.0 - p[0]) if i == 0 else p[1]) * where for p in pics]
+                top = np.max([x.max(-1) for x in size], axis=0)
+                b = bbox(top, 0.012)
+                if b[2] - b[0] >= 4 and (top > 0.02).sum() >= 100:
+                    for end, x in zip(("", "-lit"), size):
+                        save(name + kind + end, 255.0 * ((1.0 - x) if i == 0 else x), None, b, CHANGE_QUALITY)
+                    stack.append((name + kind, how, ids))
+
+        has_lit = bool(plan.lights)
+        stack.append(("room", "over", []))
+        for end, k in (("", 1.0), ("-lit", DIM))[:1 + has_lit]:
+            save("room" + end, show(room_lin * k), None, (0, 0, w, h))
+
+        fin_masks = {fid: reader.mask(f"fin_{fid}") for fid in plan.fins}
         for fid in plan.fins:
-            m = fin_masks[fid] = reader.mask(f"fin_{fid}")
             fin_lin = reader.raw(f"fin_{fid}", "L")
-            fin_rgb = show(fin_lin)
-            bounce = np.clip((np.abs(fin_rgb - room_rgb).max(-1) - 4.0) / 6.0, 0.0, 1.0)
-            for name, alpha in ((f"bounce_{fid}", bounce * (m < 0.99)), (f"fin_{fid}", m)):
-                b = bbox(alpha)
-                if b[2] - b[0] >= 4 and alpha.sum() >= 30:
-                    x0, y0, x1, y1 = b
-                    _save_webp(out_dir / f"{name}.webp", fin_rgb[y0:y1, x0:x1], alpha[y0:y1, x0:x1], q)
-                    layers_meta[name] = list(b)
-                    if plan.lights:
-                        _save_webp(out_dir / f"{name}-lit.webp", show(fin_lin * DIM)[y0:y1, x0:x1], alpha[y0:y1, x0:x1], q)
-                        layers_meta[f"{name}-lit"] = list(b)
+            add_over(f"fin_{fid}", [fid], [show(fin_lin * k) for k in (1.0, DIM)[:1 + has_lit]], fin_masks[fid])
 
-        # Light strips: a glow for the bare room, and one for each finish, which covers the first one
+        # Light on walls and floor, all of it before the new things: what each finish throws on the rest, the lights,
+        # and the shadows. A shadow belongs to the wall it was drawn on, not to a neighbor in front of that wall.
+        n_over = len(stack)
+        for fid in plan.fins:
+            fin_lin = reader.raw(f"fin_{fid}", "L")
+            add_change(f"bounce_{fid}", [fid],
+                       [change(show(fin_lin * k), show(room_lin * k)) for k in (1.0, DIM)[:1 + has_lit]],
+                       (fin_masks[fid] < 0.01)[..., None])
         for lid in plan.lights:
-            a_lin = reader.raw(plan.base_name(plan.near(lid)), "L") * DIM
-            b_lin = a_lin + reader.raw(f"U_{lid}", "U")
-            glows = {f"U_{lid}": _glow(b_lin, a_lin)}
-            for fid in plan.fins:
-                if f"fin_{fid}" in layers_meta and can_be_together(plan.design, fid, lid):
-                    tint = _finish_tint(reader, fid)
-                    glows[f"U_{lid}_on_{fid}"] = _glow(b_lin * tint, a_lin * tint) * fin_masks[fid][..., None]
-            for name, glow in glows.items():
-                b = bbox(glow.max(-1), 4.0)
-                if b[2] - b[0] >= 4:
-                    x0, y0, x1, y1 = b
-                    _save_webp(out_dir / f"{name}.webp", glow[y0:y1, x0:x1], None, q)
-                    layers_meta[name] = list(b)
-
-        # Part options: extract color + shadow alpha (unlit and lit)
+            a = reader.raw(plan.base_name(plan.near(lid, True)), "L") * DIM
+            add_change(f"U_{lid}", [lid], [change(show(a + reader.raw(f"U_{lid}", "U")), show(a))])
+        # Part options: the thing itself, and what it does to the light around it
         masks: dict[str, np.ndarray] = {}
         depths: dict[str, np.ndarray] = {}
-        alphas: dict[str, np.ndarray] = {}
-        extracted: dict[tuple[str, bool], tuple[np.ndarray, np.ndarray]] = {}
-
+        colors: dict[str, list[np.ndarray]] = {}
+        shades: dict[str, list[tuple[np.ndarray, np.ndarray]]] = {}
         for oid in plan.parts:
             near_l = reader.raw(plan.base_name(plan.near(oid)), "L")
-            m = reader.mask(f"opt_{oid}")
-            d = reader.depth(f"opt_{oid}")
-            c_day, a_day = extract_thing(show(reader.raw(f"opt_{oid}", "L")), show(near_l), m)
-            masks[oid] = m
-            depths[oid] = d
-            alphas[oid] = a_day
-            extracted[(oid, False)] = (c_day, a_day)
+            m = masks[oid] = reader.mask(f"opt_{oid}")
+            depths[oid] = reader.depth(f"opt_{oid}")
+            with_l = reader.raw(f"opt_{oid}", "L")
+            color, *shade = extract_thing(show(with_l), show(near_l), m)
+            colors[oid], shades[oid] = [color], [tuple(shade)]
+            if has_lit:
+                # Dimmed from the render itself: a picture that is already clipped at white would turn gray
+                with_l = reader.raw(plan.dimmed_name(oid), "L")
+                near_l = reader.raw(plan.base_name(plan.near(oid, True)), "L")
+                color, *shade = extract_thing(show(with_l * DIM), show(near_l * DIM), m)
+                if plan.lit_ids(oid):
+                    # Only its own color: what it does to the walls is a shadow in the room's light, and the
+                    # light's own layer goes over that
+                    lit = show(reader.raw(f"opt_{oid}", "lit"))
+                    color = extract_thing(lit, lit, m)[0]
+                colors[oid].append(color)
+                shades[oid].append(tuple(shade))
+            add_change(f"shade_{oid}", [oid], shades[oid])
+        # Darker first: a color that is once brightened to white does not come back
+        stack[n_over:] = sorted(stack[n_over:], key=lambda e: e[1] != "multiply")
 
-            b = bbox(a_day)
-            if b[2] - b[0] >= 4 and a_day.sum() >= 30:
-                x0, y0, x1, y1 = b
-                _save_webp(out_dir / f"opt_{oid}.webp", c_day[y0:y1, x0:x1], a_day[y0:y1, x0:x1], q)
-                layers_meta[f"opt_{oid}"] = list(b)
-
-            if plan.lit_ids(oid):
-                base = plan.lit_base_ids(oid)
-                if base is not None:
-                    base_lit = reader.raw(plan.base_name(base), "lit")
-                else:
-                    base_lit = near_l * DIM
-                    for lid in plan.lights_in(plan.lit_ids(oid)):
-                        base_lit = base_lit + reader.raw(f"U_{lid}", "U")
-                c_lit, a_lit = extract_thing(show(reader.raw(f"opt_{oid}", "lit")), show(base_lit), m)
-                extracted[(oid, True)] = (c_lit, a_lit)
-                b_lit = bbox(a_lit)
-                if b_lit[2] - b_lit[0] >= 4 and a_lit.sum() >= 30:
-                    x0, y0, x1, y1 = b_lit
-                    _save_webp(out_dir / f"opt_{oid}-lit.webp", c_lit[y0:y1, x0:x1], a_lit[y0:y1, x0:x1], q)
-                    layers_meta[f"opt_{oid}-lit"] = list(b_lit)
-
-        # Depth ordering for visible part options
-        vis_opts = [oid for oid in plan.parts if f"opt_{oid}" in layers_meta]
         order, front_pairs = compute_order(
-            vis_opts,
-            masks,
-            depths,
-            lambda a, b: can_be_together(plan.design, a, b),
-            alphas=alphas,
-            near_map={oid: plan.near(oid) for oid in plan.parts},
+            [oid for oid in plan.parts if masks[oid].sum() >= 10],
+            masks, depths, lambda a, b: can_be_together(plan.design, a, b),
         )
+        fronts = {f"{f}_over_{b}": (f, b) for f, b in front_pairs}
+        for key in order:
+            if key in fronts:
+                front, back = fronts[key]
+                part = (masks[back] > 0.5) & (depths[front] < depths[back] - 0.15)
+                add_over(key, [front, back], colors[front], masks[front] * part)
+                continue
+            add_over(f"opt_{key}", [key], colors[key], masks[key])
+            for oid in plan.parts:  # on what is `near`, and so was in the picture, a shadow does lie on top
+                if key in plan.near(oid):
+                    add_change(f"shade_{oid}_on_{key}", [oid, key], shades[oid],
+                               (masks[key] * (1.0 - masks[oid]))[..., None])
 
-        # Build front-part layers for cyclic / mutual-occlusion pairs
-        for front, back in front_pairs:
-            fkey = f"{front}_over_{back}"
-            boxes["FRONT"][fkey] = [front, back]
-            front_mask = (masks[back] > 0.5) & (depths[front] < depths[back] - 0.15)
-            for is_lit in (False, True):
-                if (front, is_lit) not in extracted:
-                    continue
-                c, a = extracted[(front, is_lit)]
-                fa = a * front_mask.astype(np.float32)
-                bf = bbox(fa)
-                if bf[2] - bf[0] >= 2 and fa.sum() >= 10:
-                    x0, y0, x1, y1 = bf
-                    lname = f"{fkey}-lit" if is_lit else fkey
-                    _save_webp(out_dir / f"{lname}.webp", c[y0:y1, x0:x1], fa[y0:y1, x0:x1], q)
-                    layers_meta[lname] = list(bf)
-
-        boxes["ORDER"][vid] = order
-        boxes["views"][vid] = {"size": [w, h], "layers": layers_meta}
+        boxes["views"][vid] = {"size": [w, h], "layers": layers_meta, "stack": stack}
         mb = sum(p.stat().st_size for p in out_dir.glob("*.webp")) / 1e6
         print(f"{vid}: {len(layers_meta)} layers ({mb:.2f} MB), order={order}", flush=True)
 
@@ -372,6 +346,17 @@ def _load_webp(path: Path) -> tuple[np.ndarray, np.ndarray | None]:
     return arr[..., :3], None
 
 
+def shown_layers(boxes: dict[str, Any], view: str, on: set[str]) -> list[tuple[str, str]]:
+    """(layer, how) from back to front for the options in ``on``."""
+    v = boxes["views"][view]
+    lit = bool(on & set(boxes["LIGHTS"]))
+    out = []
+    for name, how, ids in v["stack"]:
+        if on.issuperset(ids):
+            out.append((f"{name}-lit" if lit and f"{name}-lit" in v["layers"] else name, how))
+    return out
+
+
 def compose(view: str, ids: Iterable[str], job_dir: Path | str = ".") -> np.ndarray:
     """Composite WebP layers for ``view`` and option selection ``ids`` in numpy, matching the page."""
     job_path = Path(job_dir)
@@ -380,70 +365,19 @@ def compose(view: str, ids: Iterable[str], job_dir: Path | str = ".") -> np.ndar
     design, _ = split_removable(json.loads((job_path / "design.json").read_text(encoding="utf-8")), room)
     on = selected(design, [*ids, *boxes["KEEP"]])
 
-    img_dir = job_path / "site" / "img" / view
-    vinfo = boxes["views"][view]
-    layers_meta = vinfo["layers"]
-    light_ids = set(boxes.get("LIGHTS", []))
-    lit = bool(on & light_ids)
-    dark = float(boxes["DARK"])
-
-    room_lname = "room-lit" if (lit and "room-lit" in layers_meta) else "room"
-    im, _ = _load_webp(img_dir / f"{room_lname}.webp")
-    im = im.copy()
-    if lit and room_lname == "room":
-        im *= dark
-
-    def add_glow(suffix: str) -> None:
-        for lid in sorted(on & light_ids):
-            key = f"U_{lid}{suffix}"
-            if key in layers_meta:
-                x0, y0, x1, y1 = layers_meta[key]
-                g, _ = _load_webp(img_dir / f"{key}.webp")
-                im[y0:y1, x0:x1] = 255.0 - (255.0 - im[y0:y1, x0:x1]) * (1.0 - g / 255.0)
-
-    def add_finish(kind: str, fid: str) -> None:
-        key = f"{kind}_{fid}-lit" if lit else f"{kind}_{fid}"
-        if key in layers_meta:
-            x0, y0, x1, y1 = layers_meta[key]
-            c, a = _load_webp(img_dir / f"{key}.webp")
-            im[y0:y1, x0:x1] = im[y0:y1, x0:x1] * (1.0 - a) + c * a
-
-    # 1. What the finishes throw on the room, the light strips, then each finish with the light on it
-    fins = [f for f in boxes["FIN"] if f in on]
-    for fid in fins:
-        add_finish("bounce", fid)
-    add_glow("")
-    for fid in fins:
-        add_finish("fin", fid)
-        add_glow(f"_on_{fid}")
-
-    # 2. Objects & front-part layers in paint order
-    front_map = boxes.get("FRONT", {})
-    for key in boxes["ORDER"][view]:
-        if key in front_map:
-            front, back = front_map[key]
-            if not (front in on and back in on):
-                continue
-            base_lname = key
+    w, h = boxes["views"][view]["size"]
+    im = np.zeros((h, w, 3), np.float32)
+    for name, how in shown_layers(boxes, view, on):
+        x0, y0, x1, y1 = boxes["views"][view]["layers"][name]
+        c, a = _load_webp(job_path / "site" / "img" / view / f"{name}.webp")
+        under = im[y0:y1, x0:x1]
+        if how == "multiply":
+            im[y0:y1, x0:x1] = under * c / 255.0
+        elif how == "color-dodge":
+            im[y0:y1, x0:x1] = np.minimum(under / np.maximum(1.0 - c / 255.0, 1e-3), 255.0)
         else:
-            if key not in on:
-                continue
-            base_lname = f"opt_{key}"
-
-        lit_lname = f"{base_lname}-lit"
-        if lit and lit_lname in layers_meta:
-            lname = lit_lname
-            scale = 1.0
-        elif base_lname in layers_meta:
-            lname = base_lname
-            scale = dark if lit else 1.0
-        else:
-            continue
-
-        x0, y0, x1, y1 = layers_meta[lname]
-        c, a = _load_webp(img_dir / f"{lname}.webp")
-        im[y0:y1, x0:x1] = im[y0:y1, x0:x1] * (1.0 - a) + (c * scale) * a
-
+            a = 1.0 if a is None else a
+            im[y0:y1, x0:x1] = under * (1.0 - a) + c * a
     return np.clip(im + 0.5, 0, 255).astype(np.uint8)
 
 

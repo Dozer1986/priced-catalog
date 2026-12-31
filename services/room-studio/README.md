@@ -33,10 +33,10 @@ uv run --python 3.11 --with pillow,numpy,scipy,opencv-python-headless,playwright
 
 ### Install & restart with systemd
 
-The service runs from a dedicated clone of `main` at `/opt/room-studio` that is only updated on purpose (never from a development worktree):
+The service runs from a dedicated clone of `master` at `/opt/room-studio` that is only updated on purpose (never from a development worktree):
 
 ```bash
-sudo git clone --branch main https://github.com/Dozer1986/priced-catalog.git /opt/room-studio
+sudo git clone --branch master https://github.com/Dozer1986/priced-catalog.git /opt/room-studio
 sudo cp /opt/room-studio/services/room-studio/room-studio-worker.service /etc/systemd/system/
 sudo systemctl daemon-reload
 sudo systemctl enable --now room-studio-worker
@@ -45,7 +45,7 @@ sudo systemctl enable --now room-studio-worker
 Update `/opt/room-studio` and restart the service when ready:
 
 ```bash
-sudo git -C /opt/room-studio pull --ff-only origin main
+sudo git -C /opt/room-studio pull --ff-only origin master
 sudo systemctl restart room-studio-worker
 ```
 

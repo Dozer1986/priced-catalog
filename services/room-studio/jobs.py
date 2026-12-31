@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from partslib import PARTS
-from schema import can_be_together, split_removable, validate_design
+from schema import can_be_together, expr_vars, selected, split_removable, validate_design
 
 DEFAULT_STOP_SIZE = (2048, 1024)
 DIM = 0.62  # the room lights, when a light the client picked is on
@@ -45,14 +45,10 @@ def option_is_finish(opt: dict[str, Any]) -> bool:
 
 
 def _engine_fingerprint(engine_dir: Path) -> str:
-    """Hash engine source files so code edits invalidate stale EXRs."""
+    """Hash the engine files that make the picture, so code edits invalidate stale EXRs."""
     h = hashlib.sha256()
-    files = sorted(
-        list(engine_dir.glob("*.py")) + list((engine_dir / "partslib").glob("*.py"))
-    )
-    for p in files:
-        if p.name in ("jobs.py", "layers.py", "check_layers.py"):
-            continue
+    for p in [*(engine_dir / f for f in ("render.py", "scene.py", "schema.py")),
+              *sorted((engine_dir / "partslib").glob("*.py"))]:
         h.update(p.name.encode("utf-8"))
         h.update(p.read_bytes())
     return h.hexdigest()[:16]
@@ -72,12 +68,48 @@ class Plan:
         self.design, self.room = split_removable(design, room)
         self.options = self.design["options"]
         self.by_id = {o["id"]: o for o in self.options}
-        self.fins = [o["id"] for o in self.options if option_is_finish(o)]
+        # Paint first: boards and tile stand out from the wall, over the edge of the paint next to them
+        self.fins = sorted((o["id"] for o in self.options if option_is_finish(o)),
+                           key=lambda i: self.by_id[i]["finish"]["kind"] != "wall_paint")
         self.lights = [o["id"] for o in self.options if option_is_light(o)]
         self.parts = [o["id"] for o in self.options if o.get("parts")]
 
-    def near(self, oid: str) -> set[str]:
-        return set(self.by_id[oid].get("near") or ())
+        # What else is in an option's picture, unless something it shares the picture with rules it out:
+        # - a room thing that is there whenever the option is (their shadows are one), or that its light hangs on
+        # - the wall and floor finishes of the first look with the option, for the color of the light on it
+        keeps = [k for k in self.by_id if k.startswith("keep_")]
+        looks = [selected(self.design, [*look["options"], *keeps]) for look in self.design.get("looks") or ()]
+        #   (by day of any look, with the lights on of one with a light)
+        lit_looks = [on for on in looks if on & set(self.lights)]
+        self.extra, self.extra_lit = (
+            {oid: self._always(self.by_id[oid], keeps)
+             | (next((on for on in some if oid in on), set()) & set(self.fins)) for oid in self.parts}
+            for some in (looks, lit_looks + looks))
+
+    def _always(self, opt: dict[str, Any], keeps: list[str]) -> set[str]:
+        if opt["id"] in keeps:
+            return set()
+        return {k for k in keeps if self._hangs_on(opt, self.by_id[k]["parts"][0]) or not any(
+            can_be_together(self.design, opt["id"], x) for x in expr_vars(self.by_id[k]["needs"]))}
+
+    @staticmethod
+    def _hangs_on(opt: dict[str, Any], thing: dict[str, Any]) -> bool:
+        """A light of the option is right under the thing."""
+        return any(
+            PARTS[p["part"]].light and p["wall"] == thing["wall"] and abs(p["z"] - thing["z"]) < 2
+            and thing["at"] - 1 < p["at"] < thing["at"] + (thing.get("size") or PARTS[thing["part"]].default_size)[0]
+            for p in opt.get("parts") or ())
+
+    def near(self, oid: str, lit: bool = False) -> set[str]:
+        ids = set(self.by_id[oid].get("near") or ())
+        return ids | self._fitting((self.extra_lit if lit else self.extra).get(oid, set()), ids | {oid})
+
+    def dimmed_name(self, oid: str) -> str:
+        """The day render that is dimmed for its picture with the lights on."""
+        return f"opt_{oid}" if self.near(oid, True) == self.near(oid) else f"opt_{oid}_in_lit_look"
+
+    def _fitting(self, extra: set[str], ids: set[str]) -> set[str]:
+        return {k for k in extra if all(can_be_together(self.design, k, i) for i in ids)}
 
     def lights_in(self, ids: set[str]) -> tuple[str, ...]:
         return tuple(sorted(ids & set(self.lights)))
@@ -98,22 +130,12 @@ class Plan:
 
     def lit_ids(self, oid: str) -> set[str] | None:
         """The option, what is near it, and every light that fits with those (with what is near the light)."""
-        ids = {oid} | self.near(oid)
+        ids = {oid} | self.near(oid, True)
         for lid in self.lights:
-            more = {lid} | self.near(lid)
+            more = {lid} | set(self.by_id[lid].get("near") or ())
             if all(can_be_together(self.design, a, b) for a in ids for b in more):
-                ids |= more
+                ids |= more | self._fitting(self.extra_lit[lid], ids | more)
         return ids if self.lights_in(ids) else None
-
-    def lit_base_ids(self, oid: str) -> set[str] | None:
-        """The same room without the option; None when a light needs the option next to it, so
-        that room does not exist (then: the room dimmed plus each light's own render)."""
-        ids = self.lit_ids(oid)
-        if oid in self.lights:
-            return ids
-        if any(oid in self.near(lid) for lid in self.lights_in(ids)):
-            return None
-        return ids - {oid}
 
 
 def plan_jobs(
@@ -155,19 +177,20 @@ def plan_jobs(
             add(f"fin_{fid}", "L", {fid})
             add(f"fin_{fid}", "M", {fid}, mask=(f"fin:{fid}",))
         for lid in plan.lights:
-            add(f"U_{lid}", "U", {lid} | plan.near(lid), 0.0, (lid,))
+            add(f"U_{lid}", "U", {lid} | plan.near(lid, True), 0.0, (lid,))
         for oid in plan.parts:
             near = plan.near(oid)
             add(plan.base_name(near), "L", near)
             add(f"opt_{oid}", "M", {oid} | near, mask=(f"opt:{oid}",))
             add(f"opt_{oid}", "D", {oid} | near)
             add(f"opt_{oid}", "L", {oid} | near)
+            if plan.lights:
+                near = plan.near(oid, True)
+                add(plan.base_name(near), "L", near)
+                add(plan.dimmed_name(oid), "L", {oid} | near)
             lit = plan.lit_ids(oid)
             if lit:
                 add(f"opt_{oid}", "lit", lit, DIM, plan.lights_in(lit))
-                base = plan.lit_base_ids(oid)
-                if base:
-                    add(plan.base_name(base), "lit", base, DIM, plan.lights_in(base))
     return list(jobs.values())
 
 

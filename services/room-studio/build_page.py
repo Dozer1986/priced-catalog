@@ -176,9 +176,13 @@ def build_floor_plan_svg(room: dict[str, Any]) -> str:
         cpts = " ".join(f"{x:.1f},{y:.1f}" for x, y in corners)
         cx = sum(x for x, _ in corners) / 4
         cy = sum(y for _, y in corners) / 4
+        if th.get("z", 0) >= 48:  # hangs over other things: only its outline, as on any floor plan
+            parts.append(f'<polygon points="{cpts}" fill="none" stroke="#7d898b" stroke-width="1" stroke-dasharray="3 2"/>')
+            continue
         parts.append(f'<polygon points="{cpts}" fill="#fff" stroke="#7d898b" stroke-width="1.2"/>')
-        label = html.escape(th["id"].replace("_", " "))
-        parts.append(f'<text x="{cx:.1f}" y="{cy + 3:.1f}" font-size="8" fill="#4d5a5d" text-anchor="middle">{label}</text>')
+        label = th["id"].rstrip("0123456789").replace("_", " ").strip()
+        if len(label) * 4.4 <= max(x for x, _ in corners) - min(x for x, _ in corners):  # else it runs over its neighbors
+            parts.append(f'<text x="{cx:.1f}" y="{cy + 3:.1f}" font-size="8" fill="#4d5a5d" text-anchor="middle">{html.escape(label)}</text>')
 
     for op in room.get("openings", []):
         w = walls_by_id.get(op["wall"])
@@ -208,7 +212,7 @@ def build_floor_plan_svg(room: dict[str, Any]) -> str:
         parts.append(
             f'<text x="0" y="0" transform="translate({sx:.1f} {sy:.1f}) rotate({ang:.1f})" '
             f'dy="3" font-size="9.5" font-weight="700" fill="#1c2b2f" text-anchor="middle">'
-            f'{html.escape(w.name)}</text>'
+            f'{html.escape(w.name.split(" (")[0])}</text>'
         )
 
     return (
@@ -268,12 +272,8 @@ def build_page(job_dir: Path) -> Path:
     opt_days = {o["id"]: option_hours(o) / 8.0 for o in options}
     opt_dry = {o["id"]: int(o.get("drying_days") or 0) for o in options}
 
-    dark = float(boxes.get("DARK", 0.8194))
-    fin_ids = list(boxes.get("FIN", []))
-    light_ids = list(boxes.get("LIGHTS", []))
-    front_map = boxes.get("FRONT", {})
-    order_map = boxes.get("ORDER", {})
-    keep_map = boxes.get("KEEP", {})
+    light_ids = list(boxes["LIGHTS"])
+    keep_map = boxes["KEEP"]
 
     # Cache base64 WebP URLs
     img_cache: dict[tuple[str, str], str] = {}
@@ -380,26 +380,14 @@ def build_page(job_dir: Path) -> Path:
     )
     if lit_css:
         css_rules.append(f"body{lit_css} .ly.day,body:not({lit_css}) .ly.lit{{visibility:hidden!important}}")
-        css_rules.append(f"body{lit_css} .ly.dim-on-lit{{filter:brightness({dark})}}")
 
-    for lid in light_ids:
-        lcss = effective_css(lid)
-        css_rules.append(f"body{lcss} .k-U_{lid}{{visibility:visible}}")
-        for fid in fin_ids:
-            fcss = effective_css(fid)
-            css_rules.append(f"body{lcss}{fcss} .k-U_{lid}_on_{fid}{{visibility:visible}}")
-
-    for fid in fin_ids:
-        css_rules.append(f"body{effective_css(fid)} .k-fin_{fid}{{visibility:visible}}")
-
-    all_order_keys = {k for vid in (v["id"] for v in views) for k in order_map.get(vid, [])}
-    for key in sorted(all_order_keys):
-        if key in front_map:
-            front, back = front_map[key]
-            kcss = f"{effective_css(front)}{effective_css(back)}"
-        else:
-            kcss = effective_css(key)
-        css_rules.append(f"body{kcss} .k-lay_{_slug(key)}{{visibility:visible}}")
+    # One class per set of options a layer needs
+    layer_cls: dict[tuple[str, ...], str] = {(): "on"}
+    for vw in views:
+        for _, _, ids in boxes["views"][vw["id"]]["stack"]:
+            if tuple(ids) not in layer_cls:
+                cls = layer_cls[tuple(ids)] = f"k{len(layer_cls)}"
+                css_rules.append(f"body{''.join(effective_css(i) for i in ids)} .{cls}{{visibility:visible}}")
 
     # Build HTML for view stages
     view_wraps: list[str] = []
@@ -410,59 +398,15 @@ def build_page(job_dir: Path) -> Path:
         lmeta = vinfo["layers"]
         layers_html: list[str] = []
 
-        # 1. Room base
-        if "room-lit" in lmeta and light_ids:
-            layers_html.append(layer_tag(vid, "room", vw_px, vh_px, "ly base-room on day", "room"))
-            layers_html.append(layer_tag(vid, "room-lit", vw_px, vh_px, "ly base-room on lit", "room-lit"))
-        elif "room" in lmeta:
-            cls = "ly base-room on" + (" dim-on-lit" if light_ids else "")
-            layers_html.append(layer_tag(vid, "room", vw_px, vh_px, cls, "room"))
-
-        def add_finish(kind: str, fid: str) -> None:
-            name = f"{kind}_{fid}"
-            if name in lmeta:
-                has_lit = f"{name}-lit" in lmeta
-                layers_html.append(layer_tag(vid, name, vw_px, vh_px, f"ly k-fin_{fid}" + (" day" if has_lit else ""), name))
-                if has_lit:
-                    layers_html.append(layer_tag(vid, f"{name}-lit", vw_px, vh_px, f"ly k-fin_{fid} lit", f"{name}-lit"))
-
-        # 2. What the finishes throw on the room, then the lights on the bare room
-        for fid in fin_ids:
-            add_finish("bounce", fid)
-        for lid in sorted(light_ids):
-            lname = f"U_{lid}"
-            if lname in lmeta:
-                layers_html.append(layer_tag(vid, lname, vw_px, vh_px, f"ly glow k-{lname}", lname))
-
-        # 3. Finishes + lights on each finish (DOM order matches compose())
-        for fid in fin_ids:
-            add_finish("fin", fid)
-            for lid in sorted(light_ids):
-                gname = f"U_{lid}_on_{fid}"
-                if gname in lmeta:
-                    layers_html.append(layer_tag(vid, gname, vw_px, vh_px, f"ly glow k-{gname}", gname))
-
-        # 4. Objects & front-part layers in ORDER[vid]
-        for key in order_map.get(vid, []):
-            base_lname = key if key in front_map else f"opt_{key}"
-            lit_lname = f"{base_lname}-lit"
-            has_lit = lit_lname in lmeta and bool(light_ids)
-            kcls = f"k-lay_{_slug(key)}"
-            if base_lname in lmeta:
-                cls = f"ly {kcls}" + (" day" if has_lit else (" dim-on-lit" if light_ids else ""))
-                layers_html.append(layer_tag(vid, base_lname, vw_px, vh_px, cls, base_lname))
+        today_layers: list[str] = []  # the bare room and the things that are in it now
+        for name, how, ids in vinfo["stack"]:
+            cls = f"ly {how} {layer_cls[tuple(ids)]}"
+            has_lit = f"{name}-lit" in lmeta
+            layers_html.append(layer_tag(vid, name, vw_px, vh_px, cls + (" day" if has_lit else ""), name))
             if has_lit:
-                layers_html.append(layer_tag(vid, lit_lname, vw_px, vh_px, f"ly {kcls} lit", lit_lname))
-
-        # 5. Before ("Today") layer = bare room + all keep_* original things
-        today_layers: list[str] = []
-        if "room" in lmeta:
-            today_layers.append(layer_tag(vid, "room", vw_px, vh_px, "today-ly", None))
-        for key in order_map.get(vid, []):
-            if key in keep_map:
-                lname = f"opt_{key}"
-                if lname in lmeta:
-                    today_layers.append(layer_tag(vid, lname, vw_px, vh_px, "today-ly", None))
+                layers_html.append(layer_tag(vid, f"{name}-lit", vw_px, vh_px, f"{cls} lit", f"{name}-lit"))
+            if all(i in keep_map for i in ids):
+                today_layers.append(layer_tag(vid, name, vw_px, vh_px, f"today-ly {how}", None))
         layers_html.append(f'<div class="today">{"".join(today_layers)}</div>')
         view_wraps.append(f'<div class="wrap v-{html.escape(vid)}">{"".join(layers_html)}</div>')
 
@@ -517,7 +461,7 @@ def build_page(job_dir: Path) -> Path:
             f'<span class="mark"></span><b>None of these</b></label>'
         )
         controls_html.append(
-            f'<fieldset><legend>{html.escape(grp.capitalize())} <small>Choose one</small></legend>'
+            f'<fieldset><legend>{html.escape(grp.replace("_", " ").capitalize())} <small>Choose one</small></legend>'
             f'<div class="g">{"".join(tiles)}</div></fieldset>'
         )
 
@@ -577,7 +521,7 @@ def build_page(job_dir: Path) -> Path:
             "name": st["name"],
             "eye": st["eye"],
             "size": vinfo["size"],
-            "layers": vinfo["layers"],
+            "stack": vinfo["stack"],
         })
         rounds_data[sid] = {
             lname: {"src": img_url(sid, lname), "box": box}
@@ -589,11 +533,7 @@ def build_page(job_dir: Path) -> Path:
         "VIEWS": [{"id": v["id"], "name": v["name"], "eye": v["eye"], "look_at": v["look_at"]} for v in views],
         "STOPS": stops_data,
         "ROUNDS": rounds_data,
-        "DARK": dark,
-        "FIN": fin_ids,
         "LIGHTS": light_ids,
-        "ORDER": order_map,
-        "FRONT": front_map,
         "OPTIONS": {
             o["id"]: {
                 "name": o["name"],

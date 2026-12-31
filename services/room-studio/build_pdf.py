@@ -192,7 +192,7 @@ figure img {{ display: block; border-radius: 5px; border: 1px solid #c9bda9; }}
 figcaption {{ margin-top: 4px; font-size: 8.8pt; font-weight: 600; color: #4d5a5d; text-align: center; }}
 .hero-fig {{ text-align: center; }}
 .hero-fig img {{ width: auto; max-width: 100%; max-height: 3.25in; margin: 0 auto; }}
-.views-grid {{ display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 8px; }}
+.views-grid {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(2in, 1fr)); gap: 12px; margin-top: 8px; }}
 .view-fig {{ text-align: center; }}
 .view-fig img {{ width: auto; max-width: 100%; max-height: 2.15in; margin: 0 auto; }}
 

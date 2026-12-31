@@ -45,9 +45,18 @@ the floor); its depth goes into the room. A free-standing thing also has `off`: 
 - `hours`, `materials`, `private` never reach the page or the PDF.
 
 ## Layers
-One render per option and view: with the room (color), its mask and its depth. A layer is color plus alpha, and alpha also holds the shadow
-it throws, so it fits on any wall finish. Order comes from depth, per pair of options; two things that each hide a part of the
-other get an extra layer with only the front part. Options that stand close together can name each other in `near`, so light between them is right.
+One render per option and view, with the option and without it, plus its mask and its depth. The picture is made with the finishes of the
+first look that has the option (with a light on: of the first look that has a light), so the light on it has the right color.
+
+- The thing itself is color plus alpha, in depth order; two things that each hide a part of the other get an extra layer with only the
+  front part.
+- What a thing, a finish or a light does to the light around it is not a color but a factor: darker is a `multiply` layer, brighter a
+  `color-dodge` layer. So it fits on any wall finish. They lie on the walls, under all the things; a shadow lies on top of a thing only
+  when that thing was in the picture (`near`).
+
+`boxes.json` has one list per view, `stack`: `[layer, over | multiply | color-dodge, options that must all be on]`, back to front. The page,
+the look-around, `layers.compose()` and the page check all draw from it; with a light on they take `<layer>-lit` where there is one.
+`check_layers.py` compares the stacked layers of each look with one full render: median difference under 3 of 255, 95th percentile under 12.
 
 ## Walk-through
 `design.json` `stops`: places to stand, each a 360 picture; arrows lead from stop to stop. `walk`: a path for a person who walks through the

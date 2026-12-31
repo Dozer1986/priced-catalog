@@ -1,4 +1,4 @@
-const {VIEWS,STOPS,ROUNDS,DARK,FIN,LIGHTS,ORDER,FRONT,OPTIONS,KEEP,LOOKS,GROUPS,ADDONS,EMAIL,TITLE,CLIENT,FROM}=DATA;
+const {VIEWS,STOPS,ROUNDS,LIGHTS,OPTIONS,KEEP,LOOKS,GROUPS,ADDONS,EMAIL,TITLE,CLIENT,FROM}=DATA;
 const $=q=>document.querySelector(q),all=q=>[...document.querySelectorAll(q)],el=i=>document.getElementById(i),c=i=>!!el(i)?.checked;
 const body=document.body,root=document.documentElement,pic=$('.pic'),calm=matchMedia('(prefers-reduced-motion:reduce)');
 const money=n=>(n<0?'-$':'$')+Math.abs(n).toLocaleString('en-US');
@@ -73,7 +73,7 @@ function syncLayers(){
     for(const k of now){
       if(wasShown.has(k))continue;
       const img=wrap.querySelector(`.ly[data-k="${CSS.escape(k)}"]`);
-      if(img&&!img.classList.contains('base-room'))anims.push(img.animate([{opacity:0},{opacity:1}],{duration:260,easing:'ease-out'}));
+      if(img&&!img.classList.contains('on'))anims.push(img.animate([{opacity:0},{opacity:1}],{duration:260,easing:'ease-out'}));
     }
   }
   wasShown=now;
@@ -115,11 +115,11 @@ const around=(()=>{
   if(!gl||!STOPS.length)return{refresh(){},open(){},setStop(){}};
   root.classList.add('gl');
   const RAD=Math.PI/180,HALF=Math.tan(40*RAD),[LOW,HIGH]=[-55*RAD,45*RAD];
-  let curStop=0,pen,tmp,at,room=[],top=0,mix=1,reqId=0,yaw=0,pitch=-6*RAD,spin=0,held=null,due=0,lastT=0;
+  let curStop=0,pen,at,room=[],top=0,mix=1,reqId=0,yaw=0,pitch=-6*RAD,spin=0,held=null,due=0,lastT=0;
 
   function start(){
     const [w,h]=STOPS[0].size;
-    [pen,tmp]=[0,1].map(()=>Object.assign(document.createElement('canvas'),{width:w,height:h}).getContext('2d'));
+    pen=Object.assign(document.createElement('canvas'),{width:w,height:h}).getContext('2d');
     const prog=gl.createProgram();
     const compile=(type,src)=>{const s=gl.createShader(type);gl.shaderSource(s,src);gl.compileShader(s);gl.attachShader(prog,s)};
     compile(gl.VERTEX_SHADER,'attribute vec2 q;varying vec2 p;void main(){p=q;gl_Position=vec4(q,0.,1.);}');
@@ -195,52 +195,18 @@ const around=(()=>{
   async function refresh(){
     if(!c('look'))return;
     const my=++reqId;if(!pen)start();
-    const stop=STOPS[curStop],layers=stop.layers,P=ROUNDS[stop.id];
+    const stop=STOPS[curStop],P=ROUNDS[stop.id];
     const [W,H]=stop.size;
-    if(pen.canvas.width!==W||pen.canvas.height!==H){pen.canvas.width=W;pen.canvas.height=H;tmp.canvas.width=W;tmp.canvas.height=H}
+    if(pen.canvas.width!==W||pen.canvas.height!==H){pen.canvas.width=W;pen.canvas.height=H}
     const today=c('today');
     const keepOn=Object.keys(KEEP||{}).filter(k=>today||!KEEP[k]||body.matches('body'+KEEP[k]));
     const active=today?new Set(keepOn):new Set([...Object.keys(OPTIONS).filter(isActive),...keepOn]);
     const lit=!today&&LIGHTS.some(l=>active.has(l));
-    const put=async(lname,how='source-over',scale=1)=>{
-      if(!P[lname])return;
-      if(my!==reqId)return;
-      const im=await load(P[lname].src);if(my!==reqId)return;
-      const [x0,y0,x1,y1]=P[lname].box;
-      if(scale<1){
-        tmp.clearRect(0,0,W,H);tmp.globalCompositeOperation='source-over';tmp.drawImage(im,0,0);
-        tmp.globalCompositeOperation='source-atop';tmp.fillStyle=`rgba(0,0,0,${1-scale})`;tmp.fillRect(0,0,x1-x0,y1-y0);
-        pen.globalCompositeOperation=how;pen.drawImage(tmp.canvas,0,0,x1-x0,y1-y0,x0,y0,x1-x0,y1-y0);pen.globalCompositeOperation='source-over';
-      }else{
-        pen.globalCompositeOperation=how;pen.drawImage(im,x0,y0,x1-x0,y1-y0);pen.globalCompositeOperation='source-over';
-      }
-    };
-    const roomName=(lit&&layers['room-lit'])?'room-lit':'room';
-    await put(roomName,'source-over',(lit&&roomName==='room')?DARK:1);
-    if(my!==reqId)return;
-    const addGlow=async suffix=>{
-      for(const lid of [...LIGHTS].sort()){
-        if(active.has(lid)&&layers[`U_${lid}${suffix}`])await put(`U_${lid}${suffix}`,'screen');
-        if(my!==reqId)return;
-      }
-    };
-    const fins=FIN.filter(f=>active.has(f)),end=lit?'-lit':'';
-    for(const f of fins)await put(`bounce_${f}${end}`);
-    await addGlow('');
-    for(const f of fins){
-      await put(`fin_${f}${end}`);
-      await addGlow(`_on_${f}`);
-    }
-    if(my!==reqId)return;
-    for(const key of ORDER[stop.id]||[]){
-      let baseLname,showIt;
-      if(FRONT[key]){const[f,b]=FRONT[key];showIt=active.has(f)&&active.has(b);baseLname=key}
-      else{showIt=active.has(key);baseLname='opt_'+key}
-      if(!showIt)continue;
-      const litLname=baseLname+'-lit';
-      if(lit&&layers[litLname])await put(litLname);
-      else if(layers[baseLname])await put(baseLname,'source-over',lit?DARK:1);
-      if(my!==reqId)return;
+    for(const [name,how,ids] of stop.stack){
+      if(!ids.every(i=>active.has(i)))continue;
+      const {src,box:[x0,y0,x1,y1]}=lit&&P[name+'-lit']||P[name];
+      const im=await load(src);if(my!==reqId)return;
+      pen.globalCompositeOperation=how==='over'?'source-over':how;pen.drawImage(im,x0,y0,x1-x0,y1-y0);
     }
     top=1-top;gl.activeTexture(gl.TEXTURE0+top);gl.bindTexture(gl.TEXTURE_2D,room[top]);
     gl.texImage2D(gl.TEXTURE_2D,0,gl.RGB,gl.RGB,gl.UNSIGNED_BYTE,pen.canvas);

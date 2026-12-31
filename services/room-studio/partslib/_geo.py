@@ -316,6 +316,11 @@ def tub(u0: float, u1: float, v0: float, v1: float, z0: float, z1: float, m,
     return o
 
 
+def _wave(p: Vector) -> Vector:
+    """Smooth noise vector. Not noise.noise_vector: that one gives other numbers in every run of Blender."""
+    return Vector([noise.noise(p + Vector((d, -d, 2.0 * d))) for d in (0.0, 31.4, 67.8)])
+
+
 def soft(c: tuple[float, float, float], size: tuple[float, float, float], m,
          wave: float = 0.25, taper: float = 0.0, p: float = 1.0, seed: float = 0.0,
          open_top: bool | str = False, M: Matrix | None = None, group: list | None = None):
@@ -339,9 +344,7 @@ def soft(c: tuple[float, float, float], size: tuple[float, float, float], m,
         q.z /= 1.0 if open_top else r
         k = 1.0 - taper * (1.0 - q.z) / 2.0
         w = Vector((q.x * size[0] * k / 2.0, q.y * size[1] * k / 2.0, q.z * size[2] / 2.0))
-        n = noise.noise_vector(w * 0.22 + Vector((seed, 0.0, seed * 3.0))) + 0.45 * noise.noise_vector(
-            w * 0.7 + Vector((0.0, seed, 0.0))
-        )
+        n = _wave(w * 0.22 + Vector((seed, 0.0, seed * 3.0))) + 0.45 * _wave(w * 0.7 + Vector((0.0, seed, 0.0)))
         v.co = w + n * wave + Vector(c)
     me = bpy.data.meshes.new("soft")
     bm.to_mesh(me)

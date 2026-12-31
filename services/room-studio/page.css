@@ -31,7 +31,8 @@ body:not(:has(#today:checked)) #x{display:none}
 .wrap{position:absolute;inset:0;isolation:isolate;display:none}
 .ly{position:absolute;display:block;visibility:hidden}
 .ly.on{visibility:visible}
-.glow{mix-blend-mode:screen}
+.multiply{mix-blend-mode:multiply}
+.color-dodge{mix-blend-mode:color-dodge}
 .today{position:absolute;inset:0;isolation:isolate;visibility:hidden;clip-path:inset(0 calc(100% - var(--x)) 0 0);pointer-events:none}
 .today-ly{position:absolute;display:block;visibility:inherit}
 body:has(#today:checked) .today{visibility:visible}

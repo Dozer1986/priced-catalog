@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 
 from jobs import Plan, pending_jobs, plan_jobs, write_hash
+from schema import can_be_together
 
 EXAMPLE_DIR = Path(__file__).resolve().parent.parent / "example"
 ENGINE_DIR = Path(__file__).resolve().parent.parent
@@ -45,15 +46,14 @@ def test_job_plan_and_hash_cache(tmp_path: Path):
     assert [j.input_hash for j in plan_jobs(room, design2, ENGINE_DIR, spp=64)] == [j.input_hash for j in jobs]
 
 
-def test_lit_render_and_its_base_differ_by_the_option_only():
+def test_option_is_pictured_with_its_looks_finishes_and_what_its_light_hangs_on():
     room = json.loads((EXAMPLE_DIR / "room.json").read_text(encoding="utf-8"))
     design = json.loads((EXAMPLE_DIR / "design.json").read_text(encoding="utf-8"))
-    upper = next(o for o in design["options"] if o["id"] == "upper")
-    upper["near"] = ["counter"]
     plan = Plan(room, design)
-    assert plan.lit_ids("counter") - plan.lit_base_ids("counter") == {"counter"}
-    # the light hangs under `upper`: no render of the light without it
-    assert plan.lit_base_ids("upper") is None
-    planned = {(j.name, j.pass_kind) for j in plan_jobs(room, design, ENGINE_DIR)}
-    assert all((plan.base_name(b), "lit") in planned for o in plan.parts if plan.lit_ids(o)
-               for b in [plan.lit_base_ids(o)] if b is not None)
+    for oid in plan.parts:
+        look = next((lk for lk in design["looks"] if oid in lk["options"]), None)
+        if look:
+            assert set(look["options"]) & set(plan.fins) <= plan.near(oid)
+        # nothing in one picture rules another thing in it out
+        for ids in filter(None, ({oid} | plan.near(oid), plan.lit_ids(oid))):
+            assert all(can_be_together(plan.design, a, b) for a in ids for b in ids if a != b)

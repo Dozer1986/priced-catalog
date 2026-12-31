@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from layers import compute_order
+from layers import change, compute_order, extract_thing, shown_layers
 
 
 def _compose_synthetic(order, front_pairs, layers_rgba):
@@ -97,3 +97,33 @@ def test_cyclic_mutual_occlusion_generates_front_part_layer():
     # Expected: left strip (8..20) shows a; right strip (20..56) shows b
     assert np.allclose(comp[16:48, 10:18], col_a, atol=1)
     assert np.allclose(comp[16:48, 24:50], col_b, atol=1)
+
+
+def test_shadow_and_glow_fit_on_a_wall_with_another_color():
+    old, new = np.full((40, 40, 3), (90.0, 60.0, 120.0), np.float32), np.full((40, 40, 3), (200.0, 180.0, 150.0), np.float32)
+    factor = np.ones((40, 40, 1), np.float32)
+    factor[:, :10], factor[:, 30:] = 0.6, 1.2  # a shadow left, a glow right
+    darker, brighter = change((old + 3.0) * factor - 3.0, old)
+    got = new * darker / (1.0 - brighter)
+    assert np.abs(got - new * factor).max() < 1.0
+
+
+def test_thing_keeps_its_own_color_at_a_soft_edge():
+    wall = np.full((40, 40, 3), 200.0, np.float32)
+    m = np.zeros((40, 40), np.float32)
+    m[10:30, 10:30] = 1.0
+    m[10:30, 9] = 0.5
+    picture = wall * (1.0 - m[..., None]) + 40.0 * m[..., None]
+    color, darker, brighter = extract_thing(picture, wall, m)
+    assert np.abs(color[m > 0.4] - 40.0).max() < 1.0
+    assert darker.min() > 0.99 and brighter.max() < 0.01  # it throws no shadow
+
+
+def test_shown_layers_needs_all_options_and_takes_the_lit_picture():
+    boxes = {"LIGHTS": ["lamp"], "views": {"v": {
+        "layers": dict.fromkeys(["room", "room-lit", "U_lamp", "shade_a_on_b"]),
+        "stack": [["room", "over", []], ["U_lamp", "color-dodge", ["lamp"]], ["shade_a_on_b", "multiply", ["a", "b"]]],
+    }}}
+    assert shown_layers(boxes, "v", {"a"}) == [("room", "over")]
+    assert shown_layers(boxes, "v", {"a", "b", "lamp"}) == [
+        ("room-lit", "over"), ("U_lamp", "color-dodge"), ("shade_a_on_b", "multiply")]

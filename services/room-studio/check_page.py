@@ -120,7 +120,7 @@ def _check_pdf(job_dir: Path, design: dict[str, Any], prices: dict[str, Any]) ->
     look_opts = looks[0]["options"] if looks else []
     q = quote(design, prices, look_opts)
 
-    allowed_dollars = {q["total"], q["travel"], q["min_adjustment"], *(it["price"] for it in q["items"])}
+    allowed_dollars = {q["total"], q["part_days"], q["min_adjustment"], *(it["price"] for it in q["items"])}
     found_dollars = [int(x.replace(",", "")) for x in re.findall(r"\$([\d,]+)", pdf_txt)]
     if q["total"] not in found_dollars:
         return False, f"PDF total ${q['total']:,} not found in PDF text (found {found_dollars})"
@@ -389,7 +389,7 @@ def run_checks(job_dir: Path) -> dict[str, Any]:
                 """viewIds => {
                     const visNote = [...document.querySelectorAll('.price-note span')]
                         .find(s => getComputedStyle(s).display !== 'none')?.textContent.trim() || '';
-                    const rowPrices = [...document.querySelectorAll('.list-row, .travel-row, .min-row')]
+                    const rowPrices = [...document.querySelectorAll('.list-row, .part-row, .min-row')]
                         .filter(r => getComputedStyle(r).display !== 'none')
                         .map(r => r.querySelector('b').textContent.trim());
                     const views = {};
@@ -404,6 +404,8 @@ def run_checks(job_dir: Path) -> dict[str, Any]:
                         when: document.querySelector('.when').textContent.trim(),
                         note: visNote,
                         rowPrices,
+                        partVis: getComputedStyle(document.querySelector('.part-row')).display !== 'none',
+                        minVis: getComputedStyle(document.querySelector('.min-row')).display !== 'none',
                         views,
                     };
                 }""",
@@ -421,6 +423,14 @@ def run_checks(job_dir: Path) -> dict[str, Any]:
             if snap["note"] != expected_note:
                 js_ok = False
                 js_detail = f"Trial {trial} ({dom_ids}): note={snap['note']!r} != {expected_note!r}"
+                break
+            if snap["partVis"] != (q["part_days"] > 0):
+                js_ok = False
+                js_detail = f"Trial {trial} ({dom_ids}): part-row visible={snap['partVis']} != {q['part_days'] > 0}"
+                break
+            if snap["minVis"] != (q["min_adjustment"] > 0):
+                js_ok = False
+                js_detail = f"Trial {trial} ({dom_ids}): min-row visible={snap['minVis']} != {q['min_adjustment'] > 0}"
                 break
 
             row_sum = sum(0 if p == "Included" else int(p.replace("$", "").replace(",", "")) for p in snap["rowPrices"])
@@ -491,17 +501,19 @@ def run_checks(job_dir: Path) -> dict[str, Any]:
                     return {
                         tot: parseInt(csRoot.getPropertyValue('--tot'), 10),
                         days: parseInt(csRoot.getPropertyValue('--days'), 10),
-                        travel: parseInt(csRoot.getPropertyValue('--travel'), 10),
+                        part: parseInt(csRoot.getPropertyValue('--part'), 10),
                         gap: parseInt(csRoot.getPropertyValue('--gap'), 10),
                         counters: csBody.counterReset,
                         whenAfter,
                         note: visNote,
+                        partVis: getComputedStyle(document.querySelector('.part-row')).display !== 'none',
+                        minVis: getComputedStyle(document.querySelector('.min-row')).display !== 'none',
                         views,
                     };
                 }""",
                 view_ids,
             )
-            if snap["tot"] != q["total"] or snap["days"] != q["days"] or snap["travel"] != q["travel"] or snap["gap"] != q["min_adjustment"]:
+            if snap["tot"] != q["total"] or snap["days"] != q["days"] or snap["part"] != q["part_days"] or snap["gap"] != q["min_adjustment"]:
                 nojs_ok = False
                 nojs_detail = f"No-JS trial {trial} ({dom_ids}): css={snap} != quote={q}"
                 break
@@ -512,6 +524,14 @@ def run_checks(job_dir: Path) -> dict[str, Any]:
             if snap["note"] != expected_note:
                 nojs_ok = False
                 nojs_detail = f"No-JS trial {trial}: note {snap['note']!r} != {expected_note!r}"
+                break
+            if snap["partVis"] != (q["part_days"] > 0):
+                nojs_ok = False
+                nojs_detail = f"No-JS trial {trial} ({dom_ids}): part-row visible={snap['partVis']} != {q['part_days'] > 0}"
+                break
+            if snap["minVis"] != (q["min_adjustment"] > 0):
+                nojs_ok = False
+                nojs_detail = f"No-JS trial {trial} ({dom_ids}): min-row visible={snap['minVis']} != {q['min_adjustment'] > 0}"
                 break
             if q["days"] == 1 and "about 1 working day" not in snap["whenAfter"]:
                 nojs_ok = False

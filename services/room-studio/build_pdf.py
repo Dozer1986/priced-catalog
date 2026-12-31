@@ -105,11 +105,12 @@ def build_pdf(job_dir: Path, look_arg: str | None = None) -> Path:
             f'<tr><td><div class="iname">{html.escape(item["name"])}</div>{desc}</td>'
             f'<td class="amt">{ptxt}</td></tr>'
         )
-    rows_html.append(
-        f'<tr><td><div class="iname">Travel</div>'
-        f'<div class="desc">Round-trip travel for {html.escape(days_txt)}.</div></td>'
-        f'<td class="amt">${q["travel"]:,}</td></tr>'
-    )
+    if q["part_days"] > 0:
+        rows_html.append(
+            f'<tr><td><div class="iname">Rounding up to full days</div>'
+            f'<div class="desc">Part days and drying days count as full days.</div></td>'
+            f'<td class="amt">${q["part_days"]:,}</td></tr>'
+        )
     if q["min_adjustment"] > 0:
         rows_html.append(
             f'<tr><td><div class="iname">Minimum visit</div>'

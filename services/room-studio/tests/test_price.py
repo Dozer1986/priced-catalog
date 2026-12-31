@@ -41,7 +41,8 @@ def test_hand_computed_rounding_half_up_and_private_lines():
     # main: 2 * 80 + 100 * 1.22 = 160 + 122 = 282
     # priv1: 1 * 50 + 10 * 1.22 = 50 + 12.2 = 62.2
     # priv2: 0.5 * 110 = 55
-    # sum = 399.2 -> 399
+    # own days: 3.5h -> 0.5 day * 100 drive = 50
+    # sum = 449.2 -> 449
     opt_priv = {
         "id": "b",
         "name": "B",
@@ -52,7 +53,7 @@ def test_hand_computed_rounding_half_up_and_private_lines():
             {"name": "wire", "hours": 0.5, "work": "specialty"},
         ],
     }
-    assert option_price(opt_priv, prices) == 399
+    assert option_price(opt_priv, prices) == 449
 
 
 def test_quote_empty_smallest_visit_and_drying_days():
@@ -62,29 +63,30 @@ def test_quote_empty_smallest_visit_and_drying_days():
     q0 = quote(design, prices, [])
     assert q0["total"] == 0
     assert q0["days"] == 0
-    assert q0["travel"] == 0
+    assert q0["part_days"] == 0
 
-    # Smallest visit applies when chosen options + travel < smallest_visit
+    # Smallest visit applies when chosen options < smallest_visit
     tiny_prices = {**prices, "drive": 0, "smallest_visit": 200}
-    # rod: 1h * 80 + 40 * 1.22 = 80 + 48.8 = 128.8 -> 129; 1 day, travel=0 -> clamped to 200
+    # rod: 1h * 80 + 40 * 1.22 = 80 + 48.8 = 128.8 -> 129; 1 day, no drive -> clamped to 200
     q_tiny = quote(design, tiny_prices, ["rod"])
     assert q_tiny["subtotal"] == 129
     assert q_tiny["days"] == 1
-    assert q_tiny["travel"] == 0
+    assert q_tiny["part_days"] == 0
     assert q_tiny["min_adjustment"] == 71
     assert q_tiny["total"] == 200
 
     # Drying days takes the LARGEST drying_days among selected options, not the sum:
     # tile (4h, dry=1) + long_tile (4h, dry=1) -> 8h => ceil(8/8)=1 work day + max(1, 1)=1 dry day = 2 days
-    # tile: 4*80 + 280*1.22 = 320 + 341.6 = 661.6 -> 662
-    # long_tile: 4*80 + 210*1.22 = 320 + 256.2 = 576.2 -> 576
-    # travel: 2 * 100 = 200; total = 662 + 576 + 200 = 1438
+    # tile: 4*80 + 280*1.22 + 0.5 day * 100 = 320 + 341.6 + 50 = 711.6 -> 712
+    # long_tile: 4*80 + 210*1.22 + 0.5 day * 100 = 320 + 256.2 + 50 = 626.2 -> 626
+    # no option's price covers the drying day: (2 - 1) * 100 = 100; total = 712 + 626 + 100 = 1438
     q_dry = quote(design, prices, ["tile", "long_tile"])
     assert q_dry["work_days"] == 1
     assert q_dry["drying_days"] == 1
     assert q_dry["days"] == 2
-    assert q_dry["travel"] == 200
-    assert q_dry["total"] == 662 + 576 + 200
+    assert [i["price"] for i in q_dry["items"]] == [712, 626]
+    assert q_dry["part_days"] == 100
+    assert q_dry["total"] == 1438
 
 
 def test_needs_not_met_and_removed_thing():
@@ -99,17 +101,18 @@ def test_needs_not_met_and_removed_thing():
     # open_shelf + lights -> open_shelf excludes upper, so lights is dropped
     q_excl = quote(design, prices, ["upper", "open_shelf", "lights"])
     assert q_excl["selected"] == ["open_shelf"]
-    # open_shelf: 1.5*80 + 90*1.22 = 120 + 109.8 = 229.8 -> 230; 1 day + 100 drive = 330
+    # open_shelf: 1.5*80 + 90*1.22 + 0.25 day * 100 = 254.8 -> 255; rest of the day 0.75 * 100 = 75
     assert q_excl["total"] == 330
     assert q_excl["days"] == 1
 
     # Option with remove=["sink"] counts once selected; private lines included in shiplap
-    # cabinet: 3*80 + 350*1.22 = 240 + 427 = 667 (3h)
-    # shiplap: 4*80 + (290+5)*1.22 = 320 + 359.9 = 679.9 -> 680 (4h)
-    # total hours = 7 -> 1 day, travel = 100, total = 667 + 680 + 100 = 1447
+    # cabinet: 3*80 + 350*1.22 + 0.5 day * 100 = 240 + 427 + 50 = 717 (3h)
+    # shiplap: 4*80 + (290+5)*1.22 + 0.5 day * 100 = 320 + 359.9 + 50 = 729.9 -> 730 (4h)
+    # exactly 1 full day, so nothing is left to round up: total = 717 + 730 = 1447
     q_rm = quote(design, prices, ["cabinet", "shiplap"])
     assert q_rm["selected"] == ["shiplap", "cabinet"]
     assert q_rm["days"] == 1
+    assert q_rm["part_days"] == 0
     assert q_rm["total"] == 1447
 
 
@@ -176,8 +179,8 @@ def test_option_days_quarter_rounding_and_no_hours_leak_in_page(tmp_path: Path):
     assert option_days({"hours": 7.0}) == 1.0
     assert option_days({"hours": 1.3, "private": [{"name": "prep", "hours": 1.7}]}) == 0.5
 
-    # Option's own price still uses exact hours (1.5h * $80 + 90 * 1.22 = 229.8 -> 230)
-    assert option_price({"id": "x", "name": "X", "hours": 1.5, "materials": 90}, prices) == 230
+    # The work itself is priced by exact hours, travel by the rounded days (1.5h * $80 + 90 * 1.22 + 0.25 * 100 = 254.8 -> 255)
+    assert option_price({"id": "x", "name": "X", "hours": 1.5, "materials": 90}, prices) == 255
 
     # Quote sums quarter-rounded option days: five 1h options -> 5 * 0.25 = 1.25 -> 2 work days
     d5 = {
@@ -188,7 +191,9 @@ def test_option_days_quarter_rounding_and_no_hours_leak_in_page(tmp_path: Path):
     q5 = quote(d5, prices, [f"o{i}" for i in range(5)])
     assert q5["work_days"] == 2
     assert q5["days"] == 2
-    assert q5["travel"] == 200
+    # 5 * (80 + 25) + (2 - 1.25) * 100
+    assert q5["part_days"] == 75
+    assert q5["total"] == 600
 
     # Build a self-contained HTML page with fractional hours (1.3 + 0.4 private = 1.7h -> 0.2125d, 3.1h -> 0.3875d)
     # and assert no exact hours-derived number appears in DATA or CSS.

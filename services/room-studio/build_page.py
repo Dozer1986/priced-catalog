@@ -367,7 +367,7 @@ def build_page(job_dir: Path) -> Path:
     css_rules.append(
         '@property --days{syntax:"<integer>";inherits:true;initial-value:0}'
         '@property --tot{syntax:"<integer>";inherits:true;initial-value:0}'
-        '@property --travel{syntax:"<integer>";inherits:true;initial-value:0}'
+        '@property --part{syntax:"<integer>";inherits:true;initial-value:0}'
         '@property --gap{syntax:"<integer>";inherits:true;initial-value:0}'
     )
 
@@ -389,8 +389,8 @@ def build_page(job_dir: Path) -> Path:
     css_rules.append(
         f"html{{{d_inits}{dry_inits}{p_inits}--any:0;"
         f"--days:calc(round(up,calc({d_sum_expr} - 0.000001)) + {dry_max_expr});"
-        f"--travel:calc(var(--days) * {drive_num});"
-        f"--raw:calc({p_sum_expr} + var(--travel));"
+        f"--part:calc((var(--days) - {d_sum_expr}) * {drive_num});"
+        f"--raw:calc({p_sum_expr} + var(--part));"
         f"--gap:calc(max(0,var(--any) * ({smallest_num} - var(--raw))));"
         f"--tot:calc(var(--any) * max({smallest_num},var(--raw)))}}"
     )
@@ -421,7 +421,7 @@ def build_page(job_dir: Path) -> Path:
 
     if any_selectors:
         any_sel = f":is({','.join(any_selectors)})"
-        css_rules.append(f"body{any_sel} .travel-row{{display:flex}}")
+        css_rules.append(f"body{any_sel} .part-row{{display:flex}}")
         css_rules.append(f"body{any_sel} .min-row{{display:flex}}")
 
     # First price vs Final price (if any active option depends on an untaped measurement)
@@ -582,9 +582,9 @@ def build_page(job_dir: Path) -> Path:
             f'<b>{ptxt}</b></div>'
         )
     list_rows.append(
-        '<div class="travel-row"><div class="item-main"><span class="item-name">Travel</span>'
-        '<span class="item-desc">Trips for the working days shown above.</span></div>'
-        '<b class="travel-p"></b></div>'
+        '<div class="part-row"><div class="item-main"><span class="item-name">Rounding up to full days</span>'
+        '<span class="item-desc">Part days and drying days count as full days.</span></div>'
+        '<b class="part-p"></b></div>'
     )
     list_rows.append(
         '<div class="min-row"><div class="item-main"><span class="item-name">Minimum visit</span>'

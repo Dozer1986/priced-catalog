@@ -14,14 +14,14 @@ function readCssNums(){
   return {
     tot:parseInt(cs.getPropertyValue('--tot'),10)||0,
     days:parseInt(cs.getPropertyValue('--days'),10)||0,
-    travel:parseInt(cs.getPropertyValue('--travel'),10)||0,
+    part:parseInt(cs.getPropertyValue('--part'),10)||0,
     gap:parseInt(cs.getPropertyValue('--gap'),10)||0,
   };
 }
 
 let seenTot=0,animId=0;
 function updatePrices(){
-  const {tot,days,travel,gap}=readCssNums();
+  const {tot,days,part,gap}=readCssNums();
   const from=seenTot,id=++animId,t0=performance.now();
   const paint=v=>all('.tot,.tot2').forEach(e=>e.textContent=money(seenTot=v));
   if(calm.matches||!from)paint(tot);
@@ -33,7 +33,8 @@ function updatePrices(){
   })(t0);
 
   $('.when').textContent=days?`about ${days} working day${days===1?'':'s'}`:'';
-  const tp=$('.travel-p');if(tp)tp.textContent=money(travel);
+  const pp=$('.part-p');if(pp)pp.textContent=money(part);
+  const pr=$('.part-row');if(pr)pr.style.display=(part>0)?'flex':'none';
   const gp=$('.gap-p');if(gp)gp.textContent=money(gap);
   const mr=$('.min-row');if(mr)mr.style.display=(gap>0)?'flex':'none';
 
@@ -52,7 +53,7 @@ function updatePrices(){
   const go=$('.go');
   if(go){
     const lines=Object.keys(OPTIONS).filter(id=>activeSet.has(id)).map(id=>`- ${OPTIONS[id].name}: ${money(OPTIONS[id].price)}`);
-    if(activeSet.size)lines.push(`- Travel: ${money(travel)}`);
+    if(part>0)lines.push(`- Rounding up to full days: ${money(part)}`);
     if(gap>0)lines.push(`- Minimum visit: ${money(gap)}`);
     const bodyText=`Hi${FROM?' '+FROM:''},\n\nHere is the room I picked:\n${lines.join('\n')}\nTotal: ${money(tot)}${days?`, about ${days} working day${days===1?'':'s'}`:''}${CLIENT?`\n\n${CLIENT}`:''}`;
     go.href=`mailto:${encodeURIComponent(EMAIL)}?subject=${encodeURIComponent(`${TITLE}: ${money(tot)}`)}&body=${encodeURIComponent(bodyText)}`;

@@ -11,7 +11,8 @@ offices/bars/living. Later: surface-only jobs (a backsplash), so a job has a `ki
   (default `/root/work/rooms`), never in git.
 - Every number in `room.json` says where it came from: `taped`, `fitted` (from the photos) or `guessed`.
   A page can be previewed with fitted numbers; the final price needs every wall length and the ceiling height `taped`, plus every opening and thing (including `off` when `off > 0`) on the option's walls and their two neighbors (or every opening and thing in the room when a part stands free of its wall).
-- The client sees one price per job and the working days. Never hours, a rate, single material prices, or a line marked `private`.
+- The client sees one price per job and the working days. Travel is inside each option's price, for its own share of the days; what
+  rounding up to full days and drying days add is one line of its own, shown only when it is not zero. Never hours, a rate, single material prices, or a line marked `private`.
 - Deterministic code does geometry, rendering, prices and checks. Claude only reads photos and proposes options, and writes
   JSON that a schema check accepts or rejects.
 - Claude runs on Aaron's Claude plan (`claude -p` on CT100). No API key.

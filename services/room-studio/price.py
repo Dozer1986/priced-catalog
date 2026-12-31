@@ -11,7 +11,8 @@ from decimal import Decimal, ROUND_CEILING, ROUND_HALF_UP
 from pathlib import Path
 from typing import Any, Iterable
 
-from schema import VALID_WORK_KINDS, selected
+from partslib import PARTS
+from schema import CLEARANCE_IN, FIT_TOL, VALID_WORK_KINDS, selected
 
 WORK_KINDS = tuple(sorted(VALID_WORK_KINDS))
 DEFAULT_KAMO_RATES = Path.home() / "claude-sync" / "home" / "bin" / "kamo-rates"
@@ -170,9 +171,17 @@ def _option_hours_dec(opt: dict[str, Any]) -> Decimal:
     return total
 
 
-def option_hours(opt: dict[str, Any]) -> float:
-    """Total hours for one option, including private lines."""
-    return float(_option_hours_dec(opt))
+def _option_days_dec(opt: dict[str, Any]) -> Decimal:
+    hours = _option_hours_dec(opt)
+    if hours <= 0:
+        return Decimal("0")
+    quarters = (hours / Decimal("2")).quantize(Decimal("1"), rounding=ROUND_HALF_UP)
+    return max(Decimal("1"), quarters) / Decimal("4")
+
+
+def option_days(opt: dict[str, Any]) -> float:
+    """Working days for one option (including private hours), rounded to nearest 0.25 (min 0.25 if > 0)."""
+    return float(_option_days_dec(opt))
 
 
 def option_walls(opt: dict[str, Any]) -> set[str]:
@@ -184,24 +193,131 @@ def option_walls(opt: dict[str, Any]) -> set[str]:
     return walls
 
 
-def untaped_wall_options(room: dict[str, Any], design: dict[str, Any]) -> set[str]:
-    """Option IDs whose parts or finish sit on a wall whose length is not ``taped``."""
+def _intervals_overlap(a0: float, a1: float, b0: float, b1: float) -> bool:
+    return min(a1, b1) - max(a0, b0) > -FIT_TOL
+
+
+def _opening_taped(op: dict[str, Any]) -> bool:
+    if op.get("source") == "taped":
+        return True
+    taped = set(op.get("taped") or ())
+    return all(
+        k in taped or (k == "z" and float(op.get("z", 0)) == 0.0)
+        for k in ("at", "width", "height", "z")
+    )
+
+
+def _opening_z_taped(op: dict[str, Any]) -> bool:
+    if op.get("source") == "taped":
+        return True
+    taped = set(op.get("taped") or ())
+    return ("height" in taped) and ("z" in taped or float(op.get("z", 0)) == 0.0)
+
+
+def _thing_taped(th: dict[str, Any]) -> bool:
+    if th.get("source") == "taped":
+        return True
+    taped = set(th.get("taped") or ())
+    return all(
+        k in taped
+        or (k in ("w", "d", "h") and "size" in taped)
+        or (k == "z" and float(th.get("z", 0)) == 0.0)
+        for k in ("at", "z", "w", "d", "h")
+    )
+
+
+def _thing_z_taped(th: dict[str, Any]) -> bool:
+    if th.get("source") == "taped":
+        return True
+    taped = set(th.get("taped") or ())
+    return ("h" in taped or "size" in taped) and ("z" in taped or float(th.get("z", 0)) == 0.0)
+
+
+def _option_needs_untaped(
+    opt: dict[str, Any],
+    untaped_walls: set[str],
+    ceiling_val: float,
+    ceiling_taped: bool,
+    openings_by_wall: dict[str, list[dict[str, Any]]],
+    things_by_wall: dict[str, list[dict[str, Any]]],
+) -> bool:
+    if option_walls(opt) & untaped_walls:
+        return True
+
+    fin = opt.get("finish")
+    if isinstance(fin, dict) and "wall" in fin:
+        wid = fin["wall"]
+        z0, z1 = float(fin["from"]), float(fin["to"])
+        if not ceiling_taped and z1 >= ceiling_val - CLEARANCE_IN:
+            return True
+        for op in openings_by_wall.get(wid, ()):
+            if not _opening_taped(op):
+                oz0 = float(op.get("z", 0))
+                oz1 = oz0 + float(op["height"])
+                if op.get("source") == "guessed" or not _opening_z_taped(op) or _intervals_overlap(z0, z1, oz0, oz1):
+                    return True
+        for th in things_by_wall.get(wid, ()):
+            if not _thing_taped(th):
+                tz0 = float(th.get("z", 0))
+                th_h = float((th.get("size") or PARTS[th["part"]].default_size)[2])
+                if th.get("source") == "guessed" or not _thing_z_taped(th) or _intervals_overlap(z0, z1, tz0, tz0 + th_h):
+                    return True
+
+    for p in opt.get("parts") or ():
+        if not isinstance(p, dict):
+            continue
+        wid = p["wall"]
+        spec = PARTS[p["part"]]
+        pw, _, ph = (float(x) for x in p.get("size", spec.default_size))
+        pu0, pu1 = float(p["at"]), float(p["at"]) + pw
+        pz1 = float(p["z"]) + ph
+        if not ceiling_taped and (spec.ceiling_mounted or pz1 >= ceiling_val - CLEARANCE_IN):
+            return True
+        for op in openings_by_wall.get(wid, ()):
+            if not _opening_taped(op):
+                ou0 = float(op["at"])
+                ou1 = ou0 + float(op["width"])
+                if op.get("source") == "guessed" or _intervals_overlap(pu0 - CLEARANCE_IN, pu1 + CLEARANCE_IN, ou0, ou1):
+                    return True
+        for th in things_by_wall.get(wid, ()):
+            if not _thing_taped(th):
+                tw = float((th.get("size") or PARTS[th["part"]].default_size)[0])
+                tu0 = float(th["at"])
+                tu1 = tu0 + tw
+                if th.get("source") == "guessed" or _intervals_overlap(pu0 - CLEARANCE_IN, pu1 + CLEARANCE_IN, tu0, tu1):
+                    return True
+
+    return False
+
+
+def untaped_options(room: dict[str, Any], design: dict[str, Any]) -> set[str]:
+    """Option IDs that depend on any room measurement whose source is not ``taped``."""
+    ceiling_obj = room.get("ceiling") or {}
+    ceiling_val = float(ceiling_obj.get("value") or 0)
+    ceiling_taped = ceiling_obj.get("source") == "taped"
     untaped_walls = {
         w["id"]
         for w in room.get("walls", [])
         if (w.get("length") or {}).get("source") != "taped"
     }
+    openings_by_wall: dict[str, list[dict[str, Any]]] = {}
+    for op in room.get("openings", []):
+        openings_by_wall.setdefault(op["wall"], []).append(op)
+    things_by_wall: dict[str, list[dict[str, Any]]] = {}
+    for th in room.get("things", []):
+        things_by_wall.setdefault(th["wall"], []).append(th)
+
     return {
         opt["id"]
         for opt in design.get("options", [])
-        if option_walls(opt) & untaped_walls
+        if _option_needs_untaped(opt, untaped_walls, ceiling_val, ceiling_taped, openings_by_wall, things_by_wall)
     }
 
 
 def is_final_price(room: dict[str, Any], design: dict[str, Any], ids: Iterable[str]) -> bool:
-    """True iff every chosen active option's walls have ``taped`` lengths in ``room``."""
+    """True iff every measurement that any chosen active option depends on is ``taped``."""
     active = selected(design, ids)
-    return not (active & untaped_wall_options(room, design))
+    return not (active & untaped_options(room, design))
 
 
 def quote(design: dict[str, Any], prices: dict[str, Any], ids: Iterable[str]) -> dict[str, Any]:
@@ -221,7 +337,7 @@ def quote(design: dict[str, Any], prices: dict[str, Any], ids: Iterable[str]) ->
         }
 
     items: list[dict[str, Any]] = []
-    total_hours = Decimal("0")
+    total_work_days = Decimal("0")
     max_dry = 0
     selected_ids: list[str] = []
 
@@ -230,7 +346,7 @@ def quote(design: dict[str, Any], prices: dict[str, Any], ids: Iterable[str]) ->
         if oid not in active:
             continue
         selected_ids.append(oid)
-        total_hours += _option_hours_dec(opt)
+        total_work_days += _option_days_dec(opt)
         max_dry = max(max_dry, int(opt.get("drying_days") or 0))
         items.append({
             "id": oid,
@@ -240,7 +356,7 @@ def quote(design: dict[str, Any], prices: dict[str, Any], ids: Iterable[str]) ->
             "drying_days": int(opt.get("drying_days") or 0),
         })
 
-    work_days = int((total_hours / Decimal("8")).to_integral_value(rounding=ROUND_CEILING))
+    work_days = int(total_work_days.to_integral_value(rounding=ROUND_CEILING))
     days = work_days + max_dry
     travel = round_half_up(Decimal(days) * Decimal(str(prices["drive"])))
     subtotal = sum(item["price"] for item in items)

@@ -74,11 +74,13 @@ def _check_html_forbidden(html_text: str, design: dict[str, Any], prices: dict[s
         if val not in valid_dollars:
             return False, f"Unexpected static dollar figure ${val} in HTML"
 
-    # Verify DATA.OPTIONS[id].price matches price.py
+    # Verify DATA.OPTIONS[id].price matches price.py and no hours-derived 'd' field is present
     for opt in design.get("options", []):
         oid = opt["id"]
         if oid not in data.get("OPTIONS", {}):
             return False, f"Missing option {oid!r} in DATA.OPTIONS"
+        if "d" in data["OPTIONS"][oid]:
+            return False, f"Hours-derived field 'd' found in DATA.OPTIONS[{oid!r}]"
     return True, "No forbidden fields, words, or private lines in index.html"
 
 

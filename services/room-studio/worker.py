@@ -800,19 +800,24 @@ def confirm_job(job_dir: Path, payload: Any) -> tuple[dict[str, Any], dict[str, 
         if status.get("state") != "waiting" or status.get("step") != "confirm":
             raise ConflictError("Job is not waiting for measurement confirmation.")
         room, changed = apply_confirm(job_dir, payload)
+        last_solve = next(
+            (h for h in reversed(status.get("history", [])) if isinstance(h, dict) and h.get("step") == "solve"),
+            None,
+        )
+        re_solve = changed or (last_solve is not None and last_solve.get("ok") is False)
         now = _utc_now()
         status.setdefault("history", []).append({
             "step": "confirm", "started": now, "ended": now, "ok": True,
-            "message": "Updated measurements; re-solving." if changed else "Measurements confirmed.",
+            "message": "Updated measurements; re-solving." if changed else ("Re-solving room." if re_solve else "Measurements confirmed."),
         })
         status.update(
             confirmed=True,
-            step="solve" if changed else "design",
+            step="solve" if re_solve else "design",
             state="queued",
-            message="Re-solving room with updated measurements." if changed else "Measurements confirmed; designing options.",
+            message="Re-solving room with updated measurements." if re_solve else "Measurements confirmed; designing options.",
         )
         save_status(job_dir, status)
-    return status, room, changed
+    return status, room, re_solve
 
 
 class WorkerQueue:
@@ -1048,7 +1053,7 @@ class RoomStudioHandler(http.server.BaseHTTPRequestHandler):
 
     def _skip_unread_body(self) -> None:
         """Bytes of a body no handler read would be taken for the start of the next request on this connection."""
-        if self._body_read:
+        if self._body_read or self.close_connection:
             return
         self._body_read = True
         cl = self.headers.get("Content-Length", "0")

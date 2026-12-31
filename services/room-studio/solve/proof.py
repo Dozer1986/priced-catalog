@@ -149,6 +149,9 @@ def render_proof(
 
     out_path = Path(out_dir)
     out_path.mkdir(parents=True, exist_ok=True)
+    for old_jpg in out_path.glob("*.jpg"):
+        if old_jpg.is_file():
+            old_jpg.unlink()
 
     lookup, dirs, normals, wid_idx, openings, things = _room_lookup_from_merged(room_dict)
     ceil_raw = room_dict["ceiling"]

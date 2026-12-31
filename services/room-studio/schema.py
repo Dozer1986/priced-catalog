@@ -16,7 +16,7 @@ VALID_WORK_KINDS = frozenset({"basic", "skilled", "specialty"})
 VALID_OPENING_KINDS = frozenset({"door", "window", "opening", "pass_through"})
 HEX_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
 CLEARANCE_IN = 10.0
-CLOSURE_TOL = 0.05
+MAX_CLOSURE_GAP_IN = 2.0  # real rooms are a little out of square; more than this is a typing error
 ANGLE_TOL = 0.5
 SIZE_TOL = 1e-3
 FIT_TOL = 0.5  # fitted numbers are this rough: a smaller overlap or overhang is no error
@@ -184,6 +184,29 @@ def dist_point_to_aabb(pt: tuple[float, float, float],
     return math.sqrt(dx * dx + dy * dy + dz * dz)
 
 
+def place_wall_corners(
+    lengths: Sequence[float],
+    dirs: Sequence[tuple[float, float]],
+) -> tuple[list[tuple[float, float]], float]:
+    """Compute 2D floor corners starting at (0, 0), spreading any closure gap across corners."""
+    n = len(lengths)
+    corners: list[tuple[float, float]] = [(0.0, 0.0)]
+    for i in range(1, n):
+        px, py = corners[i - 1]
+        lx = float(lengths[i - 1])
+        ux, uy = float(dirs[i - 1][0]), float(dirs[i - 1][1])
+        corners.append((px + lx * ux, py + lx * uy))
+    end_x = corners[-1][0] + float(lengths[-1]) * float(dirs[-1][0])
+    end_y = corners[-1][1] + float(lengths[-1]) * float(dirs[-1][1])
+    gap = math.hypot(end_x, end_y)
+    if gap > 1e-6 and n > 1:
+        corners = [
+            (cx - (i / n) * end_x, cy - (i / n) * end_y) if i > 0 else (0.0, 0.0)
+            for i, (cx, cy) in enumerate(corners)
+        ]
+    return corners, gap
+
+
 def compute_walls(walls_data: Any) -> tuple[list[WallGeom], list[str]]:
     """Convert room ``walls`` list into ``WallGeom`` objects and return (walls, errors)."""
     errors: list[str] = []
@@ -191,10 +214,13 @@ def compute_walls(walls_data: Any) -> tuple[list[WallGeom], list[str]]:
         return [], ["walls: must be a list of at least 3 walls"]
 
     seen_ids: set[str] = set()
-    x, y = 0.0, 0.0
     ang = 0.0
     turn_sum = 0.0
-    geoms: list[WallGeom] = []
+    wids: list[str] = []
+    names: list[str] = []
+    lengths: list[float] = []
+    turns: list[float] = []
+    dirs: list[tuple[float, float]] = []
 
     for i, w in enumerate(walls_data):
         prefix = f"walls[{i}]"
@@ -224,34 +250,52 @@ def compute_walls(walls_data: Any) -> tuple[list[WallGeom], list[str]]:
         if length is None:
             length = 1.0
 
-        ux, uy = math.cos(ang), math.sin(ang)
-        vx, vy = -uy, ux
-        nx, ny = x + length * ux, y + length * uy
-        geoms.append(
-            WallGeom(
-                index=i,
-                id=wid,
-                name=name,
-                length=float(length),
-                turn=float(turn),
-                start=(x, y),
-                end=(nx, ny),
-                u=(ux, uy),
-                v=(vx, vy),
-            )
-        )
-        x, y = nx, ny
+        wids.append(wid)
+        names.append(name)
+        lengths.append(float(length))
+        turns.append(float(turn))
+        dirs.append((math.cos(ang), math.sin(ang)))
         ang += math.radians(turn)
         turn_sum += float(turn)
 
     if errors:
-        return geoms, errors
+        return [], errors
 
-    gap = math.hypot(x, y)
-    if gap > CLOSURE_TOL:
-        errors.append(f"walls: polygon does not close (end gap is {gap:.3f}\" at ({x:.2f}, {y:.2f}))")
+    corners, gap = place_wall_corners(lengths, dirs)
+    if gap > MAX_CLOSURE_GAP_IN:
+        errors.append(
+            f"walls: polygon does not close (end gap is {gap:.3f}\", max {MAX_CLOSURE_GAP_IN:.1f}\")"
+        )
     if abs(turn_sum - 360.0) > ANGLE_TOL:
         errors.append(f"walls: turns sum to {turn_sum:.2f} deg, expected +360 deg counter-clockwise")
+
+    n = len(lengths)
+    geoms: list[WallGeom] = []
+    for i in range(n):
+        start = corners[i]
+        end = corners[(i + 1) % n]
+        dx, dy = end[0] - start[0], end[1] - start[1]
+        seg_len = math.hypot(dx, dy)
+        if seg_len <= 1e-6:
+            errors.append(f"walls[{i}]: zero-length wall after corner placement")
+            ux, uy = dirs[i]
+            seg_len = lengths[i]
+        else:
+            ux, uy = dx / seg_len, dy / seg_len
+        vx, vy = -uy, ux
+        geoms.append(
+            WallGeom(
+                index=i,
+                id=wids[i],
+                name=names[i],
+                length=seg_len,
+                turn=turns[i],
+                start=start,
+                end=end,
+                u=(ux, uy),
+                v=(vx, vy),
+            )
+        )
 
     poly = [g.start for g in geoms]
     area2 = sum(
@@ -261,7 +305,6 @@ def compute_walls(walls_data: Any) -> tuple[list[WallGeom], list[str]]:
     if area2 <= 0:
         errors.append("walls: polygon must wind counter-clockwise with positive area")
 
-    n = len(geoms)
     for i in range(n):
         for j in range(i + 2, n):
             if i == 0 and j == n - 1:
@@ -372,6 +415,21 @@ def _validate_part_placement(
 
     if "color" in item and (not isinstance(item["color"], str) or not HEX_RE.match(item["color"])):
         errors.append(f"{field}.color: must be a #rrggbb hex color")
+    if "doors" in item:
+        dv = item["doors"]
+        if not isinstance(dv, int) or isinstance(dv, bool) or dv not in (1, 2):
+            errors.append(f"{field}.doors: must be 1 or 2")
+    if "drawers" in item:
+        drv = item["drawers"]
+        if not isinstance(drv, int) or isinstance(drv, bool) or drv < 1:
+            errors.append(f"{field}.drawers: must be a positive integer")
+    for bk in ("brackets", "open", "back"):
+        if bk in item and not isinstance(item[bk], bool):
+            errors.append(f"{field}.{bk}: must be a boolean")
+    if "round" in item and (not _is_num(item["round"]) or item["round"] < 0):
+        errors.append(f"{field}.round: must be a non-negative number")
+    if "hand" in item and item["hand"] not in ("l", "r"):
+        errors.append(f"{field}.hand: must be 'l' or 'r'")
 
     if at < -FIT_TOL or at + w > wall.length + FIT_TOL:
         errors.append(
@@ -783,6 +841,10 @@ def validate_design(design: Any, room: dict[str, Any]) -> None:
             seen_opt_ids.add(oid)
         if not isinstance(opt.get("name"), str) or not opt["name"].strip():
             errors.append(f"{field}.name: must be a non-empty string")
+        if "text" in opt and opt["text"] is not None and not isinstance(opt["text"], str):
+            errors.append(f"{field}.text: must be a string")
+        if "group" in opt and opt["group"] is not None and not isinstance(opt["group"], str):
+            errors.append(f"{field}.group: must be a string")
 
     # Validate needs, near, remove, parts, finishes
     deps: dict[str, set[str]] = {}
@@ -866,6 +928,17 @@ def validate_design(design: Any, room: dict[str, Any]) -> None:
                     errors.append(f"{ffield}: 'from' and 'to' must satisfy 0 <= from < to <= {ceiling}")
                 if "color" in fin and (not isinstance(fin["color"], str) or not HEX_RE.match(fin["color"])):
                     errors.append(f"{ffield}.color: must be a #rrggbb hex color")
+                if "tile" in fin:
+                    tl = fin["tile"]
+                    if not isinstance(tl, (list, tuple)) or len(tl) != 2 or not all(_is_num(x) and x > 0 for x in tl):
+                        errors.append(f"{ffield}.tile: must be [width, height] of positive numbers")
+                for num_k in ("board", "panel"):
+                    if num_k in fin and (not _is_num(fin[num_k]) or fin[num_k] <= 0):
+                        errors.append(f"{ffield}.{num_k}: must be a positive number")
+                if "base_height" in fin and (not _is_num(fin["base_height"]) or fin["base_height"] < 0):
+                    errors.append(f"{ffield}.base_height: must be a non-negative number")
+                if "trim" in fin and not isinstance(fin["trim"], bool):
+                    errors.append(f"{ffield}.trim: must be a boolean")
 
         if "hours" in opt and opt["hours"] is not None:
             if not _is_num(opt["hours"]) or opt["hours"] < 0:
@@ -973,6 +1046,8 @@ def validate_design(design: Any, room: dict[str, Any]) -> None:
             errors.append(f"{vfield}.id: duplicate view id {vid!r}")
         if isinstance(vid, str):
             seen_view_ids.add(vid)
+        if not isinstance(vw.get("name"), str) or not vw["name"].strip():
+            errors.append(f"{vfield}.name: must be a non-empty string")
         eye = _check_eye_clearance(vw.get("eye"), f"{vfield}.eye", walls, poly, ceiling, solid_boxes, errors)
         la = vw.get("look_at")
         if not isinstance(la, (list, tuple)) or len(la) != 3 or not all(_is_num(x) for x in la):
@@ -1005,6 +1080,8 @@ def validate_design(design: Any, room: dict[str, Any]) -> None:
             errors.append(f"{sfield}.id: duplicate stop/view id {sid!r}")
         if isinstance(sid, str):
             seen_stop_ids.add(sid)
+        if not isinstance(st.get("name"), str) or not st["name"].strip():
+            errors.append(f"{sfield}.name: must be a non-empty string")
         _check_eye_clearance(st.get("eye"), f"{sfield}.eye", walls, poly, ceiling, solid_boxes, errors)
 
     if errors:

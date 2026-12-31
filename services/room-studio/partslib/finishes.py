@@ -4,17 +4,7 @@ from __future__ import annotations
 import math
 
 from partslib import register_finish
-
-
-def _wall_matrix(wall):
-    from mathutils import Matrix
-
-    return Matrix((
-        (wall.u[0], wall.v[0], 0.0, wall.start[0]),
-        (wall.u[1], wall.v[1], 0.0, wall.start[1]),
-        (0.0, 0.0, 1.0, 0.0),
-        (0.0, 0.0, 0.0, 1.0),
-    ))
+from partslib._helpers import wall_matrix
 
 
 @register_finish("paint")
@@ -31,7 +21,7 @@ def build_wall_paint(wall, openings, *, z_from: float, z_to: float, color: str =
     from ._geo import box, wall_grid_rects
 
     m = build_paint(color, f"rs_wall_paint_{wall.id}_{color}")
-    M = _wall_matrix(wall)
+    M = wall_matrix(wall)
     return [box(u0, u1, 0.0, 0.05, za, zb, m, 0.0, M, group)
             for u0, u1, za, zb in wall_grid_rects(wall.length, z_from, z_to, openings)]
 
@@ -84,7 +74,7 @@ def build_base(wall, openings, *, color: str = "#f0eee8", height: float = 3.25,
     from ._geo import box, hex_to_linear, mat
 
     m = mat("rs_base_trim", hex_to_linear(color), 0.35)
-    M = _wall_matrix(wall)
+    M = wall_matrix(wall)
     # Stop at openings whose bottom touches or intersects the baseboard zone
     cuts = sorted(
         (max(0.0, op[0] - casing_pad), min(wall.length, op[1] + casing_pad))
@@ -176,7 +166,7 @@ def build_tile(wall, openings, *, z_from: float, z_to: float,
     nt.links.new(b.outputs[0], bsdf.inputs["Normal"])
     nt.links.new(tr.outputs[0], bsdf.inputs["Roughness"])
 
-    M = _wall_matrix(wall)
+    M = wall_matrix(wall)
     objs = []
     for u0, u1, za, zb in wall_grid_rects(wall.length, z_from, z_to, openings):
         objs.append(box(u0, u1, 0.0, 0.4, za, zb, m, 0.0, M, group))
@@ -218,7 +208,7 @@ def build_shiplap(wall, openings, *, z_from: float, z_to: float, board: float = 
     nt.links.new(b.outputs[0], nodes["Principled BSDF"].inputs["Normal"])
     nt.links.new(tc.outputs[0], nodes["Principled BSDF"].inputs["Base Color"])
 
-    M = _wall_matrix(wall)
+    M = wall_matrix(wall)
     objs = []
     board_z0 = z_from + base_height if (trim and z_from < base_height) else z_from
     for u0, u1, za, zb in wall_grid_rects(wall.length, board_z0, z_to, openings):

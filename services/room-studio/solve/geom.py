@@ -8,6 +8,8 @@ from typing import Any
 
 import numpy as np
 
+from schema import place_wall_corners
+
 # Camera baseline orientation when yaw=0, pitch=0, roll=0:
 # +X_cam = right = (0, -1, 0), +Y_cam = down = (0, 0, -1), +Z_cam = forward = (1, 0, 0).
 _R0 = np.array(
@@ -202,17 +204,11 @@ def build_wall_closure(
 
 def wall_corners_2d(lengths: np.ndarray, dirs: np.ndarray) -> np.ndarray:
     """Compute 2D floor corner coordinates (N, 2), starting at (0, 0)."""
-    n = len(lengths)
-    corners = np.zeros((n, 2), dtype=float)
-    for i in range(1, n):
-        corners[i] = corners[i - 1] + lengths[i - 1] * dirs[i - 1]
-    # If slight closure mismatch from over-constrained taped walls, distribute smoothly
-    end_pt = corners[-1] + lengths[-1] * dirs[-1]
-    err = float(np.linalg.norm(end_pt))
-    if err > 1e-6 and n > 1:
-        for i in range(1, n):
-            corners[i] -= (i / n) * end_pt
-    return corners
+    corners, _ = place_wall_corners(
+        [float(x) for x in lengths],
+        [(float(d[0]), float(d[1])) for d in dirs],
+    )
+    return np.array(corners, dtype=float)
 
 
 def wall_point_3d(

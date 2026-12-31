@@ -14,6 +14,7 @@ import numpy as np
 from scipy.optimize import least_squares
 
 from partslib import PARTS
+from schema import MAX_CLOSURE_GAP_IN
 
 from .geom import (
     WallClosure,
@@ -41,7 +42,6 @@ STD_1PX_REFUSAL_IN = 6.0
 GUESS_STD_IN = 12.0  # openings and things lean this weakly on their value in the room file; one that no photo shows stays there
 MAX_MEDIAN_ERR_1500 = 25.0
 MIN_SCALE_IN = 12.0  # a shorter one, such as a plate's depth, is too small to scale a room by
-MAX_CLOSURE_GAP_IN = 2.0  # real rooms are a little out of square; more than this is a typing error
 
 
 class RefusalError(RuntimeError):

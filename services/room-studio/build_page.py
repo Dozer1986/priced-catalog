@@ -11,7 +11,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from price import load_prices, option_hours, option_price, quote, untaped_wall_options
+from price import load_prices, option_days, option_price, quote, untaped_options
 from schema import parse_expr, selected, split_removable, to_css, validate_design, validate_room
 
 HERE = Path(__file__).resolve().parent
@@ -269,7 +269,7 @@ def build_page(job_dir: Path) -> Path:
 
     # Per-option pricing & CSS custom properties
     opt_prices = {o["id"]: option_price(o, prices) for o in options}
-    opt_days = {o["id"]: option_hours(o) / 8.0 for o in options}
+    opt_days = {o["id"]: option_days(o) for o in options}
     opt_dry = {o["id"]: int(o.get("drying_days") or 0) for o in options}
 
     light_ids = list(boxes["LIGHTS"])
@@ -356,8 +356,8 @@ def build_page(job_dir: Path) -> Path:
         css_rules.append(f"body{any_sel} .travel-row{{display:flex}}")
         css_rules.append(f"body{any_sel} .min-row{{display:flex}}")
 
-    # First price vs Final price (if any active option touches an untaped wall)
-    untaped_opts = untaped_wall_options(room, design)
+    # First price vs Final price (if any active option depends on an untaped measurement)
+    untaped_opts = untaped_options(room, design)
     if untaped_opts:
         untaped_sel = f":is({','.join(effective_css(oid) for oid in sorted(untaped_opts))})"
         css_rules.append(
@@ -538,7 +538,6 @@ def build_page(job_dir: Path) -> Path:
             o["id"]: {
                 "name": o["name"],
                 "price": opt_prices[o["id"]],
-                "d": round(opt_days[o["id"]], 6),
                 "css": effective_css(o["id"]),
                 "needsCss": needs_css(o["id"]),
             }

@@ -4,20 +4,14 @@ from __future__ import annotations
 import math
 
 from partslib import register_part
-
-
-def _pal_and_frame(M_world):
-    from mathutils import Matrix
-    from ._geo import get_palette
-
-    return get_palette(), (M_world if M_world is not None else Matrix())
+from partslib._helpers import emissive_mat, pal_and_frame
 
 
 @register_part("laundry_sink", (24.0, 24.0, 34.0), (True, True, True))
 def build_laundry_sink(size, M=None, group=None, **_params):
     from ._geo import disc, tub, tube
 
-    pal, M = _pal_and_frame(M)
+    pal, M = pal_and_frame(M)
     W, D, H = size
     objs = []
     tub_z0 = max(14.0, H - 14.0)
@@ -66,7 +60,7 @@ def build_washer_top(size, M=None, group=None, **_params):
     from mathutils import Matrix
     from ._geo import box, disc, side
 
-    pal, M = _pal_and_frame(M)
+    pal, M = pal_and_frame(M)
     W, D, H = size
     b, f = 1.6, D
     deck = H - 3.6
@@ -96,7 +90,7 @@ def build_dryer(size, M=None, group=None, **_params):
     from mathutils import Matrix, Vector
     from ._geo import box, disc, side
 
-    pal, M = _pal_and_frame(M)
+    pal, M = pal_and_frame(M)
     W, D, H = size
     b, f = 1.6, D
     deck = H - 3.6
@@ -131,7 +125,7 @@ def build_outlet(size, M=None, group=None, **_params):
     from mathutils import Matrix
     from ._geo import box, prism
 
-    pal, M = _pal_and_frame(M)
+    pal, M = pal_and_frame(M)
     W, D, H = size
     cu, cz = W / 2.0, H / 2.0
     objs = [box(0.0, W, 0.0, D * 0.67, 0.0, H, pal["white"], 0.07, M, group)]
@@ -151,13 +145,10 @@ def build_outlet(size, M=None, group=None, **_params):
 @register_part("ceiling_dome", (13.2, 13.2, 2.2), (False, False, False), solid=False, light=True, ceiling_mounted=True)
 def build_ceiling_dome(size, x: float = 0.0, y: float = 0.0, ceiling: float = 96.0, group=None, **_params):
     import bpy
-    from ._geo import disc, link, mat
+    from ._geo import disc, link
 
-    pal, _ = _pal_and_frame(None)
-    dome_mat = mat("rs_lampdome", (0.9, 0.9, 0.9), 0.5)
-    dome_bsdf = dome_mat.node_tree.nodes["Principled BSDF"]
-    dome_bsdf.inputs["Emission Color"].default_value = (1.0, 0.86, 0.68, 1.0)
-    dome_bsdf.inputs["Emission Strength"].default_value = 6.0
+    pal, _ = pal_and_frame(None)
+    dome_mat = emissive_mat("rs_lampdome", (0.9, 0.9, 0.9), (1.0, 0.86, 0.68), strength=6.0, roughness=0.5, reuse=True)
 
     objs = [
         disc((x, y, ceiling - 1.1), 6.6, 1.1, pal["white"], "Z", 0.3, group=group),
@@ -190,7 +181,7 @@ def build_ceiling_dome(size, x: float = 0.0, y: float = 0.0, ceiling: float = 96
 def build_wall_cabinet(size, M=None, group=None, doors: int = 2, color: str | None = None, **_params):
     from ._geo import box, hex_to_linear, mat, shaker_door
 
-    pal, M = _pal_and_frame(M)
+    pal, M = pal_and_frame(M)
     W, D, H = size
     cab_mat = mat(f"rs_cab_{color}", hex_to_linear(color), 0.42) if color else pal["paint"]
     T = 0.75
@@ -210,7 +201,7 @@ def build_wall_cabinet(size, M=None, group=None, doors: int = 2, color: str | No
 def build_base_cabinet(size, M=None, group=None, doors: int = 2, color: str | None = None, **_params):
     from ._geo import box, hex_to_linear, mat, shaker_door
 
-    pal, M = _pal_and_frame(M)
+    pal, M = pal_and_frame(M)
     W, D, H = size
     cab_mat = mat(f"rs_basecab_{color}", hex_to_linear(color), 0.42) if color else pal["paint"]
     T = 0.75
@@ -236,7 +227,7 @@ def build_base_cabinet(size, M=None, group=None, doors: int = 2, color: str | No
 def build_shelf(size, M=None, group=None, brackets: bool = True, **_params):
     from ._geo import box, bracket
 
-    pal, M = _pal_and_frame(M)
+    pal, M = pal_and_frame(M)
     W, D, H = size
     objs = [box(0.0, W, 0.0, D, 0.0, H, pal["oak"], 0.08, M, group)]
     if brackets:
@@ -253,7 +244,7 @@ def build_counter(size, M=None, group=None, round: float = 0.0, brackets: bool =
     import numpy as np
     from ._geo import bracket, prism
 
-    pal, M = _pal_and_frame(M)
+    pal, M = pal_and_frame(M)
     W, D, H = size
     r = min(float(round or 0.0), W * 0.45, D - 0.5)
     # Round the exposed corner away from the nearest wall corner
@@ -287,7 +278,7 @@ def build_hamper(size, M=None, group=None, at: float = 0.0, **_params):
     from mathutils import Matrix
     from ._geo import box, disc, soft, words
 
-    pal, M = _pal_and_frame(M)
+    pal, M = pal_and_frame(M)
     W, D, H = size
     cu = W / 2.0
     bw = max(4.0, W - 0.6)
@@ -322,7 +313,7 @@ def build_led_strip(size, M=None, group=None, light_group=None, **_params):
     from mathutils import Matrix
     from ._geo import box, link
 
-    pal, M = _pal_and_frame(M)
+    pal, M = pal_and_frame(M)
     W, D, H = size
     objs = [box(0.0, W, 0.0, D, 0.0, H, pal["lite"], 0.02, M, group)]
 
@@ -344,7 +335,7 @@ def build_led_strip(size, M=None, group=None, light_group=None, **_params):
 def build_hanging_rod(size, M=None, group=None, **_params):
     from ._geo import disc, tube
 
-    pal, M = _pal_and_frame(M)
+    pal, M = pal_and_frame(M)
     W, D, H = size
     rv = max(4.0, D - 2.0)
     rz = H / 2.0

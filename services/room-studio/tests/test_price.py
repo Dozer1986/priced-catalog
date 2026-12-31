@@ -3,11 +3,13 @@ from __future__ import annotations
 
 import copy
 import json
+import re
 from pathlib import Path
 
 import pytest
 
-from price import option_price, parse_kamo_rates, quote
+from build_page import build_page
+from price import is_final_price, option_days, option_price, parse_kamo_rates, quote, untaped_options
 from schema import ValidationError, validate_design
 
 EXAMPLE_DIR = Path(__file__).resolve().parent.parent / "example"
@@ -161,3 +163,122 @@ def test_parse_kamo_rates_and_missing_number_fails_loudly():
     missing_drive = sample.replace("$180", "")
     with pytest.raises(ValueError):
         parse_kamo_rates(missing_drive, "beta")
+
+
+def test_option_days_quarter_rounding_and_no_hours_leak_in_page(tmp_path: Path):
+    room, design, prices = _example_data()
+
+    assert option_days({"hours": 0}) == 0.0
+    assert option_days({"hours": 0.5}) == 0.25
+    assert option_days({"hours": 1.5}) == 0.25
+    assert option_days({"hours": 3.0}) == 0.5
+    assert option_days({"hours": 5.0}) == 0.75
+    assert option_days({"hours": 7.0}) == 1.0
+    assert option_days({"hours": 1.3, "private": [{"name": "prep", "hours": 1.7}]}) == 0.5
+
+    # Option's own price still uses exact hours (1.5h * $80 + 90 * 1.22 = 229.8 -> 230)
+    assert option_price({"id": "x", "name": "X", "hours": 1.5, "materials": 90}, prices) == 230
+
+    # Quote sums quarter-rounded option days: five 1h options -> 5 * 0.25 = 1.25 -> 2 work days
+    d5 = {
+        "version": 1,
+        "title": "Five",
+        "options": [{"id": f"o{i}", "name": f"O{i}", "hours": 1, "materials": 0} for i in range(5)],
+    }
+    q5 = quote(d5, prices, [f"o{i}" for i in range(5)])
+    assert q5["work_days"] == 2
+    assert q5["days"] == 2
+    assert q5["travel"] == 200
+
+    # Build a self-contained HTML page with fractional hours (1.3 + 0.4 private = 1.7h -> 0.2125d, 3.1h -> 0.3875d)
+    # and assert no exact hours-derived number appears in DATA or CSS.
+    job_dir = tmp_path / "job"
+    (job_dir / "site" / "img" / "sink").mkdir(parents=True)
+    (job_dir / "site" / "img" / "counter").mkdir(parents=True)
+    (job_dir / "site" / "img" / "middle").mkdir(parents=True)
+    tiny_webp = b"RIFF\x1a\x00\x00\x00WEBPVP8 \x0e\x00\x00\x000\x00\x00\x9d\x01*\x01\x00\x01\x00\x00\x00"
+    for vid in ("sink", "counter", "middle"):
+        (job_dir / "site" / "img" / vid / "room.webp").write_bytes(tiny_webp)
+    boxes = {
+        "LIGHTS": [],
+        "KEEP": {},
+        "views": {
+            "sink": {"size": [100, 100], "layers": {"room": [0, 0, 100, 100]}, "stack": [["room", "over", []]]},
+            "counter": {"size": [100, 100], "layers": {"room": [0, 0, 100, 100]}, "stack": [["room", "over", []]]},
+            "middle": {"size": [100, 100], "layers": {"room": [0, 0, 100, 100]}, "stack": [["room", "over", []]]},
+        },
+    }
+    d_page = copy.deepcopy(design)
+    d_page["options"] = [
+        {"id": "opt_a", "name": "Opt A", "hours": 1.3, "materials": 100, "private": [{"name": "prep", "hours": 0.4}]},
+        {"id": "opt_b", "name": "Opt B", "hours": 3.1, "materials": 50},
+    ]
+    d_page["looks"] = [{"name": "Both", "options": ["opt_a", "opt_b"]}]
+    (job_dir / "room.json").write_text(json.dumps(room), encoding="utf-8")
+    (job_dir / "design.json").write_text(json.dumps(d_page), encoding="utf-8")
+    (job_dir / "prices.json").write_text(json.dumps(prices), encoding="utf-8")
+    (job_dir / "site" / "boxes.json").write_text(json.dumps(boxes), encoding="utf-8")
+
+    html_path = build_page(job_dir)
+    bare = re.sub(r"data:[\w/+-]+;base64,[A-Za-z0-9+/=]+", "", html_path.read_text(encoding="utf-8"))
+    for secret_num in ("1.3", "0.4", "1.7", "0.1625", "0.05", "0.2125", "3.1", "0.3875"):
+        assert not re.search(rf"(?<![0-9.]){re.escape(secret_num)}(?![0-9])", bare), (
+            f"Leaked exact hours-derived number {secret_num} in HTML"
+        )
+    assert "--d_opt_a:0.25" in bare
+    assert "--d_opt_b:0.5" in bare
+    m = re.search(r"const\s+DATA\s*=\s*(\{.*?\});", bare, re.S)
+    assert m is not None
+    data = json.loads(m.group(1))
+    assert "d" not in data["OPTIONS"]["opt_a"]
+    assert "d" not in data["OPTIONS"]["opt_b"]
+
+
+def test_is_final_price_checks_walls_ceiling_openings_and_things():
+    room, design, _ = _example_data()
+    # Example room has ceiling=taped, back=taped, sink/washer/dryer=fitted, outlet1=guessed
+    # Options on back depend on sink/washer/dryer -> NOT final yet
+    assert not is_final_price(room, design, ["upper"])
+    assert not is_final_price(room, design, ["tile"])
+    assert not is_final_price(room, design, ["shiplap"])
+    assert not is_final_price(room, design, ["cabinet"])
+
+    # Tape sink and washer (near upper at 2..26), keep distant dryer (at 60..89) fitted -> upper IS final!
+    r_taped = copy.deepcopy(room)
+    r_taped["things"][0]["source"] = "taped"  # sink
+    r_taped["things"][1]["source"] = "taped"  # washer
+    assert is_final_price(r_taped, design, ["upper"])
+    # tile and shiplap span full back wall behind fitted dryer -> still NOT final
+    assert not is_final_price(r_taped, design, ["tile"])
+    assert not is_final_price(r_taped, design, ["shiplap"])
+
+    # Tape dryer too -> tile and shiplap are final when ceiling is taped
+    r_taped["things"][2]["source"] = "taped"
+    assert is_final_price(r_taped, design, ["tile"])
+    assert is_final_price(r_taped, design, ["shiplap"])
+
+    # Untaped ceiling -> shiplap (to=96) is NOT final, while upper (z=54, h=30 -> 84) and tile (to=54) ARE final
+    r_no_ceil = copy.deepcopy(r_taped)
+    r_no_ceil["ceiling"]["source"] = "fitted"
+    assert not is_final_price(r_no_ceil, design, ["shiplap"])
+    assert is_final_price(r_no_ceil, design, ["upper"])
+    assert is_final_price(r_no_ceil, design, ["tile"])
+
+    # Opening on taped wall: window at right (at=30..60, z=44..80)
+    r_win = copy.deepcopy(r_taped)
+    r_win["walls"][1]["length"]["source"] = "taped"
+    d_win = copy.deepcopy(design)
+    d_win["options"] = [
+        {"id": "low_tile", "name": "Low tile", "finish": {"kind": "tile", "wall": "right", "from": 0, "to": 30}},
+        {"id": "high_shelf", "name": "Near win", "parts": [{"part": "shelf", "wall": "right", "at": 4, "z": 50, "size": [20, 10, 1.5]}]},
+        {"id": "far_shelf", "name": "Far win", "parts": [{"part": "shelf", "wall": "right", "at": 4, "z": 50, "size": [10, 10, 1.5]}]},
+    ]
+    d_win["looks"] = []
+    # window is fitted (z/height untaped) -> low_tile unclear, high_shelf within 10" -> both NOT final; far_shelf > 10" away -> final
+    assert untaped_options(r_win, d_win) == {"low_tile", "high_shelf"}
+    # Taping window z & height clarifies low_tile does not overlap 44..80, while high_shelf still needs window.at/width
+    r_win["openings"][1]["taped"] = ["z", "height"]
+    assert untaped_options(r_win, d_win) == {"high_shelf"}
+    # Taping entire window makes all three final
+    r_win["openings"][1]["source"] = "taped"
+    assert untaped_options(r_win, d_win) == set()

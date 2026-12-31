@@ -473,6 +473,11 @@ def test_partial_taped_merge_and_cli(tmp_path: Path) -> None:
     room_path = tmp_path / "seed_room.json"
     out_room = tmp_path / "room.json"
     proof_dir = tmp_path / "proof"
+    proof_dir.mkdir(parents=True, exist_ok=True)
+    stale_jpg = proof_dir / "deleted_photo.jpg"
+    stale_jpg.write_bytes(b"stale")
+    keep_txt = proof_dir / "keep.txt"
+    keep_txt.write_text("keep", encoding="utf-8")
     obs_path.write_text(json.dumps(obs_clean), encoding="utf-8")
     room_path.write_text(json.dumps(seed_room), encoding="utf-8")
 
@@ -480,6 +485,8 @@ def test_partial_taped_merge_and_cli(tmp_path: Path) -> None:
 
     rc = cli_main([str(obs_path), "--room", str(room_path), "--out-room", str(out_room), "--proof-dir", str(proof_dir)])
     assert rc == 0
+    assert not stale_jpg.exists()
+    assert keep_txt.is_file()
     merged = json.loads(out_room.read_text(encoding="utf-8"))
     assert merged["openings"][0]["width"] == 30.0
     assert "width" not in merged["openings"][0]["pm"]

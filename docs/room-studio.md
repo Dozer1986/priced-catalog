@@ -60,7 +60,7 @@ the look-around, `layers.compose()` and the page check all draw from it; with a 
 
 ## Walk-through
 `design.json` `stops`: places to stand, each a 360 picture; arrows lead from stop to stop. `walk`: a path for a person who walks through the
-room (Rocketbox figure, MIT). Views and stops must stay at least 10" from anything solid, checked before rendering.
+room (Rocketbox figure, MIT) — deliberately deferred to the next change after this one (`"walk": null` for now). Views and stops must stay at least 10" from anything solid, checked before rendering.
 
 ## Phases
 1. Engine: schema, scene, parts for laundry, render jobs, layers. Check: the example room renders and every layer lies where the full

@@ -232,3 +232,59 @@ def test_option_finish_is_one_a_wall_can_get():
     fin["kind"] = "paint"  # only a material: rendering would crash
     with pytest.raises(ValidationError, match="not a wall finish"):
         validate_design(design, room)
+
+
+def test_small_closure_gap_accepted_and_closed_and_large_rejected():
+    room, _ = _load_example()
+    # 0.2" difference between opposite walls passes and closes corners, keeping typed length in room.json
+    room_ok = copy.deepcopy(room)
+    room_ok["walls"][2]["length"]["value"] = 96.2
+    walls = validate_room(room_ok)
+    assert room_ok["walls"][2]["length"]["value"] == 96.2
+    for i in range(len(walls)):
+        nxt = walls[(i + 1) % len(walls)]
+        assert abs(walls[i].end[0] - nxt.start[0]) < 1e-9
+        assert abs(walls[i].end[1] - nxt.start[1]) < 1e-9
+    assert abs(walls[-1].end[0] - walls[0].start[0]) < 1e-9
+    assert abs(walls[-1].end[1] - walls[0].start[1]) < 1e-9
+
+    # 2.5" difference exceeds MAX_CLOSURE_GAP_IN = 2.0 and is rejected
+    room_bad = copy.deepcopy(room)
+    room_bad["walls"][2]["length"]["value"] = 98.5
+    with pytest.raises(ValidationError, match="close"):
+        validate_room(room_bad)
+
+
+def test_incomplete_design_and_room_validation():
+    room, design = _load_example()
+
+    bad_cases = [
+        ("finish.tile", lambda d: d["options"][4]["finish"].update({"tile": [-1, 2]})),
+        ("finish.board", lambda d: d["options"][5]["finish"].update({"board": 0})),
+        ("finish.trim", lambda d: d["options"][5]["finish"].update({"trim": "yes"})),
+        ("finish.base_height", lambda d: d["options"][5]["finish"].update({"base_height": -1})),
+        ("parts.doors", lambda d: d["options"][0]["parts"][0].update({"doors": 3})),
+        ("parts.round", lambda d: d["options"][2]["parts"][0].update({"round": -2})),
+        ("parts.brackets", lambda d: d["options"][2]["parts"][0].update({"brackets": "yes"})),
+        ("option.text", lambda d: d["options"][0].update({"text": 123})),
+        ("option.group", lambda d: d["options"][0].update({"group": ["a"]})),
+        ("views.name", lambda d: d["views"][0].update({"name": ""})),
+        ("stops.name", lambda d: d["stops"][0].update({"name": "  "})),
+    ]
+    for label, mutate in bad_cases:
+        d_bad = copy.deepcopy(design)
+        mutate(d_bad)
+        with pytest.raises(ValidationError):
+            validate_design(d_bad, room)
+
+    r_bad = copy.deepcopy(room)
+    r_bad["things"][0]["doors"] = "two"
+    with pytest.raises(ValidationError):
+        validate_room(r_bad)
+
+    d_panel = copy.deepcopy(design)
+    d_panel["options"][5]["finish"] = {
+        "kind": "wood_panel", "wall": "back", "from": 0, "to": 96, "panel": -4,
+    }
+    with pytest.raises(ValidationError):
+        validate_design(d_panel, room)

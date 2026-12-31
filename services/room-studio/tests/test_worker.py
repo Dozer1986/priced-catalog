@@ -430,6 +430,16 @@ def test_confirm_refusal_waits_again(env_setup):
         assert detail2["status"]["step"] == "confirm"
         assert "close" in detail2["status"]["message"].lower()
 
+        # Empty confirm after refusal must re-run solve (not skip to design), and return to waiting
+        c_empty, _, c_empty_body = _http(f"{base}/jobs/{job_id}/confirm", method="POST", json_body={})
+        assert c_empty == 200
+        assert json.loads(c_empty_body)["re_solve"] is True
+        detail2b = _wait_for_state(base, job_id, {"waiting", "failed"})
+        assert detail2b["status"]["state"] == "waiting"
+        assert detail2b["status"]["step"] == "confirm"
+        assert detail2b["status"]["history"][-1]["step"] == "solve"
+        assert detail2b["status"]["history"][-1]["ok"] is False
+
         # Fix typo -> 96 -> succeeds and proceeds to ready
         c2, _, _ = _http(f"{base}/jobs/{job_id}/confirm", method="POST", json_body={"numbers": {"wall.front": 96.0}})
         assert c2 == 200
@@ -595,14 +605,15 @@ def test_auth_cors_path_tricks_and_upload_validation(env_setup):
         for auth in (None, OTHER_AUTH, BAD_AUTH):
             assert _http(f"{base}/jobs", auth=auth)[0] == 401
             assert _http(f"{base}/jobs", method="POST", auth=auth, raw_body=b"not-json")[0] == 401
-            # Even with huge Content-Length, 401 comes first before reading body
-            sock = socket.create_connection(("127.0.0.1", srv.server_address[1]), timeout=5)
-            sock.sendall(
-                b"PUT /jobs/abc/photos/1 HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 999999999\r\n\r\n"
-            )
-            resp = sock.recv(4096)
-            sock.close()
-            assert b"401" in resp.splitlines()[0]
+            # Even with huge Content-Length or small unread Content-Length, 401 comes first without reading body
+            for cl_len in (999999999, 1024):
+                sock = socket.create_connection(("127.0.0.1", srv.server_address[1]), timeout=2)
+                sock.sendall(
+                    f"PUT /jobs/abc/photos/1 HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: {cl_len}\r\n\r\n".encode("ascii")
+                )
+                resp = sock.recv(4096)
+                sock.close()
+                assert b"401" in resp.splitlines()[0]
 
         # Unknown job -> 404
         assert _http(f"{base}/jobs/no-such-job")[0] == 404

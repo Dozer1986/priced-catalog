@@ -852,8 +852,12 @@ def validate_design(design: Any, room: dict[str, Any]) -> None:
                 errors.append(f"{ffield}: must be an object")
             else:
                 kind = fin.get("kind")
-                if not isinstance(kind, str) or kind not in FINISHES:
-                    errors.append(f"{ffield}.kind: unknown finish {kind!r}")
+                params = FINISHES[kind].option_params if isinstance(kind, str) and kind in FINISHES else None
+                if params is None:
+                    ok = sorted(n for n, f in FINISHES.items() if f.option_params is not None)
+                    errors.append(f"{ffield}.kind: {kind!r} is not a wall finish for an option; use one of {ok}")
+                elif extra := set(fin) - params - {"kind", "wall", "from", "to"}:
+                    errors.append(f"{ffield}: {kind} does not know {sorted(extra)}, only {sorted(params)}")
                 wid = fin.get("wall")
                 if not isinstance(wid, str) or wid not in walls_by_id:
                     errors.append(f"{ffield}.wall: unknown wall {wid!r}")

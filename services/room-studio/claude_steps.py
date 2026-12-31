@@ -58,8 +58,10 @@ def format_parts_list() -> str:
 
     lines.append("")
     lines.append("### Available Finishes (registry)")
-    for name in sorted(FINISHES):
-        lines.append(f"- {name}")
+    for name, spec in sorted(FINISHES.items()):
+        params = spec.option_params
+        lines.append(f"- {name}: " + ("the room's own surfaces only" if params is None else
+                                      f"wall finish for an option, params={', '.join(sorted(params))}"))
     return "\n".join(lines)
 
 

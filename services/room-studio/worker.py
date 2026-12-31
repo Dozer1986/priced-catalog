@@ -120,8 +120,11 @@ def _reject_json_constant(val: str) -> Any:
 def _plain_sentence(raw: str, fallback: str) -> str:
     lines = [ln.strip() for ln in raw.splitlines() if ln.strip()]
     fail_lines = [ln for ln in lines if ln.startswith(("FAIL ", "[FAIL]"))]
+    errors = re.findall(r"^(?:\w+\.)*\w*(?:Error|Exception): .+", raw, re.M)
     if fail_lines:
         chosen = "; ".join(fail_lines)
+    elif errors:  # the last line of a traceback, wherever other output stands
+        chosen = errors[-1]
     else:
         # Prefer the final exception line if Python printed a traceback
         chosen = ""

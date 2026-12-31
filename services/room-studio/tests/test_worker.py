@@ -957,6 +957,11 @@ def test_broken_job_folder_skipped_and_printed(env_setup, capsys: pytest.Capture
         srv.server_close()
 
 
+def test_plain_sentence_names_the_error_not_the_other_output():
+    raw = "Traceback (most recent call last):\n  File \"render.py\"\nTypeError: no such color\nPlanned 180 jobs"
+    assert worker._plain_sentence(raw, "x") == "TypeError: no such color."
+
+
 def test_job_detail_while_a_step_still_writes(env_setup):
     _, jobs_dir, _ = env_setup
     _, job = _make_bare_job(jobs_dir, "half-written")

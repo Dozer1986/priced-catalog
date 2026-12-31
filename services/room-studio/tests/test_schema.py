@@ -217,3 +217,18 @@ def test_free_standing_thing():
         with pytest.raises(ValidationError) as exc:
             validate_design(design, room)
         assert any(re.search(word, e) for e in exc.value.errors), bad
+
+
+def test_option_finish_is_one_a_wall_can_get():
+    room, design = _load_example()
+    fin = next(o["finish"] for o in design["options"] if o.get("finish"))
+    fin.clear()
+    fin.update({"kind": "wall_paint", "wall": room["walls"][0]["id"], "from": 4, "to": 90, "color": "#94a28d"})
+    validate_design(design, room)
+    fin["board"] = 6
+    with pytest.raises(ValidationError, match="does not know"):
+        validate_design(design, room)
+    del fin["board"]
+    fin["kind"] = "paint"  # only a material: rendering would crash
+    with pytest.raises(ValidationError, match="not a wall finish"):
+        validate_design(design, room)

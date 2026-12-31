@@ -24,6 +24,18 @@ def build_paint(color: str = "#cdbfa6", name: str = "paint"):
     return bumpy(mat(name, hex_to_linear(color), 0.85), 1.1, 0.02, 0.35)
 
 
+@register_finish("wall_paint")
+def build_wall_paint(wall, openings, *, z_from: float, z_to: float, color: str = "#cdbfa6",
+                     group: list | None = None):
+    """A wall in a new color, for an option (`paint` is the material of the room as it is)."""
+    from ._geo import box, wall_grid_rects
+
+    m = build_paint(color, f"rs_wall_paint_{wall.id}_{color}")
+    M = _wall_matrix(wall)
+    return [box(u0, u1, 0.0, 0.05, za, zb, m, 0.0, M, group)
+            for u0, u1, za, zb in wall_grid_rects(wall.length, z_from, z_to, openings)]
+
+
 @register_finish("plank")
 def build_plank(color: str = "#8a6b4d", name: str = "plank"):
     import numpy as np

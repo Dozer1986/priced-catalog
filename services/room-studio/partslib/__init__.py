@@ -7,6 +7,7 @@ at import time so validation, job planning, and tests run without Blender.
 from __future__ import annotations
 
 import importlib
+import inspect
 import pkgutil
 from dataclasses import dataclass, field
 from typing import Any, Callable
@@ -29,6 +30,12 @@ class PartSpec:
 class FinishSpec:
     name: str
     build: Callable[..., list[Any]]
+
+    @property
+    def option_params(self) -> set[str] | None:
+        """What an option may set besides wall, from and to; None for a finish of the room's own surfaces."""
+        names = set(inspect.signature(self.build).parameters)
+        return names - {"wall", "openings", "z_from", "z_to", "group"} if "z_from" in names else None
 
 
 PARTS: dict[str, PartSpec] = {}

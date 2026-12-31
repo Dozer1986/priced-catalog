@@ -19,7 +19,7 @@ You are designing remodel options for a room whose measured geometry (`room.json
     `{"part": "<part_name>", "wall": "<wall_id>", "at": <in>, "z": <in>, "off": <in, optional>, "size": [W, D, H], ...extra_params}`.
     - Non-resizable axes MUST match `default_size`.
     - Solid parts must stay inside the room, fit on the wall and under the ceiling, not overlap openings (when `off < 10"`), and not overlap non-removed `room.things` or other compatible options' parts.
-  - Optional `"finish"`: `{"kind": "<finish_name>", "wall": "<wall_id>", "from": <z0>, "to": <z1>, "color": "#rrggbb", ...}` (e.g., `tile` accepts `"tile": [w, h]`; `shiplap` accepts `"board": <in>, "trim": true|false`).
+  - Optional `"finish"`: `{"kind": "<finish_name>", "wall": "<wall_id>", "from": <z0>, "to": <z1>, "color": "#rrggbb", ...}` (only finishes listed below as "wall finish for an option", with only their params; `tile` accepts `"tile": [w, h]`; `shiplap` accepts `"board": <in>, "trim": true|false`).
   - `"hours"`: non-negative number (labor hours).
   - `"materials"`: non-negative number (material cost in dollars).
   - `"work"`: `"basic"`, `"skilled"`, or `"specialty"`.

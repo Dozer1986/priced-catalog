@@ -61,7 +61,8 @@ the look-around, `layers.compose()` and the page check all draw from it; with a 
 
 ## Walk-through
 `design.json` `stops`: places to stand, each a 360 picture; arrows lead from stop to stop. `walk`: a path for a person who walks through the
-room (Rocketbox figure, MIT) — deliberately deferred to the next change after this one (`"walk": null` for now). Views and stops must stay at least 10" from anything solid, checked before rendering.
+room (Rocketbox figure, MIT; its files stay outside git, in `ROOM_STUDIO_AVATAR`), or `null`. It renders in its own run after
+everything else: if that fails, the page only lacks the button. Views and stops must stay at least 10" from anything solid, checked before rendering.
 
 ## Phases
 1. Engine: schema, scene, parts for laundry, render jobs, layers. Check: the example room renders and every layer lies where the full

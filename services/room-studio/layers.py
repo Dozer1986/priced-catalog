@@ -197,20 +197,18 @@ def _save_webp(path: Path, rgb: np.ndarray, alpha: np.ndarray | None, quality: i
         )
 
 
-def _white_ratio(reader: _ViewReader, fin_ids: list[str]) -> np.ndarray | float:
-    """Brightness ratio of light finishes vs bare wall so LED glow fits any finish."""
-    if not fin_ids:
+def _finish_tint(reader: _ViewReader, fid: str) -> np.ndarray | float:
+    """How much light the finish gives back against the bare wall, per color."""
+    m = reader.mask(f"fin_{fid}")
+    if (m > 0.99).sum() < 20:
         return 1.0
-    room_l = np.maximum(reader.raw("room", "L"), 1e-4)
-    ratio = np.ones_like(room_l)
-    for fid in fin_ids:
-        m = reader.mask(f"fin_{fid}")
-        if (m > 0.99).sum() < 20:
-            continue
-        q = reader.raw(f"fin_{fid}", "L") / room_l
-        c = np.median(q[m > 0.99], axis=0)
-        ratio = np.where((m > 0.5)[..., None], 1.0 + (c - 1.0) * m[..., None], ratio)
-    return ratio
+    q = reader.raw(f"fin_{fid}", "L") / np.maximum(reader.raw("room", "L"), 1e-4)
+    return 1.0 + (np.median(q[m > 0.99], axis=0) - 1.0) * m[..., None]
+
+
+def _glow(lit: np.ndarray, unlit: np.ndarray) -> np.ndarray:
+    """The layer that turns ``unlit`` into ``lit`` with a screen blend."""
+    return np.clip(1.0 - (258.0 - show(lit)) / np.maximum(258.0 - show(unlit), 1e-3), 0.0, 1.0) * 255.0
 
 
 def build_layers(job_dir: Path, view_filter: set[str] | None = None) -> dict[str, Any]:
@@ -257,6 +255,7 @@ def build_layers(job_dir: Path, view_filter: set[str] | None = None) -> dict[str
             layers_meta["room-lit"] = [0, 0, w, h]
 
         # Finishes (and dimmed -lit finish; capture indirect bounce/reflections on room fixtures)
+        fin_alpha: dict[str, np.ndarray] = {}
         for fid in plan.fins:
             m = reader.mask(f"fin_{fid}")
             fin_lin = reader.raw(f"fin_{fid}", "L")
@@ -265,7 +264,7 @@ def build_layers(job_dir: Path, view_filter: set[str] | None = None) -> dict[str
             for other in plan.fins:  # its bounce must not paint the bare wall over another finish
                 if other != fid and can_be_together(plan.design, fid, other):
                     bounce = bounce * (1.0 - reader.mask(f"fin_{other}"))
-            m_eff = np.maximum(m, bounce)
+            m_eff = fin_alpha[fid] = np.maximum(m, bounce)
             b = bbox(m_eff)
             if b[2] - b[0] >= 4 and m_eff.sum() >= 30:
                 x0, y0, x1, y1 = b
@@ -275,22 +274,21 @@ def build_layers(job_dir: Path, view_filter: set[str] | None = None) -> dict[str
                     _save_webp(out_dir / f"fin_{fid}-lit.webp", show(fin_lin * DIM)[y0:y1, x0:x1], m_eff[y0:y1, x0:x1], q)
                     layers_meta[f"fin_{fid}-lit"] = list(b)
 
-        # LED Glow layers
-        wr = _white_ratio(reader, plan.fins)
+        # Light strips: a glow for the bare room, and one for each finish, which covers the first one
         for lid in plan.lights:
             a_lin = reader.raw(plan.base_name(plan.near(lid)), "L") * DIM
             b_lin = a_lin + reader.raw(f"U_{lid}", "U")
-            d1 = 1.0 - (258.0 - show(b_lin)) / np.maximum(258.0 - show(a_lin), 1e-3)
-            if isinstance(wr, np.ndarray):
-                d2 = 1.0 - (258.0 - show(b_lin * wr)) / np.maximum(258.0 - show(a_lin * wr), 1e-3)
-                glow = np.clip((d1 + d2) * 0.5, 0.0, 1.0) * 255.0
-            else:
-                glow = np.clip(d1, 0.0, 1.0) * 255.0
-            b = bbox(glow.max(-1), 4.0)
-            if b[2] - b[0] >= 4:
-                x0, y0, x1, y1 = b
-                _save_webp(out_dir / f"U_{lid}.webp", glow[y0:y1, x0:x1], None, q)
-                layers_meta[f"U_{lid}"] = list(b)
+            glows = {f"U_{lid}": _glow(b_lin, a_lin)}
+            for fid in plan.fins:
+                if f"fin_{fid}" in layers_meta and can_be_together(plan.design, fid, lid):
+                    tint = _finish_tint(reader, fid)
+                    glows[f"U_{lid}_on_{fid}"] = _glow(b_lin * tint, a_lin * tint) * fin_alpha[fid][..., None]
+            for name, glow in glows.items():
+                b = bbox(glow.max(-1), 4.0)
+                if b[2] - b[0] >= 4:
+                    x0, y0, x1, y1 = b
+                    _save_webp(out_dir / f"{name}.webp", glow[y0:y1, x0:x1], None, q)
+                    layers_meta[name] = list(b)
 
         # Part options: extract color + shadow alpha (unlit and lit)
         masks: dict[str, np.ndarray] = {}
@@ -397,27 +395,25 @@ def compose(view: str, ids: Iterable[str], job_dir: Path | str = ".") -> np.ndar
     if lit and room_lname == "room":
         im *= dark
 
-    # 1. Wall / floor finishes
-    for fid in boxes.get("FIN", []):
-        base_key = f"fin_{fid}"
-        key = f"{base_key}-lit" if (lit and f"{base_key}-lit" in layers_meta) else base_key
+    def add_glow(suffix: str) -> None:
+        for lid in sorted(on & light_ids):
+            key = f"U_{lid}{suffix}"
+            if key in layers_meta:
+                x0, y0, x1, y1 = layers_meta[key]
+                g, _ = _load_webp(img_dir / f"{key}.webp")
+                im[y0:y1, x0:x1] = 255.0 - (255.0 - im[y0:y1, x0:x1]) * (1.0 - g / 255.0)
+
+    # 1. Light strips on the bare room, then each finish with the light on it
+    add_glow("")
+    for fid in boxes["FIN"]:
+        key = f"fin_{fid}-lit" if lit else f"fin_{fid}"
         if fid in on and key in layers_meta:
             x0, y0, x1, y1 = layers_meta[key]
             c, a = _load_webp(img_dir / f"{key}.webp")
-            if lit and key == base_key:
-                c = c * dark
             im[y0:y1, x0:x1] = im[y0:y1, x0:x1] * (1.0 - a) + c * a
+            add_glow(f"_on_{fid}")
 
-    # 2. LED strip screen blend
-    if lit:
-        for lid in sorted(on & light_ids):
-            ukey = f"U_{lid}"
-            if ukey in layers_meta:
-                x0, y0, x1, y1 = layers_meta[ukey]
-                g, _ = _load_webp(img_dir / f"{ukey}.webp")
-                im[y0:y1, x0:x1] = 255.0 - (255.0 - im[y0:y1, x0:x1]) * (1.0 - g / 255.0)
-
-    # 3. Objects & front-part layers in paint order
+    # 2. Objects & front-part layers in paint order
     front_map = boxes.get("FRONT", {})
     for key in boxes["ORDER"][view]:
         if key in front_map:

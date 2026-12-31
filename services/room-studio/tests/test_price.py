@@ -227,9 +227,9 @@ def test_option_days_quarter_rounding_and_no_hours_leak_in_page(tmp_path: Path):
         )
     assert "--d_opt_a:0.25" in bare
     assert "--d_opt_b:0.5" in bare
-    m = re.search(r"const\s+DATA\s*=\s*(\{.*?\});", bare, re.S)
+    m = re.search(r"const\s+DATA\s*=\s*", bare)
     assert m is not None
-    data = json.loads(m.group(1))
+    data, _ = json.JSONDecoder().raw_decode(bare, m.end())
     assert "d" not in data["OPTIONS"]["opt_a"]
     assert "d" not in data["OPTIONS"]["opt_b"]
 
@@ -284,21 +284,25 @@ def test_is_final_price_checks_walls_ceiling_openings_and_things():
     assert is_final_price(r_all_taped, d_free, ["freestanding"])
     assert not is_final_price(r_opp_door, d_free, ["freestanding"])
 
-    # 5. Free-standing thing (off > 0) requires source == "taped" (even if all other fields are in taped)
+    # 5. Free-standing thing (off > 0) requires "off" in taped or source == "taped"
     r_free_thing = copy.deepcopy(r_all_taped)
     r_free_thing["things"].append(
         {"id": "stool1", "part": "stool_back", "wall": "front", "at": 10, "off": 24, "z": 0, "size": [17, 18, 41], "source": "fitted", "taped": ["at", "w", "d", "h"]}
     )
     assert not is_final_price(r_free_thing, d_free, ["freestanding"])
+    r_free_thing["things"][-1]["taped"].append("off")
+    assert is_final_price(r_free_thing, d_free, ["freestanding"])
+    r_free_thing["things"][-1]["taped"] = []
     r_free_thing["things"][-1]["source"] = "taped"
     assert is_final_price(r_free_thing, d_free, ["freestanding"])
 
 
 def test_build_page_escapes_script_tag_in_title(tmp_path: Path):
     from html.parser import HTMLParser
+    from check_page import _check_html_forbidden
 
     room, design, prices = _example_data()
-    evil_title = 'Laundry </script><script>alert(1)</script>'
+    evil_title = 'Laundry }; </script><script>alert(1)</script>'
     d_evil = copy.deepcopy(design)
     d_evil["title"] = evil_title
 
@@ -349,7 +353,10 @@ def test_build_page_escapes_script_tag_in_title(tmp_path: Path):
     parser = _ScriptCollector()
     parser.feed(raw_html)
     assert len(parser.scripts) == 1
-    m = re.match(r"\s*const\s+DATA\s*=\s*(\{.*?\});", parser.scripts[0], re.S)
+    m = re.search(r"const\s+DATA\s*=\s*", parser.scripts[0])
     assert m is not None
-    data = json.loads(m.group(1))
+    data, _ = json.JSONDecoder().raw_decode(parser.scripts[0], m.end())
     assert data["TITLE"] == evil_title
+
+    ok, detail = _check_html_forbidden(raw_html, d_evil, prices)
+    assert ok, detail

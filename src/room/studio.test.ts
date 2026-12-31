@@ -157,6 +157,36 @@ describe('confirm number extraction, ordering, and payload', () => {
     expect(Object.keys(result.errors)).toEqual(['ceiling', 'wall.right']);
     expect(result.numbers).toEqual({});
   });
+
+  it('shows from the wall (off) only when off > 0 and allows 0 or more', () => {
+    const roomWithIsland: StudioRoomJson = {
+      ...sampleRoom,
+      things: [
+        ...sampleRoom.things!,
+        {
+          id: 'island',
+          part: 'island',
+          wall: 'back',
+          at: 30,
+          z: 0,
+          off: 36,
+          size: [48, 24, 36],
+          source: 'fitted',
+        },
+      ],
+    };
+    const items = extractConfirmNumbers(roomWithIsland);
+    expect(items.find((i) => i.key === 'thing.sink.off')).toBeUndefined();
+    const offItem = items.find((i) => i.key === 'thing.island.off');
+    expect(offItem).toMatchObject({ label: 'island (island) — from the wall', value: 36, source: 'fitted', allowZero: true });
+
+    const ok = buildConfirmPayload(items, { 'thing.island.off': '0' });
+    expect(ok.errors).toEqual({});
+    expect(ok.numbers['thing.island.off']).toBe(0);
+
+    const bad = buildConfirmPayload(items, { 'thing.island.off': '-2' });
+    expect(bad.errors['thing.island.off']).toBeDefined();
+  });
 });
 
 describe('buildDesignUpdate', () => {

@@ -95,11 +95,21 @@ def test_get_palette_caches_within_scene_and_rebuilds_on_new_scene(monkeypatch: 
             return types.SimpleNamespace(new=lambda *a: None)
 
     class FakeMaterial:
-        def __init__(self, name: str):
+        def __init__(self, name: str, token: object | None = None):
             self._name = name
+            self._token = token or object()
             self.freed = False
             self.use_nodes = False
             self.node_tree = FakeNodeTree()
+
+        def __eq__(self, other):
+            return isinstance(other, FakeMaterial) and self._token is other._token
+
+        def wrapper(self):
+            w = FakeMaterial(self._name, self._token)
+            w.freed = self.freed
+            w.node_tree = self.node_tree
+            return w
 
         @property
         def name(self):
@@ -112,7 +122,11 @@ def test_get_palette_caches_within_scene_and_rebuilds_on_new_scene(monkeypatch: 
             created_mats.append(name)
             m = FakeMaterial(name)
             self[name] = m
-            return m
+            return m.wrapper()
+
+        def get(self, name: str, default=None):
+            m = super().get(name)
+            return m.wrapper() if m is not None else default
 
     class FakeImage:
         def __init__(self, name):
@@ -142,6 +156,9 @@ def test_get_palette_caches_within_scene_and_rebuilds_on_new_scene(monkeypatch: 
     import partslib._geo as geo
 
     p1 = geo.get_palette()
+    # Collection lookup returns a distinct wrapper object (`is` is False, `==` is True)
+    assert fake_bpy.data.materials.get("rs_blue") is not p1["blue"]
+    assert fake_bpy.data.materials.get("rs_blue") == p1["blue"]
     p2 = geo.get_palette()
     assert p1 is p2
     assert created_mats.count("rs_blue") == 1
@@ -153,4 +170,4 @@ def test_get_palette_caches_within_scene_and_rebuilds_on_new_scene(monkeypatch: 
     p3 = geo.get_palette()
     assert p3 is not p1
     assert created_mats.count("rs_blue") == 2
-    assert fake_bpy.data.materials.get("rs_blue") is p3["blue"]
+    assert fake_bpy.data.materials.get("rs_blue") == p3["blue"]

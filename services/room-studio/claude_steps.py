@@ -17,7 +17,13 @@ from typing import Any
 from PIL import Image, ImageOps
 
 from partslib import FINISHES, PARTS
-from schema import VALID_WORK_KINDS, ValidationError as SchemaValidationError, validate_design, validate_room
+from schema import (
+    VALID_WORK_KINDS,
+    ValidationError as SchemaValidationError,
+    fill_room_defaults,
+    validate_design,
+    validate_room,
+)
 from solve.observations import ValidationError as ObsValidationError, validate_observations
 
 ENGINE_DIR = Path(__file__).resolve().parent
@@ -244,6 +250,7 @@ def _validate_observe_payload(
     if not isinstance(seed_room, dict):
         raise ValueError("Top-level 'room' must be a JSON object.")
     validate_room(seed_room)
+    fill_room_defaults(seed_room)
     if not _has_taped_scale(seed_room):
         raise ValueError(
             "Seed room must mark at least one taped measurement >= 12 inches with source='taped'."

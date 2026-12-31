@@ -12,7 +12,6 @@ from pathlib import Path
 from typing import Any
 
 from PIL import Image
-from playwright.sync_api import sync_playwright
 
 from build_page import LOGO_SVG, font_css
 from layers import compose
@@ -287,6 +286,8 @@ table.scope tr.total-row td {{
 
     out_pdf = job_dir / "doc" / "proposal.pdf"
     out_pdf.parent.mkdir(parents=True, exist_ok=True)
+    from playwright.sync_api import sync_playwright
+
     with sync_playwright() as pw:
         exe = chromium_exe()
         browser = pw.chromium.launch(executable_path=exe) if exe else pw.chromium.launch()

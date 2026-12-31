@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import json
 import math
 from pathlib import Path
@@ -9,6 +10,8 @@ from typing import Any
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont, ImageOps
+
+from schema import fill_room_defaults
 
 from .geom import (
     camera_rotation_matrix,
@@ -146,7 +149,8 @@ def render_proof(
     if isinstance(room, (str, Path)):
         room_dict = json.loads(Path(room).read_text(encoding="utf-8"))
     else:
-        room_dict = room
+        room_dict = copy.deepcopy(room)
+    fill_room_defaults(room_dict)
 
     out_path = Path(out_dir)
     out_path.mkdir(parents=True, exist_ok=True)

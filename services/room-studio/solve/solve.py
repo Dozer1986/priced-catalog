@@ -14,7 +14,7 @@ import numpy as np
 from scipy.optimize import least_squares
 
 from partslib import PARTS
-from schema import MAX_CLOSURE_GAP_IN
+from schema import MAX_CLOSURE_GAP_IN, fill_room_defaults
 
 from .geom import (
     WallClosure,
@@ -126,6 +126,7 @@ def _parse_room_spec(room: dict[str, Any], obs: dict[str, Any]) -> dict[str, Any
                 "part": t.get("part", ""),
                 "wall": t["wall"],
                 "off": float(t.get("off", 0.0)),
+                "off_taped": all_taped or "off" in taped_fields or float(t.get("off", 0) or 0) == 0.0,
                 "fields": fields,
             }
         )
@@ -724,6 +725,7 @@ def solve_room(
         room_dict = json.loads(Path(room).read_text(encoding="utf-8"))
     else:
         room_dict = copy.deepcopy(room)
+    fill_room_defaults(room_dict)
 
     obs = validate_observations(raw_obs, room=room_dict, base_dir=base_dir)
     spec = _parse_room_spec(room_dict, obs)
@@ -1168,7 +1170,7 @@ def solve_room(
                     float(th["fields"][sk][1]) if th["fields"][sk][0] else round(tv["size"][idx_s], 2)
                     for idx_s, sk in enumerate(("w", "d", "h"))
                 ],
-                "source": "fitted" if pm_th else "guessed" if guessed else "taped",
+                "source": "fitted" if pm_th else "guessed" if guessed else ("taped" if th["off_taped"] else "fitted"),
                 "guessed": guessed,
                 "pm": pm_th,
             }

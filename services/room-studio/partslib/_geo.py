@@ -62,11 +62,18 @@ _PALETTE_CACHE: dict[str, bpy.types.Material] | None = None
 _PALETTE_NAMES: dict[str, str] = {}
 
 
+def _mat_alive(name: str, m: bpy.types.Material) -> bool:
+    try:
+        return bpy.data.materials.get(name) == m
+    except ReferenceError:
+        return False
+
+
 def get_palette() -> dict[str, bpy.types.Material]:
     """Build or reuse standard materials on the current Blender scene."""
     global _PALETTE_CACHE, _PALETTE_NAMES
     if _PALETTE_CACHE is not None and all(
-        bpy.data.materials.get(_PALETTE_NAMES[k]) is m for k, m in _PALETTE_CACHE.items()
+        _mat_alive(_PALETTE_NAMES[k], m) for k, m in _PALETTE_CACHE.items()
     ):
         return _PALETTE_CACHE
 

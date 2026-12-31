@@ -16,7 +16,7 @@ VALID_SOURCES = frozenset({"taped", "fitted", "guessed"})
 VALID_WORK_KINDS = frozenset({"basic", "skilled", "specialty"})
 VALID_OPENING_KINDS = frozenset({"door", "window", "opening", "pass_through"})
 VALID_OPENING_TAPED = frozenset({"at", "width", "height", "z"})
-VALID_THING_TAPED = frozenset({"at", "z", "w", "d", "h", "size"})
+VALID_THING_TAPED = frozenset({"at", "z", "w", "d", "h", "size", "off"})
 HEX_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
 ID_RE = re.compile(r"^[A-Za-z0-9_-]+$")
 CLEARANCE_IN = 10.0
@@ -117,17 +117,6 @@ def to_css(expr: str) -> str:
         "".join,
         lambda xs: f":is({','.join(xs)})",
         lambda x: f":not({x})",
-    )
-
-
-def to_js(expr: str, has_fn: str = "has") -> str:
-    """Convert ``expr`` into a JavaScript boolean expression calling ``has_fn(id)``."""
-    return _eval_ast(
-        parse_expr(expr),
-        lambda i: f'{has_fn}("{i}")',
-        lambda xs: f"({' && '.join(xs)})",
-        lambda xs: f"({' || '.join(xs)})",
-        lambda x: f"!({x})",
     )
 
 
@@ -502,6 +491,20 @@ def _validate_room_surfaces(surfaces: Any, ceiling: float, errors: list[str]) ->
             bh = surf.get("height", 3.25)
             if not _is_num(bh) or bh <= 0 or bh > ceiling:
                 errors.append(f"surfaces.base.height: must be in (0, {ceiling}]")
+
+
+def fill_room_defaults(room: dict[str, Any]) -> dict[str, Any]:
+    """Populate omitted optional geometry defaults on openings and things in-place."""
+    for op in room.get("openings") or ():
+        if isinstance(op, dict):
+            op.setdefault("z", 0)
+    for th in room.get("things") or ():
+        if isinstance(th, dict):
+            th.setdefault("off", 0)
+            spec = PARTS.get(th.get("part", ""))
+            if spec is not None and "size" not in th:
+                th["size"] = list(spec.default_size)
+    return room
 
 
 def validate_room(room: Any) -> list[WallGeom]:

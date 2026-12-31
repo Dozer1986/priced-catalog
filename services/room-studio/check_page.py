@@ -11,7 +11,6 @@ from typing import Any
 
 import cv2
 import numpy as np
-from playwright.sync_api import sync_playwright
 
 from build_pdf import chromium_exe
 from layers import compose, shown_layers
@@ -49,12 +48,13 @@ def _check_html_forbidden(html_text: str, design: dict[str, Any], prices: dict[s
                 return False, f"Private line name {pname!r} found in HTML source"
 
     # Check DATA payload in <script>
-    m = re.search(r"const\s+DATA\s*=\s*(\{.*?\});", bare, re.S)
+    m = re.search(r"const\s+DATA\s*=\s*", bare)
     if not m:
         return False, "Could not locate DATA JSON in index.html"
-    data = json.loads(m.group(1))
+    data, end_idx = json.JSONDecoder().raw_decode(bare, m.end())
+    raw_data = bare[m.end() : end_idx]
     for forbidden_key in ("hours", "materials", "private", "rates", "drive", "smallest_visit", "material_fee", "sales_tax"):
-        if re.search(rf'"{forbidden_key}"', m.group(1)):
+        if re.search(rf'"{forbidden_key}"', raw_data):
             return False, f"Forbidden key {forbidden_key!r} found in DATA"
 
     # Check no raw CSS vars leak hours/rates/materials/drive
@@ -281,6 +281,7 @@ def run_checks(job_dir: Path) -> dict[str, Any]:
 
     console_errors: list[str] = []
     exe = chromium_exe()
+    from playwright.sync_api import sync_playwright
 
     with sync_playwright() as pw:
         browser = pw.chromium.launch(

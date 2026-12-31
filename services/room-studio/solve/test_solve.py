@@ -518,3 +518,15 @@ def test_solve_free_standing_thing_with_off(tmp_path: Path) -> None:
     proof = render_proof(obs, merged, tmp_path / "proof")
     island_errs = [m["error_1500_px"] for m in proof["worst_marks"] if m["ref"].get("id") == "island1"]
     assert island_errs and max(island_errs) < 2.0
+
+    # When off > 0 and "off" is NOT in taped, confirming the other 5 axes does NOT promote source to "taped"
+    part_taped = copy.deepcopy(true_room)
+    part_taped["things"][0]["taped"] = ["at", "w", "d", "h"]
+    res_no_off = solve_room(obs, part_taped)
+    assert res_no_off.things[0]["source"] == "fitted"
+    # When "off" IS in taped, taped off is kept and source can become "taped"
+    part_taped["things"][0]["taped"].append("off")
+    merged_taped = merge_room(part_taped, solve_room(obs, part_taped))
+    assert merged_taped["things"][0]["off"] == 24
+    assert "off" in merged_taped["things"][0]["taped"]
+    assert merged_taped["things"][0]["source"] == "taped"

@@ -308,12 +308,16 @@ def test_surfaces_lights_taped_and_keyword_option_id_validation():
         lambda r: r["openings"][0].update({"taped": "width"}),
         lambda r: r["openings"][0].update({"taped": ["bogus"]}),
         lambda r: r["things"][0].update({"taped": None}),
-        lambda r: r["things"][0].update({"taped": ["off"]}),
+        lambda r: r["things"][0].update({"taped": ["bogus"]}),
     ):
         r_bad = copy.deepcopy(room)
         mutate(r_bad)
         with pytest.raises(ValidationError, match="taped"):
             validate_room(r_bad)
+
+    r_thing_off = copy.deepcopy(room)
+    r_thing_off["things"][0]["taped"] = ["off"]
+    validate_room(r_thing_off)
 
     for kw in ("and", "or", "not", "class"):
         d_bad = copy.deepcopy(design)

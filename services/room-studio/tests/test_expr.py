@@ -2,17 +2,10 @@
 from __future__ import annotations
 
 import itertools
-import re
 
 import pytest
 
-from schema import eval_expr, expr_vars, to_css, to_js
-
-
-def _eval_js_like(js_str: str, on: set[str]) -> bool:
-    py_expr = re.sub(r'has\("([a-zA-Z_]\w*)"\)', lambda m: repr(m.group(1) in on), js_str)
-    py_expr = py_expr.replace("&&", " and ").replace("||", " or ").replace("!", " not ")
-    return bool(eval(py_expr, {"__builtins__": {}}))
+from schema import eval_expr, expr_vars, to_css
 
 
 def _eval_css_like(css_str: str, on: set[str]) -> bool:
@@ -65,14 +58,12 @@ def _eval_css_like(css_str: str, on: set[str]) -> bool:
         "(a or b) and (c or d) and not (a and d)",
     ],
 )
-def test_expr_truth_table_python_css_js(expr: str):
+def test_expr_truth_table_python_and_css(expr: str):
     vars_ = sorted(expr_vars(expr))
     css_sel = to_css(expr)
-    js_expr = to_js(expr, has_fn="has")
     for bits in itertools.product((False, True), repeat=len(vars_)):
         on = {v for v, b in zip(vars_, bits) if b}
         expected = eval_expr(expr, on)
-        assert _eval_js_like(js_expr, on) is expected
         assert _eval_css_like(css_sel, on) is expected
 
 

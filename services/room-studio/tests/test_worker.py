@@ -1183,3 +1183,48 @@ def test_put_design_blocked_before_confirm_and_allowed_after(env_setup):
         q.stop()
         srv.shutdown()
         srv.server_close()
+
+
+def test_confirm_freestanding_thing_off_and_observe_defaults(env_setup):
+    _, jobs_dir, _ = env_setup
+    _, jdir = _make_bare_job(jobs_dir, "job-off-confirm")
+    room = json.loads((EXAMPLE_DIR / "room.json").read_text(encoding="utf-8"))
+    room["things"].append(
+        {"id": "stool1", "part": "stool_back", "wall": "front", "at": 10, "off": 24, "z": 0, "size": [17, 18, 41], "source": "fitted"}
+    )
+    (jdir / "room.json").write_text(json.dumps(room), encoding="utf-8")
+    worker.save_status(jdir, {"step": "confirm", "state": "waiting", "message": "Confirm.", "history": []})
+
+    # Confirming the 5 standard axes on a free-standing thing (off > 0) does NOT promote it to "taped"
+    updated, _ = worker.apply_confirm(jdir, {"numbers": {"thing.stool1.at": 10, "thing.stool1.z": 0, "thing.stool1.w": 17, "thing.stool1.d": 18, "thing.stool1.h": 41}})
+    stool = next(t for t in updated["things"] if t["id"] == "stool1")
+    assert stool["source"] == "fitted"
+    assert "off" not in stool["taped"]
+
+    # Negative off is rejected, >= 0 is accepted and promotes source to "taped"
+    with pytest.raises(worker.BadRequestError):
+        worker.apply_confirm(jdir, {"numbers": {"thing.stool1.off": -1}})
+    updated2, changed2 = worker.apply_confirm(jdir, {"numbers": {"thing.stool1.off": 24}})
+    assert changed2 is False
+    stool2 = next(t for t in updated2["things"] if t["id"] == "stool1")
+    assert stool2["source"] == "taped"
+    assert "off" in stool2["taped"]
+
+    # _validate_observe_payload fills omitted opening.z and thing.size defaults without KeyError
+    seed = copy.deepcopy(room)
+    for w in seed["walls"]:
+        w["length"] = {"value": w["length"]["value"], "source": "guessed"}
+    seed["ceiling"] = {"value": 96, "source": "guessed"}
+    del seed["openings"][0]["z"]
+    seed["openings"][0]["source"] = "taped"
+    del seed["things"][0]["size"]
+    seed["things"][0]["source"] = "taped"
+    cams = _example_cameras(4)
+    obs, _ = _make_synthetic_observations(room, cams, seed=1)
+    for idx, p in enumerate(obs["photos"], start=1):
+        p["id"] = f"photo_{idx:02d}"
+        p["file"] = f"photo_{idx:02d}.jpg"
+    prepared = [{"name": f"photo_{i:02d}.jpg", "stem": f"photo_{i:02d}", "orig_size": [1125, 1500], "copy_size": [1125, 1500]} for i in range(1, 5)]
+    norm_seed, _ = claude_steps._validate_observe_payload({"room": seed, "observations": obs}, prepared, jdir)
+    assert norm_seed["openings"][0]["z"] == 0
+    assert norm_seed["things"][0]["size"] == [24.0, 24.0, 34.0]

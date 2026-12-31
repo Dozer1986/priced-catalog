@@ -205,9 +205,9 @@ def _opening_taped(op: dict[str, Any]) -> bool:
 def _thing_taped(th: dict[str, Any]) -> bool:
     if th.get("source") == "taped":
         return True
-    if float(th.get("off", 0) or 0) > 0:
-        return False
     taped = set(th.get("taped") or ())
+    if float(th.get("off", 0) or 0) > 0 and "off" not in taped:
+        return False
     return all(
         k in taped
         or (k in ("w", "d", "h") and "size" in taped)

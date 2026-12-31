@@ -88,6 +88,7 @@ export interface StudioRoomThing {
   wall: string;
   at: number;
   z: number;
+  off?: number;
   size: [number, number, number];
   source?: 'taped' | 'fitted' | 'guessed';
   taped?: string[];
@@ -95,6 +96,7 @@ export interface StudioRoomThing {
   pm?: {
     at?: number;
     z?: number;
+    off?: number;
     size?: [number, number, number];
   };
 }
@@ -312,6 +314,18 @@ export function extractConfirmNumbers(room: StudioRoomJson | null | undefined): 
         key: `thing.${th.id}.${f.field}`,
         label: `${baseName} — ${f.label}`,
         value: Number(th[f.field] ?? 0),
+        pm,
+        source,
+        allowZero: true,
+      });
+    }
+
+    if (Number(th.off ?? 0) > 0) {
+      const { source, pm } = resolveFieldSource(th.source, taped, guessed, 'off', th.pm?.off);
+      items.push({
+        key: `thing.${th.id}.off`,
+        label: `${baseName} — from the wall`,
+        value: Number(th.off),
         pm,
         source,
         allowZero: true,

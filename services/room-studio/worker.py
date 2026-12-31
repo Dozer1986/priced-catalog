@@ -749,12 +749,13 @@ def apply_confirm(job_dir: Path, payload: Any) -> tuple[dict[str, Any], bool]:
             tid, fk = parts[1], parts[2]
             if tid not in things_by_id:
                 raise BadRequestError(f"Unknown thing {tid!r}.")
-            if fk not in ("at", "z", "w", "d", "h"):
+            if fk not in ("at", "z", "w", "d", "h", "off"):
                 raise BadRequestError(f"Unknown thing field {fk!r}.")
-            val = _check_positive_num(raw, key, allow_zero=(fk in ("at", "z")))
+            val = _check_positive_num(raw, key, allow_zero=(fk in ("at", "z", "off")))
             th = things_by_id[tid]
-            if fk in ("at", "z"):
-                changed = changed or abs(val - float(th[fk])) > 1e-6
+            if fk in ("at", "z", "off"):
+                cur = float(th.get(fk, 0.0))
+                changed = changed or abs(val - cur) > 1e-6
                 th[fk] = val
                 if isinstance(th.get("pm"), dict):
                     th["pm"].pop(fk, None)
@@ -775,7 +776,8 @@ def apply_confirm(job_dir: Path, payload: Any) -> tuple[dict[str, Any], bool]:
             taped = set(th.get("taped", [])) | {fk}
             th["taped"] = sorted(taped)
             th["guessed"] = [k for k in th.get("guessed", []) if k not in taped]
-            if taped >= {"at", "z", "w", "d", "h"} or ("size" in taped and taped >= {"at", "z"}):
+            need = {"at", "z", "w", "d", "h"} | ({"off"} if float(th.get("off", 0) or 0) > 0 else set())
+            if taped >= need or ("size" in taped and taped >= (need - {"w", "d", "h"})):
                 th["source"] = "taped"
                 th.pop("pm", None)
             elif th.get("pm") == {}:

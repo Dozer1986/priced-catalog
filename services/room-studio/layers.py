@@ -203,6 +203,13 @@ def _save_webp(path: Path, rgb: np.ndarray, alpha: np.ndarray | None, quality: i
         )
 
 
+def _in_front(part_m: np.ndarray, part_d: np.ndarray, person_m: np.ndarray, person_d: np.ndarray) -> bool:
+    """True when most of the part's overlap with the person is nearer; edge pixels have stray depths."""
+    both = (part_m > 0.5) & (person_m > 0.5)
+    near = int((part_d[both] < person_d[both] - 0.15).sum())
+    return near > 5 and near * 2 > int(both.sum())
+
+
 def _build_walk_sheets(
     plan: Plan,
     reader: _ViewReader,
@@ -228,8 +235,7 @@ def _build_walk_sheets(
         color, darker, _ = extract_thing(w_l, base_srgb, w_m)
         frames.append((color, w_m, darker))
         for oid in part_oids:
-            both = (masks[oid] > 0.5) & (w_m > 0.5)
-            if int((depths[oid][both] < w_d[both] - 0.15).sum()) > 5:
+            if _in_front(masks[oid], depths[oid], w_m, w_d):
                 nearer.setdefault(oid, []).append(i)
 
     max_alpha = np.max([m for _, m, _ in frames], axis=0)

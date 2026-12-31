@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from layers import change, compute_order, extract_thing, shown_layers
+from layers import _in_front, change, compute_order, extract_thing, shown_layers
 
 
 def _compose_synthetic(order, front_pairs, layers_rgba):
@@ -127,3 +127,12 @@ def test_shown_layers_needs_all_options_and_takes_the_lit_picture():
     assert shown_layers(boxes, "v", {"a"}) == [("room", "over")]
     assert shown_layers(boxes, "v", {"a", "b", "lamp"}) == [
         ("room-lit", "over"), ("U_lamp", "color-dodge"), ("shade_a_on_b", "multiply")]
+
+
+def test_walk_part_covers_person_only_when_mostly_nearer():
+    m = np.ones((100, 100), np.float32)
+    person = np.full((100, 100), 60.0, np.float32)
+    behind = np.full((100, 100), 90.0, np.float32)
+    behind[0, :9] = 40.0  # stray edge depths, as seen in real renders
+    assert not _in_front(m, behind, m, person)
+    assert _in_front(m, np.full((100, 100), 40.0, np.float32), m, person)

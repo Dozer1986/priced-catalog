@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "kind": "room",
+  "name": "Sample laundry room",
+  "ceiling": {"value": 96, "source": "taped"},
+  "walls": [
+    {"id": "back", "name": "Sink Wall", "length": {"value": 96, "source": "taped"}, "turn": 90},
+    {"id": "right", "name": "Window Wall", "length": {"value": 84, "source": "fitted"}, "turn": 90},
+    {"id": "front", "name": "Door Wall", "length": {"value": 96, "source": "fitted"}, "turn": 90},
+    {"id": "left", "name": "Long Wall", "length": {"value": 84, "source": "fitted"}, "turn": 90}
+  ],
+  "openings": [
+    {"id": "door", "kind": "door", "wall": "front", "at": 40, "width": 30, "height": 80, "z": 0, "hinge": "start", "swing": "in", "source": "fitted"},
+    {"id": "window", "kind": "window", "wall": "right", "at": 30, "width": 30, "height": 36, "z": 44, "source": "fitted"}
+  ],
+  "surfaces": {"walls": {"finish": "paint", "color": "#cdbfa6"}, "ceiling": {"finish": "paint", "color": "#e8e4dc"}, "floor": {"finish": "plank", "color": "#8a6b4d"}, "base": {"finish": "base", "color": "#f0eee8", "height": 3.25}},
+  "things": [
+    {"id": "sink", "part": "laundry_sink", "wall": "back", "at": 2, "z": 0, "size": [24, 24, 34], "source": "fitted"},
+    {"id": "washer", "part": "washer_top", "wall": "back", "at": 30, "z": 0, "size": [27, 28, 38], "source": "fitted"},
+    {"id": "dryer", "part": "dryer", "wall": "back", "at": 60, "z": 0, "size": [29, 28, 36], "source": "fitted"},
+    {"id": "outlet1", "part": "outlet", "wall": "left", "at": 40, "z": 14, "size": [2.75, 0.3, 4.5], "source": "guessed"}
+  ],
+  "lights": [{"id": "dome", "part": "ceiling_dome", "x": 48, "y": 42, "source": "guessed"}],
+  "photos": []
+}

@@ -780,6 +780,41 @@ def apply_confirm(job_dir: Path, payload: Any) -> tuple[dict[str, Any], bool]:
     return room, changed
 
 
+def start_job(job_dir: Path) -> dict[str, Any]:
+    """Queue a job from its first step."""
+    with STATUS_LOCK:
+        status = _require_idle(job_dir)
+        if len(_list_photos(job_dir)) < 4:
+            raise BadRequestError("Upload at least 4 photos before starting.")
+        if not (_read_json(job_dir / "job.json")).get("taped_lengths"):
+            raise BadRequestError("Provide at least one taped length before starting.")
+        status.update(step="observe", state="queued", confirmed=False, message="Queued for observation.")
+        save_status(job_dir, status)
+    return status
+
+
+def confirm_job(job_dir: Path, payload: Any) -> tuple[dict[str, Any], dict[str, Any], bool]:
+    """Take the confirmed measurements and queue what comes next; returns (status, room, solve again)."""
+    with STATUS_LOCK:
+        status = load_status(job_dir)
+        if status.get("state") != "waiting" or status.get("step") != "confirm":
+            raise ConflictError("Job is not waiting for measurement confirmation.")
+        room, changed = apply_confirm(job_dir, payload)
+        now = _utc_now()
+        status.setdefault("history", []).append({
+            "step": "confirm", "started": now, "ended": now, "ok": True,
+            "message": "Updated measurements; re-solving." if changed else "Measurements confirmed.",
+        })
+        status.update(
+            confirmed=True,
+            step="solve" if changed else "design",
+            state="queued",
+            message="Re-solving room with updated measurements." if changed else "Measurements confirmed; designing options.",
+        )
+        save_status(job_dir, status)
+    return status, room, changed
+
+
 class WorkerQueue:
     """Single-job-at-a-time oldest-first background worker."""
 
@@ -1180,43 +1215,14 @@ class RoomStudioHandler(http.server.BaseHTTPRequestHandler):
             return
 
         if len(segs) == 3 and segs[0] == "jobs" and segs[2] == "start":
-            job_dir = resolve_job_dir(segs[1])
-            with STATUS_LOCK:
-                status = _require_idle(job_dir)
-                if len(_list_photos(job_dir)) < 4:
-                    raise BadRequestError("Upload at least 4 photos before starting.")
-                if not (_read_json(job_dir / "job.json")).get("taped_lengths"):
-                    raise BadRequestError("Provide at least one taped length before starting.")
-                status.update(step="observe", state="queued", confirmed=False, message="Queued for observation.")
-                save_status(job_dir, status)
+            status = start_job(resolve_job_dir(segs[1]))
             self.server.queue.wake()  # type: ignore[attr-defined]
             self._send_json(200, {"status": status}, started)
             return
 
         if len(segs) == 3 and segs[0] == "jobs" and segs[2] == "confirm":
             job_dir = resolve_job_dir(segs[1])
-            with STATUS_LOCK:
-                st = load_status(job_dir)
-                if st.get("state") != "waiting" or st.get("step") != "confirm":
-                    raise ConflictError("Job is not waiting for measurement confirmation.")
-            payload = self._read_json_body(allow_empty=True)
-            with STATUS_LOCK:
-                status = load_status(job_dir)
-                if status.get("state") != "waiting" or status.get("step") != "confirm":
-                    raise ConflictError("Job is not waiting for measurement confirmation.")
-                room, changed = apply_confirm(job_dir, payload)
-                now = _utc_now()
-                status.setdefault("history", []).append({
-                    "step": "confirm", "started": now, "ended": now, "ok": True,
-                    "message": "Updated measurements; re-solving." if changed else "Measurements confirmed.",
-                })
-                status.update(
-                    confirmed=True,
-                    step="solve" if changed else "design",
-                    state="queued",
-                    message="Re-solving room with updated measurements." if changed else "Measurements confirmed; designing options.",
-                )
-                save_status(job_dir, status)
+            status, room, changed = confirm_job(job_dir, self._read_json_body(allow_empty=True))
             self.server.queue.wake()  # type: ignore[attr-defined]
             self._send_json(200, {"status": status, "room": room, "re_solve": changed}, started)
             return
@@ -1328,14 +1334,32 @@ def main(argv: list[str] | None = None) -> int:
     p_run = sub.add_parser("run", help="Continue running a job from its current step")
     p_run.add_argument("job_id", help="Job ID inside $ROOM_STUDIO_JOBS")
 
+    p_new = sub.add_parser("new", help="Make a job from photos and queue it (the running server does it)")
+    p_new.add_argument("job_json", type=Path, help="File with title, wishes, area, taped_lengths, pays_travel")
+    p_new.add_argument("photos", type=Path, nargs="+", help="4 or more photos")
+
+    p_confirm = sub.add_parser("confirm", help="Confirm a job's measurements and queue the rest")
+    p_confirm.add_argument("job_id", help="Job ID inside $ROOM_STUDIO_JOBS")
+    p_confirm.add_argument("numbers", nargs="*", metavar="KEY=INCHES", help="Taped numbers, e.g. wall.back=96")
+
     args = parser.parse_args(argv)
     if args.cmd == "serve":
         serve(host=args.host, port=args.port)
         return 0
 
     try:
+        if args.cmd == "new":
+            photos = [p.read_bytes() for p in args.photos]
+            args.job_id, _, _ = create_job(_read_json(args.job_json))
         job_dir = resolve_job_dir(args.job_id)
-        if args.cmd == "step":
+        if args.cmd == "new":
+            for i, raw in enumerate(photos, 1):
+                save_uploaded_photo(job_dir, str(i), raw)
+            st = start_job(job_dir)
+        elif args.cmd == "confirm":
+            pairs = [n.partition("=") for n in args.numbers]
+            st, _, _ = confirm_job(job_dir, {"numbers": {k: float(v) for k, _, v in pairs}})
+        elif args.cmd == "step":
             st = execute_single_step(job_dir, args.step_name, standalone=True)
         else:
             with STATUS_LOCK:
@@ -1347,7 +1371,7 @@ def main(argv: list[str] | None = None) -> int:
                     st0["state"] = "queued"
                     save_status(job_dir, st0)
             st = run_job_pipeline(job_dir)
-    except (BadRequestError, NotFoundError, ConflictError) as exc:
+    except (BadRequestError, NotFoundError, ConflictError, OSError, ValueError) as exc:
         print(str(exc), file=sys.stderr)
         return 1
 

@@ -25,6 +25,10 @@ Run a single step or continue an existing job from its current step:
 ```bash
 uv run --python 3.11 --with pillow,numpy,scipy,opencv-python-headless,playwright python worker.py step <job-id> <step>
 uv run --python 3.11 --with pillow,numpy,scipy,opencv-python-headless,playwright python worker.py run <job-id>
+
+# what the app does, from a shell: both only queue, the running server does the work
+uv run --python 3.11 --with pillow,numpy,scipy,opencv-python-headless,playwright python worker.py new <job.json> <photo> <photo> <photo> <photo>
+uv run --python 3.11 --with pillow,numpy,scipy,opencv-python-headless,playwright python worker.py confirm <job-id> [wall.back=96 ...]
 ```
 
 ### Install & restart with systemd

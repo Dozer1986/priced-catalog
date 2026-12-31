@@ -1106,3 +1106,25 @@ def test_unread_body_does_not_spoil_the_next_request(env_setup):
     finally:
         srv.shutdown()
         q.stop()
+
+
+def test_cli_new_and_confirm_use_the_servers_queue(env_setup, tmp_path: Path, capsys: pytest.CaptureFixture[str]):
+    """What a chat does: make the job, wait, confirm with a taped number."""
+    base, srv, q = _start_worker_server()
+    try:
+        photo = tmp_path / "p.jpg"
+        photo.write_bytes(_make_jpeg_bytes(focal_mm=26))
+        job = tmp_path / "job.json"
+        job.write_text(json.dumps({"title": "Chat room", "wishes": "", "area": "Carmel",
+                                   "taped_lengths": [{"what": "Back wall", "inches": 96}], "pays_travel": True}))
+        assert worker.main(["new", str(job), str(photo)]) == 1
+        assert "at least 4 photos" in capsys.readouterr().err
+        assert worker.main(["new", str(job), *[str(photo)] * 4]) == 0
+        job_id = capsys.readouterr().out.split(":")[0]
+        _wait_for_state(base, job_id, {"waiting"})
+        assert worker.main(["confirm", job_id, "wall.nowhere=3"]) == 1
+        assert worker.main(["confirm", job_id]) == 0
+        _wait_for_state(base, job_id, {"ready"})
+    finally:
+        srv.shutdown()
+        q.stop()

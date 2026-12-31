@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import sys
 from functools import lru_cache
@@ -18,8 +19,8 @@ import cv2
 import numpy as np
 from PIL import Image
 
-from jobs import DIM, Plan
-from schema import can_be_together, selected, split_removable
+from jobs import DIM, Plan, pending_jobs, plan_jobs
+from schema import WALK_FRAMES, can_be_together, selected, split_removable
 
 EXP = 1.12
 WEBP_QUALITY = {"view": 85, "stop": 85}
@@ -202,11 +203,97 @@ def _save_webp(path: Path, rgb: np.ndarray, alpha: np.ndarray | None, quality: i
         )
 
 
+def _build_walk_sheets(
+    plan: Plan,
+    reader: _ViewReader,
+    out_dir: Path,
+    vid: str,
+    masks: dict[str, np.ndarray],
+    depths: dict[str, np.ndarray],
+    w: int,
+    h: int,
+) -> dict[str, Any]:
+    """Cut walk_00..walk_26 into person RGBA sheet + shadow multiply sheet and occlusion frames."""
+    keeps = {o["id"] for o in plan.options if o["id"].startswith("keep_")}
+    base_srgb = show(reader.raw(plan.base_name(keeps), "L"))
+    part_oids = [oid for oid in plan.parts if not oid.startswith("keep_") and oid in masks]
+
+    frames: list[tuple[np.ndarray, np.ndarray, np.ndarray]] = []
+    nearer: dict[str, list[int]] = {}
+    for i in range(WALK_FRAMES):
+        name = f"walk_{i:02d}"
+        w_l = show(reader.raw(name, "L"))
+        w_m = reader.mask(name)
+        w_d = reader.depth(name)
+        color, darker, _ = extract_thing(w_l, base_srgb, w_m)
+        frames.append((color, w_m, darker))
+        for oid in part_oids:
+            both = (masks[oid] > 0.5) & (w_m > 0.5)
+            if int((depths[oid][both] < w_d[both] - 0.15).sum()) > 5:
+                nearer.setdefault(oid, []).append(i)
+
+    max_alpha = np.max([m for _, m, _ in frames], axis=0)
+    max_shade = np.max([(1.0 - d).max(-1) for _, _, d in frames], axis=0)
+    bx0, by0, bx1, by1 = bbox(np.maximum(max_alpha > 0.015, max_shade > 0.012).astype(np.float32), 0.5)
+    if bx1 - bx0 < 2 or by1 - by0 < 2:
+        raise ValueError("Walk person is not visible in view")
+    pad = 4
+    bx0, by0 = max(0, bx0 - pad), max(0, by0 - pad)
+    bx1, by1 = min(w, bx1 + pad), min(h, by1 + pad)
+
+    cols = 6
+    rows = math.ceil(WALK_FRAMES / cols)
+    s = min(0.55, 4096.0 / max(1, cols * (bx1 - bx0)), 4096.0 / max(1, rows * (by1 - by0)))
+    cw = max(1, round((bx1 - bx0) * s))
+    ch = max(1, round((by1 - by0) * s))
+
+    person_sheet = np.zeros((rows * ch, cols * cw, 4), np.float32)
+    shadow_sheet = np.full((rows * ch, cols * cw, 3), 255.0, np.float32)
+    for i, (color, alpha, darker) in enumerate(frames):
+        r, c_idx = divmod(i, cols)
+        y0, y1 = r * ch, (r + 1) * ch
+        x0, x1 = c_idx * cw, (c_idx + 1) * cw
+        premult = np.dstack([color * alpha[..., None], alpha * 255.0])[by0:by1, bx0:bx1]
+        person_sheet[y0:y1, x0:x1] = cv2.resize(premult, (cw, ch), interpolation=cv2.INTER_AREA)
+        shadow_crop = (darker[by0:by1, bx0:bx1] * 255.0).astype(np.float32)
+        shadow_sheet[y0:y1, x0:x1] = cv2.resize(shadow_crop, (cw, ch), interpolation=cv2.INTER_AREA)
+
+    a_norm = person_sheet[..., 3:4] / 255.0
+    person_rgb = person_sheet[..., :3] / np.maximum(a_norm, 1e-3)
+    _save_webp(out_dir / "walk.webp", person_rgb, a_norm[..., 0], 75, 85)
+    _save_webp(out_dir / "walk_shadow.webp", shadow_sheet, None, CHANGE_QUALITY)
+    return {
+        "view": vid,
+        "box": [bx0, by0, bx1, by1],
+        "frames": WALK_FRAMES,
+        "columns": cols,
+        "sheet": "walk.webp",
+        "shadow": "walk_shadow.webp",
+        "nearer": nearer,
+    }
+
+
+def _remove_walk_sheets(img_dir: Path, walk_meta: dict[str, Any] | None = None) -> None:
+    names = {"walk.webp", "walk_shadow.webp"}
+    if isinstance(walk_meta, dict):
+        for key in ("sheet", "shadow"):
+            val = walk_meta.get(key)
+            if isinstance(val, str) and val:
+                names.add(val)
+    for name in names:
+        p = img_dir / name
+        if p.is_file():
+            p.unlink()
+
+
 def build_layers(job_dir: Path, view_filter: set[str] | None = None) -> dict[str, Any]:
     """Process EXRs in ``job_dir/gen/`` into ``site/img/`` WebP layers and ``site/boxes.json``."""
     room = json.loads((job_dir / "room.json").read_text(encoding="utf-8"))
     design = json.loads((job_dir / "design.json").read_text(encoding="utf-8"))
     plan = Plan(room, design)
+    engine_dir = job_dir if (job_dir / "render.py").is_file() else Path(__file__).resolve().parent
+    spp = int(os.environ.get("SPP", 64))
+    pct = int(os.environ.get("PCT", 100))
 
     targets = [("view", v["id"]) for v in design.get("views", [])] + [
         ("stop", s["id"]) for s in design.get("stops", [])
@@ -221,6 +308,13 @@ def build_layers(job_dir: Path, view_filter: set[str] | None = None) -> dict[str
     boxes["LIGHTS"] = plan.lights
     # Room things some option removes: a layer that is on while its expression holds
     boxes["KEEP"] = {o["id"]: o["needs"] for o in plan.options if o["id"].startswith("keep_")}
+
+    def stale_walk_jobs(vid: str) -> list[Any]:
+        walk_jobs = [
+            j for j in plan_jobs(room, design, engine_dir, spp=spp, pct=pct, view_filter={vid})
+            if j.walk_frame is not None
+        ]
+        return pending_jobs(job_dir, walk_jobs)
 
     for vkind, vid in targets:
         gen_dir = job_dir / "gen" / vid
@@ -330,8 +424,40 @@ def build_layers(job_dir: Path, view_filter: set[str] | None = None) -> dict[str
                                (masks[key] * (1.0 - masks[oid]))[..., None])
 
         boxes["views"][vid] = {"size": [w, h], "layers": layers_meta, "stack": stack}
+
+        wcfg = design.get("walk")
+        if wcfg is not None and wcfg["view"] == vid:
+            stale_walk = stale_walk_jobs(vid)
+            if stale_walk:
+                boxes.pop("walk", None)
+                _remove_walk_sheets(out_dir)
+                print(f"{vid}: walk layers skipped ({len(stale_walk)} missing or stale walk renders)", flush=True)
+            else:
+                try:
+                    boxes["walk"] = _build_walk_sheets(plan, reader, out_dir, vid, masks, depths, w, h)
+                    print(f"{vid}: walk sheets cut ({boxes['walk']['box']}, nearer={list(boxes['walk']['nearer'])})", flush=True)
+                except Exception as exc:
+                    boxes.pop("walk", None)
+                    _remove_walk_sheets(out_dir)
+                    print(f"{vid}: walk layers skipped ({exc})", flush=True)
+        elif wcfg is None:
+            boxes.pop("walk", None)
+
         mb = sum(p.stat().st_size for p in out_dir.glob("*.webp")) / 1e6
         print(f"{vid}: {len(layers_meta)} layers ({mb:.2f} MB), order={order}", flush=True)
+
+    wcfg = design.get("walk")
+    old_walk = boxes.get("walk")
+    if isinstance(old_walk, dict):
+        old_vid = old_walk.get("view")
+        if wcfg is None or wcfg["view"] != old_vid or (
+            old_vid not in {vid for _, vid in targets} and stale_walk_jobs(wcfg["view"])
+        ):
+            boxes.pop("walk", None)
+            if isinstance(old_vid, str):
+                _remove_walk_sheets(job_dir / "site" / "img" / old_vid, old_walk)
+    elif wcfg is None:
+        boxes.pop("walk", None)
 
     (job_dir / "site").mkdir(parents=True, exist_ok=True)
     boxes_path.write_text(json.dumps(boxes, indent=2), encoding="utf-8")

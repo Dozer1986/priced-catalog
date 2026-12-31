@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from partslib import PARTS
-from schema import can_be_together, expr_vars, selected, split_removable, validate_design
+from schema import WALK_FRAMES, can_be_together, expr_vars, selected, split_removable, validate_design
 
 DEFAULT_STOP_SIZE = (2048, 1024)
 DIM = 0.62  # the room lights, when a light the client picked is on
@@ -26,6 +26,7 @@ class RenderJob:
     lights_ceiling: float       # multiplier for room ceiling lights (0.0, DIM, or 1.0)
     active_light_opts: tuple[str, ...]  # light option ids turned on
     input_hash: str
+    walk_frame: int | None = None
 
     @property
     def filename(self) -> str:
@@ -52,6 +53,12 @@ def _engine_fingerprint(engine_dir: Path) -> str:
         h.update(p.name.encode("utf-8"))
         h.update(p.read_bytes())
     return h.hexdigest()[:16]
+
+
+def _walk_fingerprint(engine_dir: Path) -> str:
+    """Hash ``walk.py`` separately so walk edits only invalidate walk EXRs."""
+    wp = engine_dir / "walk.py"
+    return hashlib.sha256(wp.read_bytes()).hexdigest()[:16] if wp.is_file() else ""
 
 
 def _picture_data(x: Any) -> Any:
@@ -191,6 +198,41 @@ def plan_jobs(
             lit = plan.lit_ids(oid)
             if lit:
                 add(f"opt_{oid}", "lit", lit, DIM, plan.lights_in(lit))
+
+    wcfg = design.get("walk")
+    if wcfg is not None:
+        wvid = wcfg["view"]
+        if view_filter is None or wvid in view_filter:
+            wvcfg = next(v for v in design["views"] if v["id"] == wvid)
+            keeps = {k for k in plan.by_id if k.startswith("keep_")}
+            base_name = plan.base_name(keeps)
+            base_show = plan.groups(keeps)
+            base_blob = json.dumps(_picture_data({
+                "engine": engine_fp, "room": plan.room, "view_kind": "view", "view": wvcfg, "pass": "L",
+                "show": base_show, "mask": (), "ceiling_mult": 1.0, "light_opts": (), "spp": spp, "pct": pct,
+                "opts": [[plan.by_id[i].get("parts"), plan.by_id[i].get("finish")] for i in sorted(keeps)],
+            }), sort_keys=True)
+            jobs.setdefault((wvid, base_name, "L"), RenderJob(
+                view_id=wvid, view_kind="view", name=base_name, pass_kind="L", show_groups=base_show, mask_groups=(),
+                lights_ceiling=1.0, active_light_opts=(),
+                input_hash=hashlib.sha256(base_blob.encode("utf-8")).hexdigest(),
+            ))
+            walk_fp = _walk_fingerprint(engine_dir or Path(__file__).resolve().parent)
+            walk_show = base_show + ("walk",)
+            for i in range(WALK_FRAMES):
+                wname = f"walk_{i:02d}"
+                for pass_kind, mask in (("L", ()), ("M", ("walk",)), ("D", ())):
+                    wblob = json.dumps(_picture_data({
+                        "engine": engine_fp, "walk_engine": walk_fp, "room": plan.room, "view_kind": "view",
+                        "view": wvcfg, "pass": pass_kind, "show": walk_show, "mask": mask, "ceiling_mult": 1.0,
+                        "light_opts": (), "spp": spp, "pct": pct, "walk": wcfg, "walk_frame": i,
+                        "opts": [[plan.by_id[k].get("parts"), plan.by_id[k].get("finish")] for k in sorted(keeps)],
+                    }), sort_keys=True)
+                    jobs[(wvid, wname, pass_kind)] = RenderJob(
+                        view_id=wvid, view_kind="view", name=wname, pass_kind=pass_kind,
+                        show_groups=walk_show, mask_groups=mask, lights_ceiling=1.0, active_light_opts=(),
+                        input_hash=hashlib.sha256(wblob.encode("utf-8")).hexdigest(), walk_frame=i,
+                    )
     return list(jobs.values())
 
 
@@ -206,6 +248,43 @@ def is_cached(job_dir: Path, job: RenderJob) -> bool:
 
 def pending_jobs(job_dir: Path, jobs: list[RenderJob]) -> list[RenderJob]:
     return [j for j in jobs if not is_cached(job_dir, j)]
+
+
+def select_render_jobs(
+    room: dict[str, Any],
+    design: dict[str, Any],
+    engine_dir: Path | None = None,
+    *,
+    job_dir: Path | None = None,
+    walk: bool = False,
+    force: bool = False,
+    spp: int = 64,
+    pct: int = 100,
+    view_filter: set[str] | None = None,
+) -> tuple[list[RenderJob], list[RenderJob]]:
+    """Return ``(planned, todo)`` jobs for either main renders (``walk=False``) or ``--walk``."""
+    all_jobs = plan_jobs(room, design, engine_dir, spp=spp, pct=pct, view_filter=view_filter)
+    if not walk:
+        planned = [j for j in all_jobs if j.walk_frame is None]
+        todo = planned if (force or job_dir is None) else pending_jobs(job_dir, planned)
+        return planned, todo
+
+    wcfg = design.get("walk")
+    if wcfg is None:
+        return [], []
+
+    plan = Plan(room, design)
+    keeps = {k for k in plan.by_id if k.startswith("keep_")}
+    base_key = (wcfg["view"], plan.base_name(keeps), "L")
+    base_job = next((j for j in all_jobs if (j.view_id, j.name, j.pass_kind) == base_key), None)
+    walk_jobs = [j for j in all_jobs if j.walk_frame is not None]
+    planned = ([base_job] if base_job is not None else []) + walk_jobs
+
+    if job_dir is None:
+        return planned, planned
+    base_todo = [base_job] if (base_job is not None and not is_cached(job_dir, base_job)) else []
+    walk_todo = walk_jobs if force else pending_jobs(job_dir, walk_jobs)
+    return planned, base_todo + walk_todo
 
 
 def write_hash(job_dir: Path, job: RenderJob) -> None:

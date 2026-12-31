@@ -210,7 +210,7 @@ def test_free_standing_thing():
     room, design = _load_example()
     table = {"part": "base_cabinet", "wall": "front", "at": 40, "z": 0, "off": 20, "size": [24, 20, 34.5]}
     design["options"].append({"id": "table", "name": "Table", "parts": [table]})
-    design["views"][0]["eye"], design["views"][1]["eye"], design["stops"] = [84, 74, 62], [84, 60, 62], []
+    design["views"][0]["eye"], design["views"][1]["eye"], design["stops"], design["walk"] = [84, 74, 62], [84, 60, 62], [], None
     validate_design(design, room)
     for bad, word in (({"off": 45}, "overlapping|overlaps"), ({"off": 80}, "sticks out"), ({"off": -1}, ".off")):
         design["options"][-1]["parts"] = [{**table, **bad}]
@@ -340,3 +340,52 @@ def test_ids_reject_unsafe_characters():
             d_bad[section][0]["id"] = bad_id
             with pytest.raises(ValidationError):
                 validate_design(d_bad, room)
+
+
+def test_walk_path_validation():
+    room, design = _load_example()
+
+    # Unknown view
+    d_view = copy.deepcopy(design)
+    d_view["walk"] = {"view": "no_such_view", "points": [[54, 72], [44, 56], [30, 40]]}
+    with pytest.raises(ValidationError) as exc:
+        validate_design(d_view, room)
+    assert any("walk.view" in e for e in exc.value.errors)
+
+    # Wrong point count
+    for bad_pts in ([[50, 50]], [[50, 50], [45, 50], [40, 50], [35, 50], [30, 50]]):
+        d_pts = copy.deepcopy(design)
+        d_pts["walk"] = {"view": "counter", "points": bad_pts}
+        with pytest.raises(ValidationError) as exc:
+            validate_design(d_pts, room)
+        assert any("walk.points" in e for e in exc.value.errors)
+
+    # Outside room
+    d_out = copy.deepcopy(design)
+    d_out["walk"] = {"view": "counter", "points": [[60, 60], [110, 60]]}
+    with pytest.raises(ValidationError) as exc:
+        validate_design(d_out, room)
+    assert any("outside" in e for e in exc.value.errors)
+
+    # Too near solid room thing (washer at y=0..28 -> y=34 is 6" < 9")
+    d_thing = copy.deepcopy(design)
+    d_thing["walk"] = {"view": "counter", "points": [[50, 50], [45, 34]]}
+    with pytest.raises(ValidationError) as exc:
+        validate_design(d_thing, room)
+    assert any("washer" in e and "9" in e for e in exc.value.errors)
+
+    # Too near option part reaching < 65" (counter at x=0..18, y=32..80 -> x=24 is 6" < 9")
+    d_opt = copy.deepcopy(design)
+    d_opt["walk"] = {"view": "counter", "points": [[40, 55], [24, 55]]}
+    with pytest.raises(ValidationError) as exc:
+        validate_design(d_opt, room)
+    assert any("counter" in e and "9" in e for e in exc.value.errors)
+
+    # High part >= 65" (rod at z=72..74 on left wall x=0..12, y=32..68) does not block walk
+    d_high = copy.deepcopy(design)
+    d_high["options"] = [o for o in d_high["options"] if o["id"] not in ("counter", "baskets", "rod")]
+    d_high["looks"] = []
+    d_high["options"].append({"id": "high_rod", "name": "High rod", "parts": [
+        {"part": "hanging_rod", "wall": "left", "at": 16, "z": 72, "size": [36, 12, 2]}]})
+    d_high["walk"] = {"view": "counter", "points": [[36, 55], [8, 55]]}
+    validate_design(d_high, room)

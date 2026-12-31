@@ -1,4 +1,4 @@
-const {VIEWS,STOPS,ROUNDS,LIGHTS,OPTIONS,KEEP,LOOKS,GROUPS,ADDONS,EMAIL,TITLE,CLIENT,FROM}=DATA;
+const {VIEWS,STOPS,ROUNDS,LIGHTS,OPTIONS,KEEP,LOOKS,GROUPS,ADDONS,EMAIL,TITLE,CLIENT,FROM,WALK}=DATA;
 const $=q=>document.querySelector(q),all=q=>[...document.querySelectorAll(q)],el=i=>document.getElementById(i),c=i=>!!el(i)?.checked;
 const body=document.body,root=document.documentElement,pic=$('.pic'),calm=matchMedia('(prefers-reduced-motion:reduce)');
 const money=n=>(n<0?'-$':'$')+Math.abs(n).toLocaleString('en-US');
@@ -91,10 +91,108 @@ function setOptions(ids){
   }
 }
 
+// Walk animation
+const walkCtrl=(()=>{
+  const btn=$('.walk-btn');
+  if(!WALK||!btn)return{onOptionsChange(){},onViewChange(){}};
+  const wrap=$('.v-'+WALK.view);
+  const cvP=wrap?.querySelector('.walk-person'),cvS=wrap?.querySelector('.walk-shadow');
+  if(!wrap||!cvP||!cvS)return{onOptionsChange(){},onViewChange(){}};
+  const ctxP=cvP.getContext('2d'),ctxS=cvS.getContext('2d');
+  let shown=false,playing=false,walkGen=0,sheetsP=null,lastFrame=-1;
+
+  const decodeImg=src=>{const i=new Image();i.src=src;return i.decode().then(()=>i)};
+  const loadSheets=()=>{if(!sheetsP)sheetsP=Promise.all([decodeImg(WALK.person),decodeImg(WALK.shadow)]);return sheetsP};
+
+  function drawFrame(idx,imP,imS){
+    const cols=WALK.columns,rows=Math.ceil(WALK.frames/cols);
+    const cw=imP.naturalWidth/cols,ch=imP.naturalHeight/rows;
+    if(cvP.width!==cw||cvP.height!==ch){cvP.width=cw;cvP.height=ch}
+    if(cvS.width!==cw||cvS.height!==ch){cvS.width=cw;cvS.height=ch}
+    const cx=(idx%cols)*cw,cy=Math.floor(idx/cols)*ch;
+    ctxS.globalCompositeOperation='source-over';
+    ctxS.clearRect(0,0,cw,ch);
+    ctxS.drawImage(imS,cx,cy,cw,ch,0,0,cw,ch);
+    ctxP.globalCompositeOperation='source-over';
+    ctxP.clearRect(0,0,cw,ch);
+    ctxP.drawImage(imP,cx,cy,cw,ch,0,0,cw,ch);
+
+    const [wx0,wy0,wx1,wy1]=WALK.box,sx=cw/(wx1-wx0),sy=ch/(wy1-wy0);
+    for(const [oid,frames] of Object.entries(WALK.nearer||{})){
+      if(!frames.includes(idx))continue;
+      for(const item of (WALK.layers?.[oid]||[])){
+        const optImg=[...wrap.querySelectorAll(`.ly.over[data-k="${CSS.escape(item.k)}"],.ly.over[data-k="${CSS.escape(item.k+'-lit')}"]`)]
+          .find(im=>getComputedStyle(im).visibility==='visible');
+        if(!optImg||!optImg.complete||!optImg.naturalWidth)continue;
+        const [lx0,ly0,lx1,ly1]=item.box;
+        const dx=(lx0-wx0)*sx,dy=(ly0-wy0)*sy,dw=(lx1-lx0)*sx,dh=(ly1-ly0)*sy;
+        ctxP.globalCompositeOperation='destination-out';
+        ctxP.drawImage(optImg,dx,dy,dw,dh);
+        ctxP.globalCompositeOperation='source-over';
+        ctxS.globalCompositeOperation='destination-out';
+        ctxS.drawImage(optImg,dx,dy,dw,dh);
+        ctxS.globalCompositeOperation='source-over';
+      }
+    }
+    lastFrame=idx;
+  }
+
+  function hide(){
+    walkGen++;shown=false;playing=false;lastFrame=-1;
+    btn.textContent='Show someone walking in';
+    btn.setAttribute('aria-pressed','false');
+    cvP.classList.remove('on');cvS.classList.remove('on');
+    ctxP.clearRect(0,0,cvP.width,cvP.height);
+    ctxS.clearRect(0,0,cvS.width,cvS.height);
+  }
+
+  async function play(){
+    const tab=el('view_'+WALK.view);
+    if(tab&&(!tab.checked||c('look'))){tab.checked=true;wasShown=currentShown();around.refresh()}
+    el('today').checked=false;
+    shown=true;playing=true;lastFrame=-1;
+    btn.textContent='Hide the person';
+    btn.setAttribute('aria-pressed','true');
+    cvP.classList.add('on');cvS.classList.add('on');
+    const my=++walkGen;
+    let imP,imS;
+    try{[imP,imS]=await loadSheets()}catch{if(my===walkGen)hide();return}
+    if(my!==walkGen||!shown)return;
+    const endIdx=WALK.frames-1;
+    if(calm.matches){playing=false;drawFrame(endIdx,imP,imS);return}
+    const fps=WALK.fps||15,t0=performance.now();
+    (function step(now){
+      if(my!==walkGen||!shown)return;
+      const idx=Math.min(endIdx,Math.floor(Math.max(now-t0,0)*fps/1000));
+      if(idx!==lastFrame)drawFrame(idx,imP,imS);
+      if(idx<endIdx)requestAnimationFrame(step);
+      else playing=false;
+    })(t0);
+  }
+
+  btn.addEventListener('click',()=>shown?hide():play());
+
+  return{
+    async onOptionsChange(){
+      if(!shown)return;
+      walkGen++;playing=false;
+      const my=walkGen;
+      try{
+        const [imP,imS]=await loadSheets();
+        if(my===walkGen&&shown)drawFrame(WALK.frames-1,imP,imS);
+      }catch{if(my===walkGen)hide()}
+    },
+    onViewChange(){
+      if(shown&&(c('look')||currentView()!==WALK.view))hide();
+    },
+  };
+})();
+
 $('form').addEventListener('change',()=>{
   el('today').checked=false;
   updatePrices();
   syncLayers();
+  walkCtrl.onOptionsChange();
 });
 
 all('.look').forEach((btn,i)=>btn.addEventListener('click',()=>{
@@ -102,11 +200,12 @@ all('.look').forEach((btn,i)=>btn.addEventListener('click',()=>{
   setOptions(LOOKS[i].options);
   updatePrices();
   syncLayers();
+  walkCtrl.onOptionsChange();
 }));
 
 for(const v of VIEWS){
   const tab=el('view_'+v.id);
-  if(tab)tab.addEventListener('change',()=>{anims.forEach(a=>a.finish());anims=[];wasShown=currentShown()});
+  if(tab)tab.addEventListener('change',()=>{anims.forEach(a=>a.finish());anims=[];wasShown=currentShown();walkCtrl.onViewChange()});
 }
 
 // 360 WebGL Panorama viewer with stop-to-stop arrows
@@ -246,7 +345,7 @@ const around=(()=>{
   }};
 })();
 
-el('look')?.addEventListener('change',()=>around.open());
+el('look')?.addEventListener('change',()=>{walkCtrl.onViewChange();around.open()});
 
 // Before/after slider
 const X=el('x'),grip=$('.grip');

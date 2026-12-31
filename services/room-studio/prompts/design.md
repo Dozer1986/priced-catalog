@@ -29,7 +29,9 @@ You are designing remodel options for a room whose measured geometry (`room.json
 - `"views"`: **2 to 4** camera views `[{"id": "...", "name": "...", "eye": [x, y, z], "look_at": [x, y, z], "fov": <deg>, "size": [width, height]}]` (e.g., `[1600, 1200]`; `id` MUST match `[A-Za-z0-9_-]+`).
   - Every `eye` MUST be inside the room polygon, at least `10"` from every wall, floor, ceiling, and every solid existing or option part!
 - `"stops"`: **1 to 3** 360-degree look-around stops `[{"id": "...", "name": "...", "eye": [x, y, z]}]` (each `eye` also >= `10"` clear of walls, floor, ceiling, and all solid parts; `id` MUST match `[A-Za-z0-9_-]+` and must not collide with `views` ids).
-- `"walk"`: `null`.
+- `"walk"`: `null`, or `{"view": "<view_id>", "points": [[x, y], ...]}` (2 to 4 floor points in inches, in walking order, defining a smooth Bezier path for a `65"`-tall person who walks in and stops facing the final direction).
+  - `"view"` MUST be one of the `views` ids where the walk is clearly visible.
+  - Every sample along the path MUST lie inside the room polygon and stay at least `9"` clear of every solid existing thing and solid option part that reaches lower than `65"`. A path roughly `50"`–`60"` long works best (27 frames at 15 fps). Use `null` if no clear path exists.
 
 ## Output Format
 Return ONLY ONE raw JSON object representing `design.json` on stdout (no markdown fences, no commentary).

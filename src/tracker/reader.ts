@@ -29,21 +29,36 @@ export async function prepareFile(file: File): Promise<{ blob: Blob; ext: 'jpg' 
   return { blob, ext: 'jpg' };
 }
 
-/** The reader service sits on the sync URL's host, port 8446. */
-export function readerUrl(syncUrl: string, path = '/extract'): string {
+/** A local service sits on the sync URL's host at the given port (default 8446 for reader). */
+export function readerUrl(syncUrl: string, path = '/extract', port = 8446): string {
   const u = new URL(syncUrl);
-  return `${u.protocol}//${u.hostname}:8446${path}`;
+  return `${u.protocol}//${u.hostname}:${port}${path}`;
 }
 
-async function readerFetch(path: string, body: BodyInit, contentType: string, service = 'receipt reader'): Promise<Response> {
+export async function readerFetch(
+  path: string,
+  body?: BodyInit,
+  contentType?: string,
+  service = 'receipt reader',
+  port = 8446,
+  method = 'POST',
+): Promise<Response> {
   const creds = getStoredSyncCredentials();
   if (!creds || !creds.url.trim()) throw new Error(`Set up sync in Settings first; the ${service} uses the same login.`);
+  let url: string;
+  try {
+    url = readerUrl(creds.url.trim(), path, port);
+  } catch {
+    throw new Error(`Sync URL in Settings is not valid for ${service}.`);
+  }
   try {
     const login = Array.from(new TextEncoder().encode(`${creds.username}:${creds.password}`), (b) => String.fromCharCode(b)).join('');
-    return await fetch(readerUrl(creds.url.trim(), path), {
-      method: 'POST',
-      headers: { Authorization: `Basic ${btoa(login)}`, 'Content-Type': contentType },
-      body,
+    const headers: Record<string, string> = { Authorization: `Basic ${btoa(login)}` };
+    if (contentType) headers['Content-Type'] = contentType;
+    return await fetch(url, {
+      method,
+      headers,
+      ...(body !== undefined ? { body } : {}),
     });
   } catch {
     throw new Error(`Could not reach the ${service}. Are you on the tailnet?`);

@@ -10,7 +10,7 @@ offices/bars/living. Later: surface-only jobs (a backsplash), so a job has a `ki
 - This repo is public: no client data, photos or addresses here. Jobs live in `$ROOM_STUDIO_JOBS/<job id>/` on CT100
   (default `/root/work/rooms`), never in git.
 - Every number in `room.json` says where it came from: `taped`, `fitted` (from the photos) or `guessed`.
-  A page can be previewed with fitted numbers; the final price needs every number the parts depend on to be `taped`.
+  A page can be previewed with fitted numbers; the final price needs every wall length and the ceiling height `taped`, plus every opening and thing on the option's walls and their two neighbors (or every opening and thing in the room when a part stands free of its wall).
 - The client sees one price per job and the working days. Never hours, a rate, single material prices, or a line marked `private`.
 - Deterministic code does geometry, rendering, prices and checks. Claude only reads photos and proposes options, and writes
   JSON that a schema check accepts or rejects.

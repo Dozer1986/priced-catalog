@@ -236,72 +236,59 @@ def test_option_days_quarter_rounding_and_no_hours_leak_in_page(tmp_path: Path):
 
 def test_is_final_price_checks_walls_ceiling_openings_and_things():
     room, design, _ = _example_data()
-    # Example room has ceiling=taped, back=taped, sink/washer/dryer=fitted, outlet1=guessed
-    # Options on back depend on sink/washer/dryer -> NOT final yet
-    assert not is_final_price(room, design, ["upper"])
-    assert not is_final_price(room, design, ["tile"])
-    assert not is_final_price(room, design, ["shiplap"])
-    assert not is_final_price(room, design, ["cabinet"])
 
-    # Tape sink and washer (near upper at 2..26), keep distant dryer (at 60..89) fitted.
-    # Because upper sits at at=2 (< 10" from left wall corner), left wall and outlet1 must also be taped.
-    r_taped = copy.deepcopy(room)
-    r_taped["things"][0]["source"] = "taped"  # sink
-    r_taped["things"][1]["source"] = "taped"  # washer
-    assert not is_final_price(r_taped, design, ["upper"])
-    r_taped["walls"][3]["length"]["source"] = "taped"  # left wall
-    r_taped["things"][3]["source"] = "taped"  # outlet1
-    assert is_final_price(r_taped, design, ["upper"])
-    # tile and shiplap span full back wall behind fitted dryer -> still NOT final
-    assert not is_final_price(r_taped, design, ["tile"])
-    assert not is_final_price(r_taped, design, ["shiplap"])
+    # 1. An option with no part and no finish depends on nothing measured
+    d_bare = copy.deepcopy(design)
+    d_bare["options"] = [{"id": "consult", "name": "Design consult", "hours": 1, "materials": 0}]
+    d_bare["looks"] = []
+    assert is_final_price(room, d_bare, ["consult"])
 
-    # Tape dryer too -> tile and shiplap are final when ceiling is taped
-    r_taped["things"][2]["source"] = "taped"
-    assert is_final_price(r_taped, design, ["tile"])
-    assert is_final_price(r_taped, design, ["shiplap"])
+    # 2. Every wall length and the ceiling height must be taped (even an opposite untaped wall blocks final price)
+    r_all_taped = copy.deepcopy(room)
+    r_all_taped["ceiling"]["source"] = "taped"
+    for w in r_all_taped["walls"]:
+        w["length"]["source"] = "taped"
+    for op in r_all_taped["openings"]:
+        op["source"] = "taped"
+    for th in r_all_taped["things"]:
+        th["source"] = "taped"
+    assert is_final_price(r_all_taped, design, ["upper"])
 
-    # Untaped ceiling -> shiplap (to=96) is NOT final, while upper (z=54, h=30 -> 84) and tile (to=54) ARE final
-    r_no_ceil = copy.deepcopy(r_taped)
+    r_no_ceil = copy.deepcopy(r_all_taped)
     r_no_ceil["ceiling"]["source"] = "fitted"
-    assert not is_final_price(r_no_ceil, design, ["shiplap"])
-    assert is_final_price(r_no_ceil, design, ["upper"])
-    assert is_final_price(r_no_ceil, design, ["tile"])
+    assert not is_final_price(r_no_ceil, design, ["upper"])
 
-    # Opening on taped wall: window at right (at=30..60, z=44..80)
-    r_win = copy.deepcopy(r_taped)
-    r_win["walls"][1]["length"]["source"] = "taped"
-    d_win = copy.deepcopy(design)
-    d_win["options"] = [
-        {"id": "low_tile", "name": "Low tile", "finish": {"kind": "tile", "wall": "right", "from": 0, "to": 30}},
-        {"id": "high_shelf", "name": "Near win", "parts": [{"part": "shelf", "wall": "right", "at": 4, "z": 50, "size": [20, 10, 1.5]}]},
-        {"id": "far_shelf", "name": "Far win", "parts": [{"part": "shelf", "wall": "right", "at": 4, "z": 50, "size": [10, 10, 1.5]}]},
-    ]
-    d_win["looks"] = []
-    # window is fitted (z/height untaped) -> low_tile unclear, high_shelf within 10" -> both NOT final; far_shelf > 10" away -> final
-    assert untaped_options(r_win, d_win) == {"low_tile", "high_shelf"}
-    # Taping window z & height clarifies low_tile does not overlap 44..80, while high_shelf still needs window.at/width
-    r_win["openings"][1]["taped"] = ["z", "height"]
-    assert untaped_options(r_win, d_win) == {"high_shelf"}
-    # Taping entire window makes all three final
-    r_win["openings"][1]["source"] = "taped"
-    assert untaped_options(r_win, d_win) == set()
+    r_opp_wall = copy.deepcopy(r_all_taped)
+    r_opp_wall["walls"][2]["length"]["source"] = "fitted"  # front wall (opposite back)
+    assert not is_final_price(r_opp_wall, design, ["upper"])
 
-    # Free-standing part (off > 0) depends on perpendicular walls, and corner-adjacent part depends on corner things/openings
-    r_adj = copy.deepcopy(r_taped)
-    r_adj["walls"][1]["length"]["source"] = "fitted"  # right wall untaped
-    r_adj["openings"][1]["source"] = "fitted"  # window on right
-    d_adj = copy.deepcopy(design)
-    d_adj["options"] = [
+    # 3. Attached option checks touched walls + their two neighbors, ignoring opposite wall openings/things
+    r_opp_door = copy.deepcopy(r_all_taped)
+    r_opp_door["openings"][0]["source"] = "fitted"  # door on opposite front wall
+    assert is_final_price(r_opp_door, design, ["upper"])
+
+    r_adj_win = copy.deepcopy(r_all_taped)
+    r_adj_win["openings"][1]["source"] = "fitted"  # window on neighboring right wall
+    assert not is_final_price(r_adj_win, design, ["upper"])
+
+    r_adj_outlet = copy.deepcopy(r_all_taped)
+    r_adj_outlet["things"][3]["source"] = "guessed"  # outlet1 on neighboring left wall
+    assert not is_final_price(r_adj_outlet, design, ["upper"])
+
+    # 4. Option with a free-standing part (off > 0) checks every opening and thing in the room
+    d_free = copy.deepcopy(design)
+    d_free["options"] = [
         {"id": "freestanding", "name": "Island", "parts": [{"part": "island", "wall": "back", "at": 30, "off": 40, "z": 0, "size": [30, 20, 36]}]},
-        {"id": "near_right", "name": "Corner shelf", "parts": [{"part": "shelf", "wall": "back", "at": 70, "z": 60, "size": [24, 10, 1.5]}]},
     ]
-    d_adj["looks"] = []
-    # right wall is untaped -> both freestanding (off=40) and near_right (at=70..94, <10" from right) are untaped
-    assert untaped_options(r_adj, d_adj) == {"freestanding", "near_right"}
-    r_adj["walls"][1]["length"]["source"] = "taped"
-    # right wall taped, window on right at=30..60 is far (> 20") from back/right corner -> both final
-    assert untaped_options(r_adj, d_adj) == set()
-    # Add an untaped thing on right wall near the back/right corner (at=2..16) -> near_right becomes untaped
-    r_adj["things"].append({"id": "corner_cab", "part": "base_cabinet", "wall": "right", "at": 2, "z": 0, "size": [14, 16, 34.5], "source": "fitted"})
-    assert "near_right" in untaped_options(r_adj, d_adj)
+    d_free["looks"] = []
+    assert is_final_price(r_all_taped, d_free, ["freestanding"])
+    assert not is_final_price(r_opp_door, d_free, ["freestanding"])
+
+    # 5. Free-standing thing (off > 0) requires source == "taped" (even if all other fields are in taped)
+    r_free_thing = copy.deepcopy(r_all_taped)
+    r_free_thing["things"].append(
+        {"id": "stool1", "part": "stool_back", "wall": "front", "at": 10, "off": 24, "z": 0, "size": [17, 18, 41], "source": "fitted", "taped": ["at", "w", "d", "h"]}
+    )
+    assert not is_final_price(r_free_thing, d_free, ["freestanding"])
+    r_free_thing["things"][-1]["source"] = "taped"
+    assert is_final_price(r_free_thing, d_free, ["freestanding"])

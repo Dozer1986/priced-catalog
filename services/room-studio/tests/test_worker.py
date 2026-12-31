@@ -1082,15 +1082,26 @@ def test_apply_confirm_single_shape_and_no_half_apply(env_setup):
         )
         assert c_nan == 400
 
+        # Changing a non-resizable thing axis (outlet depth) is refused with 400; confirming its fixed size succeeds
+        c_fixed, _, b_fixed = _http(
+            f"{base}/jobs/job-confirm-shape/confirm",
+            method="POST",
+            json_body={"numbers": {"thing.outlet1.d": 1.5}},
+        )
+        assert c_fixed == 400
+        assert "depth" in json.loads(b_fixed)["error"].lower()
+        assert json.loads((jdir / "room.json").read_text())["things"][3]["size"][1] == 0.3
+
         # Valid single-shape confirm updates room.json
         c_ok, _, b_ok = _http(
             f"{base}/jobs/job-confirm-shape/confirm",
             method="POST",
-            json_body={"numbers": {"ceiling": 100.0, "wall.front": 96.0, "opening.door.width": 30.0, "thing.sink.w": 24.0}},
+            json_body={"numbers": {"ceiling": 100.0, "wall.front": 96.0, "opening.door.width": 30.0, "thing.sink.w": 24.0, "thing.outlet1.d": 0.3}},
         )
         assert c_ok == 200
         updated_room = json.loads(b_ok)["room"]
         assert updated_room["ceiling"] == {"value": 100.0, "source": "taped"}
+        assert "d" in updated_room["things"][3]["taped"]
     finally:
         q.stop()
         srv.shutdown()

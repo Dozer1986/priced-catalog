@@ -144,16 +144,20 @@ const around=(()=>{
   function updateArrows(){
     const box=$('.stop-arrows'),nav=$('.stop-nav');
     if(!box)return;
-    if(STOPS.length<=1){box.innerHTML='';if(nav)nav.innerHTML='';return}
+    if(STOPS.length<=1){box.textContent='';if(nav)nav.textContent='';return}
     if(nav&&!nav.children.length){
-      nav.innerHTML=STOPS.map((s,i)=>`<button type="button" class="stop-btn" data-stop="${i}">${s.name}</button>`).join('');
+      STOPS.forEach((s,i)=>{
+        const b=document.createElement('button');
+        b.type='button';b.className='stop-btn';b.dataset.stop=i;b.textContent=s.name;
+        nav.appendChild(b);
+      });
       nav.addEventListener('click',e=>{const b=e.target.closest('[data-stop]');if(b)setStop(+b.dataset.stop)});
     }
     if(nav)[...nav.children].forEach((b,i)=>b.setAttribute('aria-current',i===curStop?'true':'false'));
     const cur=STOPS[curStop],w=cv.clientWidth,h=cv.clientHeight;
     if(!w||!h)return;
     const halfY=HALF*h/w,cp=Math.cos(pitch),sp=Math.sin(pitch);
-    const arrows=[];
+    box.textContent='';
     STOPS.forEach((st,i)=>{
       if(i===curStop)return;
       const dx=st.eye[0]-cur.eye[0],dy=st.eye[1]-cur.eye[1],dz=st.eye[2]-cur.eye[2];
@@ -164,11 +168,14 @@ const around=(()=>{
       if(rz>0.2){
         const sx=(0.5+0.5*(rx/rz)/HALF)*100,sy=(0.5-0.5*(ry/rz)/halfY)*100;
         if(sx>8&&sx<92&&sy>12&&sy<88){
-          arrows.push(`<button type="button" class="stop-arrow" data-stop="${i}" style="left:${sx.toFixed(1)}%;top:${sy.toFixed(1)}%">Go to ${st.name}</button>`);
+          const b=document.createElement('button');
+          b.type='button';b.className='stop-arrow';b.dataset.stop=i;
+          b.style.left=sx.toFixed(1)+'%';b.style.top=sy.toFixed(1)+'%';
+          b.textContent='Go to '+st.name;
+          box.appendChild(b);
         }
       }
     });
-    box.innerHTML=arrows.join('');
   }
 
   $('.stop-arrows')?.addEventListener('click',e=>{const b=e.target.closest('[data-stop]');if(b)setStop(+b.dataset.stop)});

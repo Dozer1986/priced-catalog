@@ -26,8 +26,9 @@ from typing import Any
 from PIL import Image, UnidentifiedImageError
 
 from claude_steps import _write_bytes_atomic, _write_json_atomic
+from partslib import PARTS
 from price import validate_prices
-from schema import ValidationError as SchemaValidationError, validate_design
+from schema import SIZE_TOL, ValidationError as SchemaValidationError, validate_design
 
 ENGINE_DIR = Path(__file__).resolve().parent
 ENGINE_FILES = ("jobs.py", "layers.py", "check_layers.py", "render.py", "scene.py", "schema.py")
@@ -759,6 +760,12 @@ def apply_confirm(job_dir: Path, payload: Any) -> tuple[dict[str, Any], bool]:
                     th["pm"].pop(fk, None)
             else:
                 idx = ("w", "d", "h").index(fk)
+                spec = PARTS.get(th.get("part", ""))
+                if spec is not None and not spec.resizable[idx] and abs(val - float(spec.default_size[idx])) > SIZE_TOL:
+                    axis = ("width", "depth", "height")[idx]
+                    raise BadRequestError(
+                        f"{th.get('part', tid)} {axis} is fixed at {spec.default_size[idx]:g}\" and cannot be changed."
+                    )
                 changed = changed or abs(val - float(th["size"][idx])) > 1e-6
                 th["size"][idx] = val
                 if isinstance(th.get("pm"), dict) and isinstance(th["pm"].get("size"), list):

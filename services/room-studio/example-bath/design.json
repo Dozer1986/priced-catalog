@@ -1,0 +1,91 @@
+{
+  "version": 1,
+  "title": "Bathroom remodel concept",
+  "options": [
+    {
+      "id": "vanity_oak",
+      "group": "vanity",
+      "name": "Warm wood vanity",
+      "text": "42 inch vanity with double doors and sink.",
+      "parts": [
+        {"part": "vanity", "wall": "left", "at": 12, "z": 0, "size": [42, 21.5, 34.5], "doors": 2, "color": "#8a7968"}
+      ],
+      "hours": 4,
+      "materials": 780
+    },
+    {
+      "id": "vanity_white",
+      "group": "vanity",
+      "name": "White vanity",
+      "text": "42 inch painted white vanity with sink.",
+      "parts": [
+        {"part": "vanity", "wall": "left", "at": 12, "z": 0, "size": [42, 21.5, 34.5], "doors": 2, "color": "#e8e5de"}
+      ],
+      "hours": 4,
+      "materials": 760
+    },
+    {
+      "id": "mirror_opt",
+      "group": "wall_mirror",
+      "name": "Framed mirror",
+      "text": "Slim dark-framed bathroom mirror.",
+      "parts": [
+        {"part": "mirror", "wall": "left", "at": 18, "z": 42, "size": [30, 1.2, 36]}
+      ],
+      "hours": 1,
+      "materials": 210
+    },
+    {
+      "id": "med_cab",
+      "group": "wall_mirror",
+      "name": "Medicine cabinet",
+      "text": "Mirrored surface-mount medicine cabinet.",
+      "parts": [
+        {"part": "medicine_cabinet", "wall": "left", "at": 22, "z": 42, "size": [22, 5.5, 30]}
+      ],
+      "hours": 2,
+      "materials": 340
+    },
+    {
+      "id": "sconces",
+      "name": "Vanity wall sconces",
+      "text": "Pair of warm wall sconces flanking the mirror.",
+      "parts": [
+        {"part": "sconce", "wall": "left", "at": 10, "z": 54, "size": [5.5, 6.0, 13.0]},
+        {"part": "sconce", "wall": "left", "at": 50, "z": 54, "size": [5.5, 6.0, 13.0]}
+      ],
+      "hours": 2.5,
+      "materials": 240
+    },
+    {
+      "id": "shower_tile",
+      "name": "Subway tile wall",
+      "text": "Full-height white subway tile on the shower wall.",
+      "finish": {"kind": "tile", "wall": "back", "from": 0, "to": 96, "tile": [8, 2.5], "color": "#eef0ee"},
+      "hours": 6,
+      "materials": 420
+    },
+    {
+      "id": "soaking_tub",
+      "name": "Soaking tub",
+      "text": "60 inch soaking tub along the front wall.",
+      "parts": [
+        {"part": "tub", "wall": "front", "at": 4, "z": 0, "size": [60, 32, 20]}
+      ],
+      "hours": 5,
+      "materials": 890
+    }
+  ],
+  "looks": [
+    {"name": "Warm vanity and tub", "options": ["vanity_oak", "mirror_opt", "sconces", "shower_tile", "soaking_tub"]},
+    {"name": "Clean white bath", "options": ["vanity_white", "med_cab", "shower_tile"]}
+  ],
+  "views": [
+    {"id": "vanity_view", "name": "Vanity Wall", "eye": [90, 52, 56], "look_at": [10, 54, 42], "fov": 78, "size": [1400, 1050]},
+    {"id": "shower_view", "name": "Shower Wall", "eye": [90, 48, 58], "look_at": [36, 20, 42], "fov": 78, "size": [1400, 1050]}
+  ],
+  "stops": [
+    {"id": "middle", "name": "Middle of the room", "eye": [60, 50, 60]}
+  ],
+  "walk": null
+}

@@ -1,0 +1,84 @@
+{
+  "version": 1,
+  "title": "Kitchen remodel concept",
+  "options": [
+    {
+      "id": "hood_opt",
+      "name": "Stainless range hood",
+      "text": "30 inch chimney range hood above the stove.",
+      "parts": [
+        {"part": "hood", "wall": "back", "at": 60, "z": 64, "size": [30, 20, 28]}
+      ],
+      "hours": 3,
+      "materials": 480
+    },
+    {
+      "id": "counters",
+      "name": "Quartz countertops",
+      "text": "White quartz counters with backsplash lip.",
+      "parts": [
+        {"part": "counter_run", "wall": "back", "at": 36, "z": 34.5, "size": [24, 25, 1.5], "back": true},
+        {"part": "counter_run", "wall": "back", "at": 90, "z": 34.5, "size": [24, 25, 1.5], "back": true},
+        {"part": "counter_run", "wall": "left", "at": 30, "z": 34.5, "size": [24, 25, 1.5], "back": true}
+      ],
+      "hours": 4,
+      "materials": 860
+    },
+    {
+      "id": "island_opt",
+      "name": "Kitchen island",
+      "text": "Six-foot island with overhang for seating.",
+      "parts": [
+        {"part": "island", "wall": "back", "at": 44, "off": 62, "z": 0, "size": [72, 38, 36], "color": "#2d3b42"}
+      ],
+      "hours": 6,
+      "materials": 1600
+    },
+    {
+      "id": "pendants",
+      "name": "Island pendant lights",
+      "text": "Two warm pendants centered above the island.",
+      "needs": "island_opt",
+      "near": ["island_opt"],
+      "parts": [
+        {"part": "pendant", "wall": "back", "at": 56, "off": 74, "z": 64, "size": [14, 14, 32]},
+        {"part": "pendant", "wall": "back", "at": 90, "off": 74, "z": 64, "size": [14, 14, 32]}
+      ],
+      "hours": 2.5,
+      "materials": 340
+    },
+    {
+      "id": "stools",
+      "name": "Island bar stools",
+      "text": "Two counter-height stools at the island overhang.",
+      "needs": "island_opt",
+      "near": ["island_opt"],
+      "parts": [
+        {"part": "stool_back", "wall": "back", "at": 54, "off": 101, "z": 0, "size": [17, 18, 41]},
+        {"part": "stool_back", "wall": "back", "at": 88, "off": 101, "z": 0, "size": [17, 18, 41]}
+      ],
+      "hours": 0.5,
+      "materials": 380
+    },
+    {
+      "id": "backsplash",
+      "name": "Subway tile backsplash",
+      "text": "White tile between counters and hood.",
+      "finish": {"kind": "tile", "wall": "back", "from": 36, "to": 64, "tile": [8, 2.5], "color": "#f1efea"},
+      "hours": 4,
+      "materials": 260
+    }
+  ],
+  "looks": [
+    {"name": "Full kitchen with island", "options": ["hood_opt", "counters", "island_opt", "pendants", "stools", "backsplash"]},
+    {"name": "Perimeter only", "options": ["hood_opt", "counters", "backsplash"]}
+  ],
+  "views": [
+    {"id": "kitchen_main", "name": "Range Wall", "eye": [152, 126, 62], "look_at": [62, 24, 42], "fov": 78, "size": [1400, 1050]},
+    {"id": "kitchen_sink", "name": "Sink Wall", "eye": [132, 126, 62], "look_at": [12, 72, 42], "fov": 78, "size": [1400, 1050]}
+  ],
+  "stops": [
+    {"id": "center", "name": "Middle of the kitchen", "eye": [128, 86, 62]}
+  ],
+  "walk": null
+}

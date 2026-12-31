@@ -167,3 +167,30 @@ def cabinet_drawer_front(M, u0: float, u1: float, v0: float, v1: float,
     objs.append(box(cu + pw / 2.0 - 0.35, cu + pw / 2.0, v1, v1 + 0.65, cz - 0.2, cz + 0.2, pull_mat, 0.03, M, group))
     objs.append(box(cu - pw / 2.0 - 0.3, cu + pw / 2.0 + 0.3, v1 + 0.6, v1 + 1.0, cz - 0.25, cz + 0.25, pull_mat, 0.06, M, group))
     return objs
+
+
+def sink_countertop(M, W: float, D: float, z0: float, z1: float,
+                    bowl_w: float, bowl_d: float, bowl_depth: float,
+                    top_mat, bowl_mat, drain_mat, faucet_mat,
+                    group: list | None = None, *, pullout: bool = False):
+    """Build a 4-piece bevelled counter deck around a recessed sink bowl with drain and faucet."""
+    from partslib._geo import box, disc, get_palette, tub
+
+    bw = min(bowl_w, W - 4.0)
+    bd = min(bowl_d, D - 6.0)
+    bu0, bu1 = (W - bw) / 2.0, (W + bw) / 2.0
+    bv0 = max(3.6, (D - bd) * 0.58)
+    bv1 = bv0 + bd
+    objs = [
+        box(0.0, bu0, 0.0, D, z0, z1, top_mat, 0.08, M, group),
+        box(bu1, W, 0.0, D, z0, z1, top_mat, 0.08, M, group),
+        box(bu0, bu1, 0.0, bv0, z0, z1, top_mat, 0.08, M, group),
+        box(bu0, bu1, bv1, D, z0, z1, top_mat, 0.08, M, group),
+        tub(bu0 - 0.4, bu1 + 0.4, bv0 - 0.4, bv1 + 0.4, z1 - bowl_depth, z1 - 0.05,
+            bowl_mat, lip=0.9, deck=0.0, taper=1.2, M=M, group=group),
+        disc((W / 2.0, 0.5 * (bv0 + bv1), z1 - bowl_depth + 0.62), 1.1, 0.08, drain_mat, "Z", 0.02, M=M, group=group),
+        disc((W / 2.0, 0.5 * (bv0 + bv1), z1 - bowl_depth + 0.64), 0.55, 0.1, get_palette()["hole"], "Z", 0.0, M=M, group=group),
+    ]
+    objs.extend(faucet_geo(W / 2.0, min(bv0 * 0.55, 2.5), z1, faucet_mat, M, group, scale=0.85 if pullout else 0.72, pullout=pullout))
+    return objs
+

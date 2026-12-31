@@ -344,6 +344,7 @@ export interface RoomDoc {
   requirements: string[];
   decisions: RoomDecision[];
   design: RoomDesign | null;
+  studioJob?: string;
   createdAt: string;
   _attachments?: PouchDB.Core.Attachments;
 }

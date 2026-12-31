@@ -62,11 +62,12 @@ sudo systemctl restart room-studio-worker
 python3 price.py /root/work/rooms/example2 fetch <area>
 ```
 
-2. Render views/stops and cut WebP layers (`gen/`, `site/img/`, `site/boxes.json`):
+2. Render views/stops (and optional walk frames) and cut WebP layers (`gen/`, `site/img/`, `site/boxes.json`):
 
 ```bash
 cd /root/work/rooms/example2
 SPP=64 render render.py --full-looks
+SPP=64 render render.py --walk   # optional; uses $ROOM_STUDIO_AVATAR (default /root/work/room-studio-avatar)
 uv run layers.py
 uv run check_layers.py
 ```

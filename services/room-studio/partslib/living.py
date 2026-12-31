@@ -486,8 +486,8 @@ def build_pendant(size, M=None, group=None, light_group=None, color: str | None 
         disc((cu, cv, sh_h * 0.35), 1.3, 2.0, pal["lite"], "Z", 0.5, M=M, group=group),
     ]
     lgrp = light_group if light_group is not None else group
-    add_point_light("rs_pendant_pt", (cu, cv, sh_h * 0.35), energy=12000.0, radius=3.0, M=M, group=lgrp)
-    add_spot_light("rs_pendant_spot", (cu, cv, sh_h * 0.25), energy=14000.0, radius=2.5, spot_deg=110.0, M=M, group=lgrp)
+    add_point_light("rs_pendant_pt", (cu, cv, sh_h * 0.35), energy=4500.0, radius=3.0, M=M, group=lgrp)
+    add_spot_light("rs_pendant_spot", (cu, cv, sh_h * 0.25), energy=7000.0, radius=2.5, spot_deg=105.0, M=M, group=lgrp)
     return objs
 
 

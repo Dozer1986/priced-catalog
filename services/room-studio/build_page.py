@@ -8,11 +8,15 @@ import html
 import json
 import math
 import re
+import sys
 from pathlib import Path
 from typing import Any
 
+from PIL import Image
+
+from jobs import DIM
 from price import load_prices, option_days, option_price, quote, untaped_options
-from schema import parse_expr, selected, split_removable, to_css, validate_design, validate_room
+from schema import WALK_FPS, parse_expr, selected, split_removable, to_css, validate_design, validate_room
 
 HERE = Path(__file__).resolve().parent
 FONTS_DIR = HERE / "fonts"
@@ -221,6 +225,69 @@ def build_floor_plan_svg(room: dict[str, Any]) -> str:
     )
 
 
+def _load_walk_data(job_dir: Path, design: dict[str, Any], boxes: dict[str, Any]) -> dict[str, Any] | None:
+    """Validate and encode walk sprite sheets; return None (and log) if missing or broken."""
+    walk_meta = boxes.get("walk")
+    if not walk_meta or design.get("walk") is None:
+        return None
+    try:
+        if not isinstance(walk_meta, dict):
+            raise ValueError("boxes.walk must be an object")
+        vid = walk_meta["view"]
+        view_ids = {v["id"] for v in design.get("views", [])}
+        if vid not in view_ids or vid not in boxes.get("views", {}):
+            raise ValueError(f"unknown walk view {vid!r}")
+        box = walk_meta["box"]
+        if (
+            not isinstance(box, list)
+            or len(box) != 4
+            or not all(isinstance(n, (int, float)) for n in box)
+            or box[2] <= box[0]
+            or box[3] <= box[1]
+        ):
+            raise ValueError(f"invalid walk box {box!r}")
+        frames = int(walk_meta["frames"])
+        columns = int(walk_meta["columns"])
+        if frames <= 0 or columns <= 0:
+            raise ValueError("walk frames and columns must be positive")
+        img_dir = job_dir / "site" / "img" / vid
+        person_path = img_dir / str(walk_meta["sheet"])
+        shadow_path = img_dir / str(walk_meta["shadow"])
+        for p in (person_path, shadow_path):
+            if not p.is_file():
+                raise FileNotFoundError(f"missing walk sheet {p}")
+            with Image.open(p) as im:
+                im.verify()
+            with Image.open(p) as im2:
+                im2.load()
+
+        vinfo = boxes["views"][vid]
+        nearer = walk_meta.get("nearer") or {}
+        opt_layers: dict[str, list[dict[str, Any]]] = {}
+        for oid in nearer:
+            items = []
+            for name, how, _ids in vinfo.get("stack", []):
+                if how == "over" and (name == f"opt_{oid}" or name.startswith(f"{oid}_over_")) and name in vinfo.get("layers", {}):
+                    items.append({"k": name, "box": vinfo["layers"][name]})
+            if items:
+                opt_layers[oid] = items
+
+        return {
+            "view": vid,
+            "box": [int(x) for x in box],
+            "frames": frames,
+            "columns": columns,
+            "fps": WALK_FPS,
+            "person": "data:image/webp;base64," + _b64(person_path),
+            "shadow": "data:image/webp;base64," + _b64(shadow_path),
+            "nearer": nearer,
+            "layers": opt_layers,
+        }
+    except Exception as exc:
+        print(f"walk omitted from page: {exc}", file=sys.stderr)
+        return None
+
+
 def build_page(job_dir: Path) -> Path:
     """Build self-contained ``job_dir/site/index.html`` and return its path."""
     room = json.loads((job_dir / "room.json").read_text(encoding="utf-8"))
@@ -274,6 +341,7 @@ def build_page(job_dir: Path) -> Path:
 
     light_ids = list(boxes["LIGHTS"])
     keep_map = boxes["KEEP"]
+    walk_data = _load_walk_data(job_dir, design, boxes)
 
     # Cache base64 WebP URLs
     img_cache: dict[tuple[str, str], str] = {}
@@ -380,6 +448,8 @@ def build_page(job_dir: Path) -> Path:
     )
     if lit_css:
         css_rules.append(f"body{lit_css} .ly.day,body:not({lit_css}) .ly.lit{{visibility:hidden!important}}")
+        if walk_data:
+            css_rules.append(f"body{lit_css} .walk-person{{filter:brightness({DIM ** (1.0 / 2.4):.4f})}}")
 
     # One class per set of options a layer needs
     layer_cls: dict[tuple[str, ...], str] = {(): "on"}
@@ -407,6 +477,18 @@ def build_page(job_dir: Path) -> Path:
                 layers_html.append(layer_tag(vid, f"{name}-lit", vw_px, vh_px, f"{cls} lit", f"{name}-lit"))
             if all(i in keep_map for i in ids):
                 today_layers.append(layer_tag(vid, name, vw_px, vh_px, f"today-ly {how}", None))
+        walk_canvases = ""
+        if walk_data and walk_data["view"] == vid:
+            wx0, wy0, wx1, wy1 = walk_data["box"]
+            wstyle = (
+                f"left:{wx0 / vw_px * 100:.3f}%;top:{wy0 / vh_px * 100:.3f}%;"
+                f"width:{(wx1 - wx0) / vw_px * 100:.3f}%;height:{(wy1 - wy0) / vh_px * 100:.3f}%"
+            )
+            walk_canvases = (
+                f'<canvas class="walk-shadow multiply" style="{wstyle}" aria-hidden="true"></canvas>'
+                f'<canvas class="walk-person" style="{wstyle}" aria-hidden="true"></canvas>'
+            )
+        layers_html.append(walk_canvases)
         layers_html.append(f'<div class="today">{"".join(today_layers)}</div>')
         view_wraps.append(f'<div class="wrap v-{html.escape(vid)}">{"".join(layers_html)}</div>')
 
@@ -562,6 +644,7 @@ def build_page(job_dir: Path) -> Path:
         "TITLE": title,
         "CLIENT": client,
         "FROM": from_name,
+        "WALK": walk_data,
     }
 
     all_css = font_css() + (HERE / "page.css").read_text(encoding="utf-8") + "\n" + "\n".join(css_rules)
@@ -582,6 +665,10 @@ def build_page(job_dir: Path) -> Path:
     go_label = f"Email {html.escape(from_name)} this room" if email else "Send this room"
     mailto_base = f"mailto:{html.escape(email)}?subject={html.escape(title)}"
     data_json = json.dumps(js_data, separators=(",", ":")).replace("</", "<\\/")
+    walk_btn = (
+        '<button type="button" class="walk-btn js-only" aria-pressed="false">Show someone walking in</button>'
+        if walk_data else ""
+    )
 
     doc_html = f"""<!doctype html>
 <html lang="en">
@@ -617,6 +704,7 @@ def build_page(job_dir: Path) -> Path:
       <div class="stop-arrows" aria-label="Move to another spot"></div>
       <span class="side l">Before</span>
       <span class="side r">After</span>
+      {walk_btn}
       <div class="grip"></div>
       <input type="range" id="x" min="0" max="100" value="50" aria-label="Before and after slider">
     </figure>

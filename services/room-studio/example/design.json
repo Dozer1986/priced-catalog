@@ -23,5 +23,5 @@
     {"id": "counter", "name": "Long Wall", "eye": [84, 60, 62], "look_at": [0, 40, 40], "fov": 78, "size": [1786, 1448]}
   ],
   "stops": [{"id": "middle", "name": "Middle of the room", "eye": [56, 46, 62]}],
-  "walk": null
+  "walk": {"view": "counter", "points": [[54, 72], [44, 56], [28, 39]]}
 }

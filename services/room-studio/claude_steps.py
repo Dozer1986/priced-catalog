@@ -263,6 +263,8 @@ def _validate_observe_payload(
 
 def _validate_design_payload(payload: dict[str, Any], room: dict[str, Any]) -> dict[str, Any]:
     validate_design(payload, room)
+    if "walk" not in payload:
+        raise ValueError("walk: required (null or {view, points})")
     looks = payload.get("looks") or []
     views = payload.get("views") or []
     stops = payload.get("stops") or []

@@ -78,5 +78,5 @@
   "stops": [
     {"id": "center", "name": "Middle of the room", "eye": [114, 96, 60]}
   ],
-  "walk": null
+  "walk": {"view": "bar_view", "points": [[120, 74], [119, 54], [116, 34]]}
 }

@@ -238,6 +238,22 @@ def _click_corner_interactions(page, design: dict[str, Any], viewport_w: int) ->
     if looks:
         looks[0].evaluate("el => el.scrollIntoView({block: innerWidth < 901 ? 'end' : 'center'})")
         looks[0].click()
+
+    # 6. Click walk button near top-left and bottom-right corners when present
+    walk_btn = page.locator(".walk-btn")
+    if walk_btn.count() and walk_btn.is_visible():
+        walk_btn.evaluate("el => el.scrollIntoView({block: 'center'})")
+        wbox = walk_btn.bounding_box()
+        assert wbox is not None
+        page.mouse.click(wbox["x"] + 3, wbox["y"] + 3)
+        if walk_btn.get_attribute("aria-pressed") != "true":
+            return False, f"w={viewport_w}: walk button did not activate on top-left corner click"
+        wbox2 = walk_btn.bounding_box()
+        assert wbox2 is not None
+        page.mouse.click(wbox2["x"] + wbox2["width"] - 3, wbox2["y"] + wbox2["height"] - 3)
+        if walk_btn.get_attribute("aria-pressed") != "false":
+            return False, f"w={viewport_w}: walk button did not hide on bottom-right corner click"
+
     return True, f"w={viewport_w}: real 3px corner clicks succeeded across tabs, looks, switches, radios, toggle"
 
 
@@ -289,10 +305,10 @@ def run_checks(job_dir: Path) -> dict[str, Any]:
             args=["--use-angle=swiftshader", "--enable-unsafe-swiftshader"],
         ) if exe else pw.chromium.launch(args=["--use-angle=swiftshader", "--enable-unsafe-swiftshader"])
 
-        def open_page(w: int, h: int, js: bool = True, **kw):
+        def open_page(w: int, h: int, js: bool = True, reduced_motion: str = "reduce", **kw):
             ctx = browser.new_context(
                 viewport={"width": w, "height": h},
-                reduced_motion="reduce",
+                reduced_motion=reduced_motion,
                 java_script_enabled=js,
                 **kw,
             )
@@ -510,6 +526,9 @@ def run_checks(job_dir: Path) -> dict[str, Any]:
                     break
             if not nojs_ok:
                 break
+        if nojs_ok and page_nojs.locator(".walk-btn").count() and page_nojs.locator(".walk-btn").is_visible():
+            nojs_ok = False
+            nojs_detail = "Walk button must not be visible without JavaScript"
         add_check("random_50_nojs", nojs_ok, nojs_detail)
         ctx_nojs.close()
 
@@ -595,6 +614,62 @@ def run_checks(job_dir: Path) -> dict[str, Any]:
             pg_gl.screenshot(path=str(shots_dir / "around-360.png"))
             add_check("look_around_webgl", bool(gl_ok), "WebGL 360 canvas rendered" if gl_ok else "WebGL canvas failed")
             ctx_gl.close()
+
+        # Verify walk animation plays, ends with visible pixels, and hides on second click
+        ctx_wk, pg_wk = open_page(1280, 800, js=True, reduced_motion="no-preference")
+        has_walk = pg_wk.evaluate("() => !!(typeof DATA !== 'undefined' && DATA.WALK)")
+        if has_walk:
+            walk_vid = boxes["walk"]["view"]
+            btn = pg_wk.locator(".walk-btn")
+            wk_ok = True
+            wk_detail = ""
+            if not btn.is_visible() or btn.inner_text().strip() != "Show someone walking in":
+                wk_ok = False
+                wk_detail = f"Unexpected initial walk button state: visible={btn.is_visible()} text={btn.inner_text()!r}"
+            else:
+                bbox_btn = btn.bounding_box()
+                assert bbox_btn is not None
+                pg_wk.mouse.click(bbox_btn["x"] + bbox_btn["width"] - 3, bbox_btn["y"] + 3)
+                pg_wk.wait_for_timeout(2400)
+                snap_wk = pg_wk.evaluate(
+                    """vid => {
+                        const b = document.querySelector('.walk-btn');
+                        const cv = document.querySelector(`.v-${vid} .walk-person`);
+                        if (!cv || !cv.width || !cv.height) return {text: b?.textContent, nonzero: 0};
+                        const data = cv.getContext('2d').getImageData(0, 0, cv.width, cv.height).data;
+                        let nz = 0;
+                        for (let i = 3; i < data.length; i += 4) if (data[i] > 10) nz++;
+                        return {text: b?.textContent?.trim(), nonzero: nz, vis: getComputedStyle(cv).display};
+                    }""",
+                    walk_vid,
+                )
+                if snap_wk["text"] != "Hide the person" or snap_wk["nonzero"] <= 50 or snap_wk["vis"] != "block":
+                    wk_ok = False
+                    wk_detail = f"Walk end state invalid: {snap_wk}"
+                else:
+                    pg_wk.screenshot(path=str(shots_dir / "walk-standing.png"))
+                    bbox_btn2 = btn.bounding_box()
+                    assert bbox_btn2 is not None
+                    pg_wk.mouse.click(bbox_btn2["x"] + 3, bbox_btn2["y"] + bbox_btn2["height"] - 3)
+                    pg_wk.wait_for_timeout(100)
+                    snap_clr = pg_wk.evaluate(
+                        """vid => {
+                            const b = document.querySelector('.walk-btn');
+                            const cv = document.querySelector(`.v-${vid} .walk-person`);
+                            const data = cv && cv.width ? cv.getContext('2d').getImageData(0, 0, cv.width, cv.height).data : [];
+                            let nz = 0;
+                            for (let i = 3; i < data.length; i += 4) if (data[i] > 10) nz++;
+                            return {text: b?.textContent?.trim(), nonzero: nz, vis: cv ? getComputedStyle(cv).display : 'none'};
+                        }""",
+                        walk_vid,
+                    )
+                    if snap_clr["text"] != "Show someone walking in" or snap_clr["nonzero"] != 0 or snap_clr["vis"] != "none":
+                        wk_ok = False
+                        wk_detail = f"Walk hide state invalid: {snap_clr}"
+                    else:
+                        wk_detail = f"Walk played to standing ({snap_wk['nonzero']} px) and cleared cleanly"
+            add_check("walk_animation", wk_ok, wk_detail)
+        ctx_wk.close()
 
         ctx_big.close()
         browser.close()

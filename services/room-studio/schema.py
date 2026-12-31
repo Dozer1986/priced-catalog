@@ -20,6 +20,10 @@ VALID_THING_TAPED = frozenset({"at", "z", "w", "d", "h", "size", "off"})
 HEX_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
 ID_RE = re.compile(r"^[A-Za-z0-9_-]+$")
 CLEARANCE_IN = 10.0
+WALK_CLEARANCE_IN = 9.0
+WALK_HEIGHT_IN = 65.0
+WALK_FRAMES = 27
+WALK_FPS = 15
 MAX_CLOSURE_GAP_IN = 2.0  # real rooms are a little out of square; more than this is a typing error
 ANGLE_TOL = 0.5
 SIZE_TOL = 1e-3
@@ -628,6 +632,71 @@ def validate_room(room: Any) -> list[WallGeom]:
     return walls
 
 
+def walk_point(points: Sequence[Sequence[float]], t: float) -> tuple[float, float]:
+    """Evaluate a smooth Bezier walk path through 2 to 4 floor points at parameter ``t`` in [0, 1]."""
+    n = len(points) - 1
+    x = sum(math.comb(n, k) * ((1.0 - t) ** (n - k)) * (t ** k) * float(points[k][0]) for k in range(n + 1))
+    y = sum(math.comb(n, k) * ((1.0 - t) ** (n - k)) * (t ** k) * float(points[k][1]) for k in range(n + 1))
+    return (x, y)
+
+
+def walk_samples(points: Sequence[Sequence[float]], steps: int = 200) -> list[tuple[float, float]]:
+    """Sample ``steps + 1`` points evenly in parameter along a walk path."""
+    return [walk_point(points, i / steps) for i in range(steps + 1)]
+
+
+def _check_walk(
+    walk: Any,
+    seen_view_ids: set[str],
+    poly: list[tuple[float, float]],
+    solid_boxes: list[tuple[str, WallGeom, tuple[float, float, float, float, float, float]]],
+    errors: list[str],
+) -> None:
+    if walk is None:
+        return
+    if not isinstance(walk, dict):
+        errors.append("walk: must be null or an object with 'view' and 'points'")
+        return
+    vid = walk.get("view")
+    if not isinstance(vid, str) or vid not in seen_view_ids:
+        errors.append(f"walk.view: unknown view {vid!r}")
+    pts = walk.get("points")
+    if (
+        not isinstance(pts, list)
+        or not (2 <= len(pts) <= 4)
+        or not all(isinstance(p, (list, tuple)) and len(p) == 2 and all(_is_num(c) for c in p) for p in pts)
+    ):
+        errors.append("walk.points: must be a list of 2 to 4 [x, y] floor points")
+        return
+
+    samples = walk_samples(pts, 200)
+    total_len = sum(
+        math.hypot(samples[i + 1][0] - samples[i][0], samples[i + 1][1] - samples[i][1])
+        for i in range(len(samples) - 1)
+    )
+    if total_len <= 1e-3:
+        errors.append("walk.points: path must have positive length")
+        return
+
+    if len(poly) >= 3:
+        for px, py in samples:
+            if not point_in_polygon(px, py, poly):
+                errors.append(f"walk: path point ({px:.1f}, {py:.1f}) is outside the room")
+                break
+
+    for label, w, box in solid_boxes:
+        if box[4] >= WALK_HEIGHT_IN - 1e-6 or box[5] <= 1e-6:
+            continue
+        min_d = min(
+            (lambda lx, ly: math.hypot(max(box[0] - lx, 0.0, lx - box[1]), max(box[2] - ly, 0.0, ly - box[3])))(
+                *w.world_to_local(px, py, 0.0)[:2]
+            )
+            for px, py in samples
+        )
+        if min_d < WALK_CLEARANCE_IN - 1e-6:
+            errors.append(f"walk: too close to {label} ({min_d:.2f}\" < {WALK_CLEARANCE_IN}\")")
+
+
 def _check_eye_clearance(
     eye: Any,
     field: str,
@@ -1088,6 +1157,9 @@ def validate_design(design: Any, room: dict[str, Any]) -> None:
         if not isinstance(st.get("name"), str) or not st["name"].strip():
             errors.append(f"{sfield}.name: must be a non-empty string")
         _check_eye_clearance(st.get("eye"), f"{sfield}.eye", walls, poly, ceiling, solid_boxes, errors)
+
+    # Walk path (optional)
+    _check_walk(design.get("walk"), seen_view_ids, poly, solid_boxes, errors)
 
     if errors:
         raise ValidationError(errors)

@@ -57,3 +57,25 @@ def test_option_is_pictured_with_its_looks_finishes_and_what_its_light_hangs_on(
         # nothing in one picture rules another thing in it out
         for ids in filter(None, ({oid} | plan.near(oid), plan.lit_ids(oid))):
             assert all(can_be_together(plan.design, a, b) for a in ids for b in ids if a != b)
+
+
+def test_walk_plan_keeps_other_fingerprints_unchanged():
+    room = json.loads((EXAMPLE_DIR / "room.json").read_text(encoding="utf-8"))
+    design_with = json.loads((EXAMPLE_DIR / "design.json").read_text(encoding="utf-8"))
+    design_without = copy.deepcopy(design_with)
+    design_without["walk"] = None
+
+    jobs_without = plan_jobs(room, design_without, ENGINE_DIR, spp=64)
+    jobs_with = plan_jobs(room, design_with, ENGINE_DIR, spp=64)
+
+    by_key_without = {(j.view_id, j.name, j.pass_kind): j.input_hash for j in jobs_without}
+    by_key_with = {(j.view_id, j.name, j.pass_kind): j.input_hash for j in jobs_with}
+
+    for key, h in by_key_without.items():
+        assert by_key_with[key] == h, f"Fingerprint changed for {key}"
+
+    walk_jobs = [j for j in jobs_with if j.walk_frame is not None]
+    assert len(walk_jobs) == 27 * 3
+    assert {j.view_id for j in walk_jobs} == {design_with["walk"]["view"]}
+    assert {j.pass_kind for j in walk_jobs} == {"L", "M", "D"}
+    assert {j.walk_frame for j in walk_jobs} == set(range(27))

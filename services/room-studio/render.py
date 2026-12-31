@@ -105,7 +105,8 @@ def _set_lighting(groups: dict, ceiling_mult: float, active_lights: tuple[str, .
 
 
 def _render(sc, groups: dict, view_cfg: dict, view_kind: str, show: tuple[str, ...], mask: tuple[str, ...],
-            ceiling: float, lights: tuple[str, ...], pass_kind: str, override, out_path: Path) -> None:
+            ceiling: float, lights: tuple[str, ...], pass_kind: str, override, out_path: Path,
+            hair_mats: dict | None = None, walk_body=None) -> None:
     _configure_camera(sc, view_cfg, view_kind)
     for gname, objs in groups.items():
         if gname.startswith("light:"):
@@ -117,7 +118,21 @@ def _render(sc, groups: dict, view_cfg: dict, view_kind: str, show: tuple[str, .
             obj.pass_index = int(gname in mask)
     _set_lighting(groups, ceiling, lights)
 
-    sc.view_layers[0].material_override = override
+    swaps = []
+    if hair_mats and pass_kind == "M":
+        for gname in show:
+            for obj in groups.get(gname, []):
+                if obj.type in ("MESH", "CURVE", "FONT") and not obj.hide_render:
+                    for slot in obj.material_slots:
+                        swaps.append((slot, slot.material))
+                        if obj is walk_body and slot.material in hair_mats:
+                            slot.material = hair_mats[slot.material]
+                        else:
+                            slot.material = override
+        sc.view_layers[0].material_override = None
+    else:
+        sc.view_layers[0].material_override = override
+
     is_aux = pass_kind in ("M", "D")
     sc.cycles.samples = 1 if pass_kind == "D" else (16 if is_aux else SPP)
     sc.cycles.use_denoising = not is_aux
@@ -127,7 +142,11 @@ def _render(sc, groups: dict, view_cfg: dict, view_kind: str, show: tuple[str, .
     out_path.parent.mkdir(parents=True, exist_ok=True)
     sc.render.filepath = str(out_path)
     t0 = time.time()
-    bpy.ops.render.render(write_still=True)
+    try:
+        bpy.ops.render.render(write_still=True)
+    finally:
+        for slot, orig_mat in swaps:
+            slot.material = orig_mat
     print(f"done {view_cfg['id']} {out_path.name} ({time.time() - t0:.1f}s)", flush=True)
 
 
@@ -177,7 +196,7 @@ def main(argv: list[str] | None = None) -> None:
     dist_mat = _flat_material("rs_dist", "ShaderNodeCameraData", "View Distance")
     targets = {v["id"]: v for v in design.get("views", [])} | {s["id"]: s for s in design.get("stops", [])}
 
-    for job in todo:
+    for job in [j for j in todo if j.walk_frame is None]:
         _render(sc, groups, targets[job.view_id], job.view_kind, job.show_groups, job.mask_groups, job.lights_ceiling,
                 job.active_light_opts, job.pass_kind, {"M": mask_mat, "D": dist_mat}.get(job.pass_kind),
                 job_dir / "gen" / job.view_id / job.filename)
@@ -185,6 +204,35 @@ def main(argv: list[str] | None = None) -> None:
 
     if args.full_looks:
         render_full_looks(sc, groups, plan, job_dir, vfilter)
+
+    walk_todo = [j for j in todo if j.walk_frame is not None]
+    if walk_todo:
+        try:
+            from walk import WalkRig, hairmatte, resolve_avatar_dir
+
+            avatar_dir = resolve_avatar_dir(job_dir)
+            rig = WalkRig(sc, avatar_dir)
+            groups["walk"] = rig.objects
+            hair_mats = {
+                m: hairmatte(m) for m in rig.body.data.materials if m is not None and "opacity" in m.name
+            }
+            walk_points = design["walk"]["points"]
+            posed_frame: int | None = None
+            for job in walk_todo:
+                if posed_frame != job.walk_frame:
+                    rig.pose(job.walk_frame, walk_points, sc)
+                    posed_frame = job.walk_frame
+                _render(
+                    sc, groups, targets[job.view_id], job.view_kind, job.show_groups, job.mask_groups,
+                    job.lights_ceiling, job.active_light_opts, job.pass_kind,
+                    {"M": mask_mat, "D": dist_mat}.get(job.pass_kind),
+                    job_dir / "gen" / job.view_id / job.filename,
+                    hair_mats=hair_mats if job.pass_kind == "M" else None,
+                    walk_body=rig.body,
+                )
+                write_hash(job_dir, job)
+        except Exception as exc:
+            print(f"walk render skipped: {exc}", flush=True)
 
 
 if __name__ == "__main__":

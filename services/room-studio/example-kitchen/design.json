@@ -81,5 +81,5 @@
   "stops": [
     {"id": "center", "name": "Middle of the kitchen", "eye": [128, 86, 62]}
   ],
-  "walk": null
+  "walk": {"view": "kitchen_main", "points": [[126, 48], [108, 45], [88, 44], [68, 44]]}
 }

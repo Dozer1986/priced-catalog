@@ -29,9 +29,10 @@ from claude_steps import _write_bytes_atomic, _write_json_atomic
 from partslib import PARTS
 from price import validate_prices
 from schema import SIZE_TOL, ValidationError as SchemaValidationError, validate_design
+from walk import DEFAULT_AVATAR_DIR, REQUIRED_AVATAR_FILES
 
 ENGINE_DIR = Path(__file__).resolve().parent
-ENGINE_FILES = ("jobs.py", "layers.py", "check_layers.py", "render.py", "scene.py", "schema.py")
+ENGINE_FILES = ("jobs.py", "layers.py", "check_layers.py", "render.py", "scene.py", "schema.py", "walk.py")
 
 JOB_ID_RE = re.compile(r"^[a-z0-9-]{3,60}$")
 SLOT_RE = re.compile(r"^[a-zA-Z0-9_-]{1,32}$")
@@ -512,14 +513,42 @@ def _step_prices(job_dir: Path) -> str:
     return f"Fetched rates for {area}."
 
 
+def _copy_avatar(job_dir: Path, log_path: Path) -> None:
+    """Copy Rocketbox avatar files into ``job_dir/avatar`` when ``design.json`` has a walk."""
+    design_path = job_dir / "design.json"
+    if not design_path.is_file():
+        return
+    try:
+        design = _read_json(design_path)
+    except (OSError, json.JSONDecodeError):
+        return
+    if not isinstance(design, dict) or design.get("walk") is None:
+        return
+
+    src_dir = Path(os.environ.get("ROOM_STUDIO_AVATAR", str(DEFAULT_AVATAR_DIR)))
+    missing = [f for f in REQUIRED_AVATAR_FILES if not (src_dir / f).is_file()]
+    if missing:
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        with log_path.open("a", encoding="utf-8") as lf:
+            lf.write(f"[walk] avatar files missing in {src_dir} ({', '.join(missing)}); skipping walk renders\n")
+        return
+
+    dst_dir = job_dir / "avatar"
+    dst_dir.mkdir(parents=True, exist_ok=True)
+    for fname in REQUIRED_AVATAR_FILES:
+        shutil.copy2(src_dir / fname, dst_dir / fname)
+
+
 def _step_render(job_dir: Path) -> str:
     copy_engine(job_dir)
+    log_path = job_dir / "logs" / "render.log"
+    _copy_avatar(job_dir, log_path)
     env = os.environ.copy()
     env.setdefault("SPP", "64")
     _run_subproc(
         [_render_bin(), "render.py", "--full-looks"],
         cwd=job_dir,
-        log_path=job_dir / "logs" / "render.log",
+        log_path=log_path,
         step="render",
         env=env,
         timeout_sec=STEP_TIMEOUTS["render"],

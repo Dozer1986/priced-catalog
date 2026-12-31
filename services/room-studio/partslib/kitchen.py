@@ -296,7 +296,7 @@ def build_island(size, M=None, group=None, color: str | None = None, **_params):
     pal, M = pal_and_frame(M)
     W, D, H = size
     cab_mat = color_mat(pal, "dark", color, "island", r=0.40)
-    top_mat = pal["enamel"]
+    top_mat = pal["oak"]
     toe_h = min(4.2, H * 0.14)
     top_t = 1.5
     cab_z1 = H - top_t

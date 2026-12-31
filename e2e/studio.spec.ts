@@ -65,7 +65,7 @@ function sampleRoomJson() {
         height: 80,
         z: 0,
         source: 'fitted',
-        guessed: ['z'],
+        guessed: ['at'],
         pm: { at: 0.4, width: 0.5, height: 0.4 },
       },
     ],
@@ -136,7 +136,7 @@ async function assertInputsAtLeast16px(page: Page) {
 }
 
 async function assertAllButtonsCornerHitboxes(page: Page) {
-  const buttons = page.locator('header .tabs button, #studio-root button, #studio-root a.btn');
+  const buttons = page.locator('header .tabs button, #studio-root button, #studio-root a.btn, #studio-root summary');
   const count = await buttons.count();
   for (let i = 0; i < count; i++) {
     const btn = buttons.nth(i);
@@ -436,7 +436,7 @@ test('studio: full flow on 390px phone with failed upload retry, screenshots, co
 
   // Guessed and >1" pm come first under "Please tape these"
   const tapeSection = page.locator('#studio-root section', { has: page.getByRole('heading', { name: 'Please tape these' }) });
-  await expect(tapeSection).toContainText('door (door) — above floor');
+  await expect(tapeSection).toContainText('door (door) — from wall start');
   await expect(tapeSection).toContainText('Window Wall (right)');
   await expect(tapeSection).toContainText('guessed');
   await expect(tapeSection).toContainText('± 1.8"');
@@ -454,6 +454,20 @@ test('studio: full flow on 390px phone with failed upload retry, screenshots, co
   await assertAllButtonsCornerHitboxes(page);
   await page.evaluate(() => window.scrollTo(0, 0));
   await page.screenshot({ path: '/tmp/studio-shots/03-confirm.png', fullPage: true });
+
+  // The long list stays folded until any point of its bar is tapped
+  const fold = page.locator('#studio-root summary');
+  await expect(page.getByLabel('Ceiling height')).toBeHidden();
+  await clickBottomRightCorner(page, fold);
+  await expect(page.getByLabel('Ceiling height')).toBeVisible();
+  await clickBottomRightCorner(page, fold);
+
+  // Lines are off: back to the photos and details, which are still there, and out again
+  await clickBottomRightCorner(page, page.getByRole('button', { name: 'Change photos or details' }));
+  await expect(page.getByRole('button', { name: 'Start again' })).toBeVisible();
+  await expect(page.getByText('4 of 4 minimum photos uploaded')).toBeVisible();
+  await assertAllButtonsCornerHitboxes(page);
+  await clickTopLeftCorner(page, page.getByRole('button', { name: 'Back', exact: true }));
 
   // Clicking Confirm with nothing typed asks once and stays if cancelled
   await clickBottomRightCorner(page, page.getByRole('button', { name: 'Confirm', exact: true }));

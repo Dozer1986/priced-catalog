@@ -114,6 +114,7 @@ export interface StudioDesignOption {
   materials?: number;
   work?: string;
   drying_days?: number;
+  private?: { name: string; hours?: number; materials?: number }[] | null;
   [key: string]: unknown;
 }
 
@@ -333,27 +334,29 @@ export function extractConfirmNumbers(room: StudioRoomJson | null | undefined): 
   return items;
 }
 
-/** Guessed numbers and those with plus/minus > 1" come first under "Please tape these". */
+/**
+ * "Please tape these": the uncertain numbers (guessed or plus/minus > 1") that set the room's shape. Those of the
+ * things in the room come first in the rest. An opening put on the floor is not a guess worth taping.
+ */
 export function partitionConfirmNumbers(items: readonly ConfirmNumberItem[]): {
   tapeFirst: ConfirmNumberItem[];
   rest: ConfirmNumberItem[];
 } {
   const tapeFirst: ConfirmNumberItem[] = [];
+  const unsureThings: ConfirmNumberItem[] = [];
   const rest: ConfirmNumberItem[] = [];
   for (const item of items) {
-    if (item.source === 'guessed' || (item.source !== 'taped' && item.pm !== null && item.pm > 1)) {
-      tapeFirst.push(item);
-    } else {
-      rest.push(item);
-    }
+    const onFloor = item.key.endsWith('.z') && item.value === 0;
+    const unsure = item.source === 'guessed' || (item.source !== 'taped' && item.pm !== null && item.pm > 1);
+    if (!unsure || onFloor) rest.push(item);
+    else if (item.key.startsWith('thing.')) unsureThings.push(item);
+    else tapeFirst.push(item);
   }
-  tapeFirst.sort((a, b) => {
-    const aGuess = a.source === 'guessed' ? 1 : 0;
-    const bGuess = b.source === 'guessed' ? 1 : 0;
-    if (aGuess !== bGuess) return bGuess - aGuess;
-    return (b.pm ?? 0) - (a.pm ?? 0);
-  });
-  return { tapeFirst, rest };
+  const rank = (item: ConfirmNumberItem) => (item.source === 'guessed' ? Infinity : item.pm ?? 0);
+  const leastSureFirst = (a: ConfirmNumberItem, b: ConfirmNumberItem) => (rank(a) === rank(b) ? 0 : rank(b) - rank(a));
+  tapeFirst.sort(leastSureFirst);
+  unsureThings.sort(leastSureFirst);
+  return { tapeFirst, rest: [...unsureThings, ...rest] };
 }
 
 /** Builds POST /confirm `numbers` from only the non-empty fields the user typed. */
@@ -547,6 +550,7 @@ class StudioController {
 
   // Retained references for non-destructive updates during polling/upload
   private lastRenderedScreen: StudioScreenKind | null = null;
+  private editing = false; // the photos and details are open on a job that is past them
   private pollSummaryEl: HTMLElement | null = null;
   private pollStepsEl: HTMLElement | null = null;
   private photoListEl: HTMLElement | null = null;
@@ -748,7 +752,7 @@ class StudioController {
     this.pollStepsEl = null;
     this.photoListEl = null;
     this.photoCountEl = null;
-    const screen = studioScreenState(this.detail);
+    const screen = this.editing ? 'intake' : studioScreenState(this.detail);
     this.lastRenderedScreen = screen;
 
     if (screen === 'intake') this.renderIntakeOrFailed(false);
@@ -967,8 +971,34 @@ class StudioController {
     this.photoListEl.replaceChildren(grid);
   }
 
+  private editSection(hint: string): HTMLElement {
+    const btn = el('button', { type: 'button', text: 'Change photos or details' });
+    btn.onclick = () => {
+      this.editing = true;
+      this.initIntakeDefaults(this.detail);
+      this.renderScreen();
+      window.scrollTo(0, 0);
+    };
+    return el('section', undefined, el('p', { className: 'muted', text: hint }), el('div', { className: 'actions' }, btn));
+  }
+
   private renderIntakeOrFailed(isFailed: boolean): void {
     const sections: HTMLElement[] = [];
+    if (this.editing) {
+      const backBtn = el('button', { type: 'button', text: 'Back' });
+      backBtn.onclick = () => {
+        this.editing = false;
+        this.renderScreen();
+      };
+      sections.push(
+        el(
+          'section',
+          undefined,
+          el('p', { text: 'Start again reads the photos from scratch. Measurements and options you changed are replaced.' }),
+          el('div', { className: 'actions' }, backBtn),
+        ),
+      );
+    }
     this.screenAlertEl = el('div', { className: 'studio-alert', role: 'alert' });
     this.screenAlertEl.hidden = true;
 
@@ -1026,7 +1056,7 @@ class StudioController {
     const detailsSection = el(
       'section',
       undefined,
-      el('h2', { text: isFailed ? 'Edit and start again' : 'Room details' }),
+      el('h2', { text: isFailed || this.editing ? 'Edit and start again' : 'Room details' }),
       this.screenAlertEl,
       el('label', undefined, 'Room title', titleInput),
       el('label', undefined, 'Wishes', wishesInput),
@@ -1128,7 +1158,7 @@ class StudioController {
     const startBtn = el('button', {
       type: 'button',
       className: 'primary',
-      text: isFailed ? 'Start again' : 'Start',
+      text: isFailed || this.editing ? 'Start again' : 'Start',
     });
     startBtn.onclick = async () => {
       this.clearScreenError();
@@ -1187,6 +1217,7 @@ class StudioController {
           status: started.status,
           photos: this.photoEntries.map((p) => p.filename).filter((n): n is string => Boolean(n)),
         };
+        this.editing = false;
         this.renderScreen();
       } catch (err) {
         startBtn.disabled = false;
@@ -1401,15 +1432,16 @@ class StudioController {
       return sec;
     };
 
+    let restFold: HTMLDetailsElement | null = null;
     if (tapeFirst.length) {
       sections.push(
-        renderGroup('Please tape these', 'Guessed numbers or those off by more than 1 inch.', tapeFirst),
+        renderGroup('Please tape these', 'The photos do not show these well enough. They set the size of the room, so tape what you can.', tapeFirst),
       );
     }
     if (rest.length) {
-      sections.push(
-        renderGroup('Other measurements', 'Leave blank unless you taped a new number.', rest),
-      );
+      const group = renderGroup('Other measurements', 'Leave blank unless you taped a new number.', rest);
+      restFold = el('details', undefined, el('summary', { text: `Show all other measurements (${rest.length})` }), group);
+      sections.push(restFold);
     }
 
     const confirmBtn = el('button', { type: 'button', className: 'primary', text: 'Confirm' });
@@ -1419,6 +1451,7 @@ class StudioController {
       const firstErrKey = Object.keys(errors)[0];
       if (firstErrKey) {
         this.showScreenError(errors[firstErrKey]!);
+        if (restFold && rest.some((item) => item.key === firstErrKey)) restFold.open = true;
         inputMap.get(firstErrKey)?.focus();
         return;
       }
@@ -1449,6 +1482,7 @@ class StudioController {
         el('p', { className: 'muted', text: 'Only the measurements you typed above will be sent.' }),
         el('div', { className: 'actions' }, confirmBtn),
       ),
+      this.editSection('Lines not on the real edges? Add a better photo or fix a taped length.'),
     );
 
     this.root.replaceChildren(...sections);
@@ -1515,9 +1549,10 @@ class StudioController {
       previewActions,
     );
 
+    const changeSection = this.editSection('Wrong size or something missing? Change the photos or details.');
     const design = detail.design;
     if (!design) {
-      this.root.replaceChildren(filesSection);
+      this.root.replaceChildren(filesSection, changeSection);
       return;
     }
 
@@ -1583,6 +1618,11 @@ class StudioController {
           el('label', undefined, 'Drying days', dryIn),
         ),
       );
+      const extra = design.options.find((o) => o.id === edit.id)?.private ?? [];
+      if (extra.length) {
+        const list = extra.map((x) => `${x.name} (${x.hours ?? 0} h, $${x.materials ?? 0})`).join('; ');
+        card.append(el('p', { className: 'muted', text: `Also in the price, not shown to the client: ${list}` }));
+      }
       optionsSection.append(card);
     }
 
@@ -1615,7 +1655,7 @@ class StudioController {
       el('div', { className: 'actions' }, rebuildBtn),
     );
 
-    this.root.replaceChildren(filesSection, optionsSection);
+    this.root.replaceChildren(filesSection, optionsSection, changeSection);
   }
 }
 

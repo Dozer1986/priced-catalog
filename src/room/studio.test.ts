@@ -124,13 +124,9 @@ describe('confirm number extraction, ordering, and payload', () => {
     const items = extractConfirmNumbers(sampleRoom);
     const { tapeFirst, rest } = partitionConfirmNumbers(items);
 
-    expect(tapeFirst.map((i) => i.key)).toEqual([
-      'opening.door.z',
-      'thing.sink.d',
-      'thing.sink.h',
-      'wall.right',
-      'opening.door.width',
-    ]);
+    // the door stands on the floor and nobody tapes a sink's depth: neither asks for a tape
+    expect(tapeFirst.map((i) => i.key)).toEqual(['wall.right', 'opening.door.width']);
+    expect(rest.map((i) => i.key).slice(0, 2)).toEqual(['thing.sink.d', 'thing.sink.h']);
     expect(rest.map((i) => i.key)).toContain('ceiling');
     expect(rest.map((i) => i.key)).toContain('wall.back');
     expect(rest.map((i) => i.key)).not.toContain('wall.right');

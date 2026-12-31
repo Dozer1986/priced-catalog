@@ -6,8 +6,40 @@ Data-driven room geometry, Blender rendering, WebP layer composer, pricing, inte
 
 ```bash
 cd services/room-studio
-PYTHONPATH=. uv run --with pytest,numpy,pillow,opencv-python-headless pytest tests/
+PYTHONPATH=. uv run --python 3.11 --with pytest,numpy,scipy,pillow,opencv-python-headless pytest -q tests/
 ```
+
+## Worker (`worker.py` + `claude_steps.py`)
+
+Runs the automated pipeline (`observe -> solve -> confirm -> design -> prices -> render -> layers -> page -> check -> ready`) one job at a time (oldest first) and serves the app API on `127.0.0.1:8470`.
+
+### Run locally
+
+```bash
+cd services/room-studio
+ROOM_STUDIO_JOBS=/root/work/rooms uv run --python 3.11 --with pillow,numpy,scipy,opencv-python-headless,playwright python worker.py serve
+```
+
+Run a single step or continue an existing job from its current step:
+
+```bash
+uv run --python 3.11 --with pillow,numpy,scipy,opencv-python-headless,playwright python worker.py step <job-id> <step>
+uv run --python 3.11 --with pillow,numpy,scipy,opencv-python-headless,playwright python worker.py run <job-id>
+```
+
+### Install & restart with systemd
+
+```bash
+sudo cp services/room-studio/room-studio-worker.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now room-studio-worker
+sudo systemctl restart room-studio-worker
+```
+
+### Logs
+
+- Service logs: `journalctl -u room-studio-worker -f`
+- Per-step logs and raw Claude answers: `$ROOM_STUDIO_JOBS/<job-id>/logs/` (`observe.log`, `observe_attempt_*.txt`, `solve.log`, `design.log`, `design_attempt_*.txt`, `prices.log`, `render.log`, `layers.log`, `page.log`, `check.log`)
 
 ## Run on a job folder
 

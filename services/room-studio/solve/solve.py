@@ -13,6 +13,8 @@ from typing import Any
 import numpy as np
 from scipy.optimize import least_squares
 
+from partslib import PARTS
+
 from .geom import (
     WallClosure,
     build_wall_closure,
@@ -36,6 +38,7 @@ CAM_Z_MAX = 75.0
 FOCAL_FIT_FRAC = 0.05
 FOCAL_PRIOR_PX = 200.0  # a lens 1% off the photo's own number costs as much as a mark 2 px off
 STD_1PX_REFUSAL_IN = 6.0
+GUESS_STD_IN = 12.0  # openings and things lean this weakly on their value in the room file; one that no photo shows stays there
 MAX_MEDIAN_ERR_1500 = 25.0
 MIN_SCALE_IN = 12.0  # a shorter one, such as a plate's depth, is too small to scale a room by
 MAX_CLOSURE_GAP_IN = 2.0  # real rooms are a little out of square; more than this is a typing error
@@ -92,7 +95,7 @@ def _parse_room_spec(room: dict[str, Any], obs: dict[str, Any]) -> dict[str, Any
         taped_fields = set(o.get("taped", []))
         fields: dict[str, tuple[bool, float | None]] = {}
         for k in ("at", "width", "height", "z"):
-            is_t = all_taped or k in taped_fields
+            is_t = all_taped or k in taped_fields or (k == "z" and float(o[k]) == 0.0)  # it stands on the floor
             fields[k] = (is_t, float(o[k]) if is_t else None)
         openings_spec.append(
             {
@@ -110,10 +113,12 @@ def _parse_room_spec(room: dict[str, Any], obs: dict[str, Any]) -> dict[str, Any
         taped_fields = set(t.get("taped", []))
         fields = {}
         for k in ("at", "z"):
-            is_t = all_taped or k in taped_fields
+            is_t = all_taped or k in taped_fields or (k == "z" and float(t[k]) == 0.0)
             fields[k] = (is_t, float(t[k]) if is_t else None)
+        part = PARTS.get(t.get("part", ""))
         for idx_s, sk in enumerate(("w", "d", "h")):
             is_t = all_taped or sk in taped_fields or "size" in taped_fields
+            is_t = is_t or (part is not None and not part.resizable[idx_s])  # the library has it in one size only
             fields[sk] = (is_t, float(t["size"][idx_s]) if is_t else None)
         things_spec.append(
             {
@@ -867,6 +872,15 @@ def solve_room(
                 ub_parts.append(ub_v)
                 param_scales.append(1.0)
 
+    guess_rows: list[tuple[int, float]] = []
+    for o in room_dict.get("openings", []):
+        guess_rows += [(opening_param_idx[(o["id"], k)], float(o[k]))
+                       for k in ("at", "width", "height", "z") if (o["id"], k) in opening_param_idx]
+    for t in room_dict.get("things", []):
+        vals_t = dict(zip(("at", "z", "w", "d", "h"), (t["at"], t["z"], *t["size"])))
+        guess_rows += [(thing_param_idx[(t["id"], k)], float(v))
+                       for k, v in vals_t.items() if (t["id"], k) in thing_param_idx]
+
     x0 = np.array(x0_parts, dtype=float)
     lb = np.array(lb_parts, dtype=float)
     ub = np.array(ub_parts, dtype=float)
@@ -919,6 +933,7 @@ def solve_room(
             for cs, p in zip(cam_slices, obs["photos"])
             if p["focal_source"] != "default"
         )
+        rv.extend((float(x[i]) - g) / GUESS_STD_IN for i, g in guess_rows)
         return np.array(rv, dtype=float)
 
     # First polish with moderate f_scale, then tight f_scale=2.0
@@ -1051,6 +1066,9 @@ def solve_room(
     dof = max(1.0, float(np.sum(w_rob)) - float(len(x_hat)))
     s_px = math.sqrt(float(np.sum(w_rob * (r_vec ** 2))) / dof)
 
+    def _seen(idx: int) -> bool:
+        return math.sqrt(max(float(cov_1px[idx, idx]), 0.0)) <= STD_1PX_REFUSAL_IN
+
     def _pm_from_var(var_1px: float, label: str) -> float:
         std_1px = math.sqrt(max(float(var_1px), 0.0))
         if std_1px > STD_1PX_REFUSAL_IN:
@@ -1090,11 +1108,13 @@ def solve_room(
         oid = op["id"]
         ov = ops[oid]
         pm_op: dict[str, float] = {}
-        all_taped = True
+        guessed: list[str] = []
         for fk in ("at", "width", "height", "z"):
             if not op["fields"][fk][0]:
-                all_taped = False
                 idx = opening_param_idx[(oid, fk)]
+                if not _seen(idx):
+                    guessed.append(fk)
+                    continue
                 pm_op[fk] = _pm_from_var(cov_1px[idx, idx], f"opening.{oid}.{fk}")
         openings_out.append(
             {
@@ -1103,7 +1123,8 @@ def solve_room(
                 "width": float(op["fields"]["width"][1]) if op["fields"]["width"][0] else round(ov["width"], 2),
                 "height": float(op["fields"]["height"][1]) if op["fields"]["height"][0] else round(ov["height"], 2),
                 "z": float(op["fields"]["z"][1]) if op["fields"]["z"][0] else round(ov["z"], 2),
-                "source": "taped" if all_taped else "fitted",
+                "source": "fitted" if pm_op else "guessed" if guessed else "taped",
+                "guessed": guessed,
                 "pm": pm_op,
             }
         )
@@ -1113,19 +1134,23 @@ def solve_room(
         tid = th["id"]
         tv = ths[tid]
         pm_th: dict[str, Any] = {}
-        all_taped = True
+        guessed = []
         for fk in ("at", "z"):
             if not th["fields"][fk][0]:
-                all_taped = False
                 idx = thing_param_idx[(tid, fk)]
+                if not _seen(idx):
+                    guessed.append(fk)
+                    continue
                 pm_th[fk] = _pm_from_var(cov_1px[idx, idx], f"thing.{tid}.{fk}")
         pm_size: list[float] = []
         any_size_fitted = False
         for idx_s, sk in enumerate(("w", "d", "h")):
-            if not th["fields"][sk][0]:
-                all_taped = False
+            pidx = thing_param_idx.get((tid, sk))
+            if pidx is not None and not _seen(pidx):
+                guessed.append(sk)
+                pm_size.append(0.0)
+            elif pidx is not None:
                 any_size_fitted = True
-                pidx = thing_param_idx[(tid, sk)]
                 pm_size.append(_pm_from_var(cov_1px[pidx, pidx], f"thing.{tid}.size[{idx_s}]"))
             else:
                 pm_size.append(0.0)
@@ -1140,7 +1165,8 @@ def solve_room(
                     float(th["fields"][sk][1]) if th["fields"][sk][0] else round(tv["size"][idx_s], 2)
                     for idx_s, sk in enumerate(("w", "d", "h"))
                 ],
-                "source": "taped" if all_taped else "fitted",
+                "source": "fitted" if pm_th else "guessed" if guessed else "taped",
+                "guessed": guessed,
                 "pm": pm_th,
             }
         )

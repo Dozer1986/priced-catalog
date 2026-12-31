@@ -957,6 +957,14 @@ def test_broken_job_folder_skipped_and_printed(env_setup, capsys: pytest.Capture
         srv.server_close()
 
 
+def test_job_detail_while_a_step_still_writes(env_setup):
+    _, jobs_dir, _ = env_setup
+    _, job = _make_bare_job(jobs_dir, "half-written")
+    (job / "check.json").write_text('{"ok": tr', encoding="utf-8")
+    detail = worker._job_detail(job)
+    assert detail["check"] is None and detail["room"] is None
+
+
 def test_put_job_and_delete_photo_and_cors(env_setup):
     _, jobs_dir, _ = env_setup
     base, srv, q = _start_worker_server()

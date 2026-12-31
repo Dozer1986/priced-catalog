@@ -432,12 +432,31 @@ def test_refusals() -> None:
     with pytest.raises(RefusalError, match="do not close"):
         solve_room(_make_synthetic_observations(true_room, cams, seed=8)[0], _scrub_untaped(typo))
 
-    # 3) Refusal: a room number not determined by the marks
+    # 3) A window that no photo shows keeps its guess and says so; the rest is still found
     obs_unobs_win, _ = _make_synthetic_observations(true_room, cams, seed=6)
     for ph in obs_unobs_win["photos"]:
         ph["marks"] = [m for m in ph["marks"] if m["ref"].get("id") != "window"]
-    with pytest.raises(RefusalError, match="not determined"):
-        solve_room(obs_unobs_win, _scrub_untaped(true_room))
+    scrubbed = _scrub_untaped(true_room)
+    got = solve_room(obs_unobs_win, scrubbed)
+    win = next(o for o in got.openings if o["id"] == "window")
+    seed = next(o for o in scrubbed["openings"] if o["id"] == "window")
+    assert (win["source"], win["guessed"], win["pm"]) == ("guessed", ["at", "width", "height", "z"], {})
+    assert all(abs(win[k] - seed[k]) < 0.05 for k in ("at", "width", "height", "z"))
+    door = next(o for o in got.openings if o["id"] == "door")
+    assert door["source"] in ("fitted", "taped") and not door["guessed"]
+
+    # A wall that no photo ties to the taped one is still refused
+    obs_open = copy.deepcopy(obs_unobs_win)
+    free = copy.deepcopy(scrubbed)
+    for w in free["walls"]:
+        w["length"] = {"value": 110.0, "source": "guessed"}
+    free["ceiling"] = {"value": float(true_room["ceiling"]["value"]), "source": "taped"}
+    first = free["walls"][0]["id"]
+    for ph in obs_open["photos"]:
+        ph["marks"] = [m for m in ph["marks"] if m["ref"].get("wall") == first and m["ref"].get("end") != "end"
+                       and m["ref"].get("edge") != "end"]
+    with pytest.raises(RefusalError):
+        solve_room(obs_open, free)
 
 
 def test_partial_taped_merge_and_cli(tmp_path: Path) -> None:

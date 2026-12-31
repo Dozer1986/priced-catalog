@@ -16,6 +16,7 @@ import subprocess
 import sys
 import threading
 import time
+import traceback
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -620,7 +621,6 @@ def execute_single_step(job_dir: Path, step: str, *, standalone: bool = False) -
         if not isinstance(exc, StepFailure):
             log_path = job_dir / "logs" / f"{step}.log"
             log_path.parent.mkdir(parents=True, exist_ok=True)
-            import traceback
             with log_path.open("a", encoding="utf-8") as lf:
                 lf.write(traceback.format_exc())
         with STATUS_LOCK:
@@ -733,6 +733,7 @@ def apply_confirm(job_dir: Path, payload: Any) -> tuple[dict[str, Any], bool]:
             op[fk] = val
             taped = set(op.get("taped", [])) | {fk}
             op["taped"] = sorted(taped)
+            op["guessed"] = [k for k in op.get("guessed", []) if k not in taped]
             if isinstance(op.get("pm"), dict):
                 op["pm"].pop(fk, None)
             if taped >= {"at", "width", "height", "z"}:
@@ -763,6 +764,7 @@ def apply_confirm(job_dir: Path, payload: Any) -> tuple[dict[str, Any], bool]:
                         th["pm"].pop("size", None)
             taped = set(th.get("taped", [])) | {fk}
             th["taped"] = sorted(taped)
+            th["guessed"] = [k for k in th.get("guessed", []) if k not in taped]
             if taped >= {"at", "z", "w", "d", "h"} or ("size" in taped and taped >= {"at", "z"}):
                 th["source"] = "taped"
                 th.pop("pm", None)
@@ -908,6 +910,14 @@ def _job_summary(job_dir: Path) -> dict[str, Any]:
     }
 
 
+def _read_unfinished(path: Path) -> Any:
+    """A step's own output; None while it is missing or the step is still writing it."""
+    try:
+        return _read_json(path)
+    except (FileNotFoundError, json.JSONDecodeError):
+        return None
+
+
 def _job_detail(job_dir: Path) -> dict[str, Any]:
     job = _read_json(job_dir / "job.json")
     status = load_status(job_dir)
@@ -915,13 +925,13 @@ def _job_detail(job_dir: Path) -> dict[str, Any]:
 
     room_path = job_dir / "room.json"
     seed_path = job_dir / "seed_room.json"
-    room = _read_json(room_path) if room_path.is_file() else (_read_json(seed_path) if seed_path.is_file() else None)
+    room = _read_unfinished(room_path) or _read_unfinished(seed_path)
     design_path = job_dir / "design.json"
-    design = _read_json(design_path) if design_path.is_file() else None
+    design = _read_unfinished(design_path)
     worst_path = job_dir / "proof" / "worst_marks.json"
-    worst_marks = _read_json(worst_path) if worst_path.is_file() else None
+    worst_marks = _read_unfinished(worst_path)
     check_path = job_dir / "check.json"
-    check_data = _read_json(check_path) if check_path.is_file() else None
+    check_data = _read_unfinished(check_path)
 
     proof_all = _list_bucket_files(job_dir / "proof")
     proof_imgs = [f for f in proof_all if Path(f).suffix.lower() in IMAGE_SUFFIXES]
@@ -1083,6 +1093,7 @@ class RoomStudioHandler(http.server.BaseHTTPRequestHandler):
             code = next(c for cls, c in self._ERROR_CODES if isinstance(exc, cls))
             self._send_json(code, {"error": str(exc)}, started)
         except Exception:
+            traceback.print_exc()
             self._send_json(500, {"error": "Internal server error."}, started)
 
     def do_GET(self) -> None:

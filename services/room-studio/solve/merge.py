@@ -46,8 +46,10 @@ def merge_room(
             if k not in taped_fields:
                 o[k] = so[k]
         o["source"] = so["source"]
-        if so["pm"]:
-            o["pm"] = copy.deepcopy(so["pm"])
+        for k in ("pm", "guessed"):
+            o.pop(k, None)
+            if so[k]:
+                o[k] = copy.deepcopy(so[k])
 
     # Things
     solved_things = {t["id"]: t for t in solved.things}
@@ -63,8 +65,10 @@ def merge_room(
                 t[k] = st[k]
         t["size"] = list(st["size"])  # the solver hands taped sizes back unchanged
         t["source"] = st["source"]
-        if st["pm"]:
-            t["pm"] = copy.deepcopy(st["pm"])
+        for k in ("pm", "guessed"):
+            t.pop(k, None)
+            if st[k]:
+                t[k] = copy.deepcopy(st[k])
 
     merged["photos"] = copy.deepcopy(solved.cameras)
 

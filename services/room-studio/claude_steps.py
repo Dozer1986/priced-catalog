@@ -12,7 +12,7 @@ import tempfile
 import threading
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from PIL import Image, ImageOps
 
@@ -261,10 +261,7 @@ def _validate_observe_payload(
     return seed_room, norm_obs
 
 
-def _validate_design_payload(payload: dict[str, Any], room: dict[str, Any]) -> dict[str, Any]:
-    validate_design(payload, room)
-    if "walk" not in payload:
-        raise ValueError("walk: required (null or {view, points})")
+def _validate_design_extra(payload: dict[str, Any]) -> None:
     looks = payload.get("looks") or []
     views = payload.get("views") or []
     stops = payload.get("stops") or []
@@ -280,6 +277,37 @@ def _validate_design_payload(payload: dict[str, Any], room: dict[str, Any]) -> d
                 raise ValueError(f"options[{i}].{key}: required on every option")
         if opt["work"] not in VALID_WORK_KINDS:
             raise ValueError(f"options[{i}].work: must be one of {sorted(VALID_WORK_KINDS)}")
+
+
+def _validate_design_payload(
+    payload: dict[str, Any],
+    room: dict[str, Any],
+    log_fn: Callable[[str], None] | None = None,
+) -> dict[str, Any]:
+    def _drop_walk(reason: str) -> dict[str, Any]:
+        msg = f"[walk] {reason}; setting walk to null"
+        print(msg, file=sys.stderr)
+        if log_fn is not None:
+            log_fn(msg)
+        return {**payload, "walk": None}
+
+    try:
+        validate_design(payload, room)
+    except SchemaValidationError as exc:
+        if payload.get("walk") is not None:
+            without_walk = {**payload, "walk": None}
+            try:
+                validate_design(without_walk, room)
+            except SchemaValidationError:
+                raise exc
+            _validate_design_extra(without_walk)
+            err_txt = "; ".join(exc.errors) if getattr(exc, "errors", None) else str(exc)
+            return _drop_walk(f"invalid walk in Claude design ({err_txt})")
+        raise
+
+    _validate_design_extra(payload)
+    if "walk" not in payload:
+        return _drop_walk("missing walk in Claude design")
     return payload
 
 
@@ -526,12 +554,18 @@ def run_design(job_dir: Path, timeout_sec: float = DEFAULT_TIMEOUT_SEC) -> Path:
             f"{format_parts_list()}\n"
         )
 
+        def _log_design_warning(msg: str) -> None:
+            logs_dir = job_dir / "logs"
+            logs_dir.mkdir(parents=True, exist_ok=True)
+            with (logs_dir / "design.log").open("a", encoding="utf-8") as lf:
+                lf.write(msg + "\n")
+
         design_data = _run_with_retries(
             "design",
             prompt,
             job_dir,
             tmp_dir,
-            lambda payload: _validate_design_payload(payload, room),
+            lambda payload: _validate_design_payload(payload, room, log_fn=_log_design_warning),
             timeout_sec=timeout_sec,
         )
 

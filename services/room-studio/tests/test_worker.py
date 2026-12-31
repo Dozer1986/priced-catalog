@@ -896,6 +896,13 @@ Sales tax on materials | 7% | Tax''')
         # Prices must have run a second time after PUT /design
         prices_runs = [h for h in detail["status"]["history"] if h["step"] == "prices"]
         assert len(prices_runs) == 2
+
+        # Owner saving a design with an invalid walk via the app still gets a clear 400 error
+        bad_walk_design = copy.deepcopy(design)
+        bad_walk_design["walk"] = {"view": "no_such_view", "points": [[54, 72], [44, 56]]}
+        c_bad, _, body_bad = _http(f"{base}/jobs/job-race/design", method="PUT", json_body=bad_walk_design)
+        assert c_bad == 400
+        assert "walk.view" in json.loads(body_bad)["error"]
     finally:
         release_flag.write_text("1")
         q.stop()

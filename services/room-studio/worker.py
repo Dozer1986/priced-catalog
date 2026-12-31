@@ -56,6 +56,7 @@ STEP_TIMEOUTS = {
     "page": 15 * 60,
     "check": 15 * 60,
 }
+WALK_RENDER_TIMEOUT_SEC: float = 30 * 60
 
 EXTRA_MIME_TYPES = {
     ".webp": "image/webp",
@@ -513,36 +514,22 @@ def _step_prices(job_dir: Path) -> str:
     return f"Fetched rates for {area}."
 
 
-def _copy_avatar(job_dir: Path, log_path: Path) -> None:
-    """Copy Rocketbox avatar files into ``job_dir/avatar`` when ``design.json`` has a walk."""
+def _has_walk(job_dir: Path) -> bool:
     design_path = job_dir / "design.json"
     if not design_path.is_file():
-        return
+        return False
     try:
         design = _read_json(design_path)
     except (OSError, json.JSONDecodeError):
-        return
-    if not isinstance(design, dict) or design.get("walk") is None:
-        return
-
-    src_dir = Path(os.environ.get("ROOM_STUDIO_AVATAR", str(DEFAULT_AVATAR_DIR)))
-    missing = [f for f in REQUIRED_AVATAR_FILES if not (src_dir / f).is_file()]
-    if missing:
-        log_path.parent.mkdir(parents=True, exist_ok=True)
-        with log_path.open("a", encoding="utf-8") as lf:
-            lf.write(f"[walk] avatar files missing in {src_dir} ({', '.join(missing)}); skipping walk renders\n")
-        return
-
-    dst_dir = job_dir / "avatar"
-    dst_dir.mkdir(parents=True, exist_ok=True)
-    for fname in REQUIRED_AVATAR_FILES:
-        shutil.copy2(src_dir / fname, dst_dir / fname)
+        return False
+    return isinstance(design, dict) and design.get("walk") is not None
 
 
 def _step_render(job_dir: Path) -> str:
     copy_engine(job_dir)
+    avatar_dir = job_dir / "avatar"
+    shutil.rmtree(avatar_dir, ignore_errors=True)
     log_path = job_dir / "logs" / "render.log"
-    _copy_avatar(job_dir, log_path)
     env = os.environ.copy()
     env.setdefault("SPP", "64")
     _run_subproc(
@@ -553,6 +540,37 @@ def _step_render(job_dir: Path) -> str:
         env=env,
         timeout_sec=STEP_TIMEOUTS["render"],
     )
+
+    if _has_walk(job_dir):
+        src_dir = Path(os.environ.get("ROOM_STUDIO_AVATAR", str(DEFAULT_AVATAR_DIR)))
+        missing = [f for f in REQUIRED_AVATAR_FILES if not (src_dir / f).is_file()]
+        if missing:
+            log_path.parent.mkdir(parents=True, exist_ok=True)
+            with log_path.open("a", encoding="utf-8") as lf:
+                lf.write(f"[walk] avatar files missing in {src_dir} ({', '.join(missing)}); skipping walk renders\n")
+        else:
+            try:
+                avatar_dir.mkdir(parents=True, exist_ok=True)
+                for fname in REQUIRED_AVATAR_FILES:
+                    shutil.copy2(src_dir / fname, avatar_dir / fname)
+                walk_timeout = WALK_RENDER_TIMEOUT_SEC
+                walk_env = env.copy()
+                if walk_timeout > 90:
+                    walk_env["RENDER_TIMEOUT"] = str(max(1, int(walk_timeout) - 60))
+                _run_subproc(
+                    [_render_bin(), "render.py", "--walk"],
+                    cwd=job_dir,
+                    log_path=log_path,
+                    step="render-walk",
+                    env=walk_env,
+                    timeout_sec=walk_timeout,
+                )
+            except Exception as exc:
+                log_path.parent.mkdir(parents=True, exist_ok=True)
+                with log_path.open("a", encoding="utf-8") as lf:
+                    lf.write(f"[walk] walk render failed, continuing without walk: {exc}\n")
+            finally:
+                shutil.rmtree(avatar_dir, ignore_errors=True)
     return "Rendered all views and 360 stops."
 
 

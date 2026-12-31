@@ -250,6 +250,43 @@ def pending_jobs(job_dir: Path, jobs: list[RenderJob]) -> list[RenderJob]:
     return [j for j in jobs if not is_cached(job_dir, j)]
 
 
+def select_render_jobs(
+    room: dict[str, Any],
+    design: dict[str, Any],
+    engine_dir: Path | None = None,
+    *,
+    job_dir: Path | None = None,
+    walk: bool = False,
+    force: bool = False,
+    spp: int = 64,
+    pct: int = 100,
+    view_filter: set[str] | None = None,
+) -> tuple[list[RenderJob], list[RenderJob]]:
+    """Return ``(planned, todo)`` jobs for either main renders (``walk=False``) or ``--walk``."""
+    all_jobs = plan_jobs(room, design, engine_dir, spp=spp, pct=pct, view_filter=view_filter)
+    if not walk:
+        planned = [j for j in all_jobs if j.walk_frame is None]
+        todo = planned if (force or job_dir is None) else pending_jobs(job_dir, planned)
+        return planned, todo
+
+    wcfg = design.get("walk")
+    if wcfg is None:
+        return [], []
+
+    plan = Plan(room, design)
+    keeps = {k for k in plan.by_id if k.startswith("keep_")}
+    base_key = (wcfg["view"], plan.base_name(keeps), "L")
+    base_job = next((j for j in all_jobs if (j.view_id, j.name, j.pass_kind) == base_key), None)
+    walk_jobs = [j for j in all_jobs if j.walk_frame is not None]
+    planned = ([base_job] if base_job is not None else []) + walk_jobs
+
+    if job_dir is None:
+        return planned, planned
+    base_todo = [base_job] if (base_job is not None and not is_cached(job_dir, base_job)) else []
+    walk_todo = walk_jobs if force else pending_jobs(job_dir, walk_jobs)
+    return planned, base_todo + walk_todo
+
+
 def write_hash(job_dir: Path, job: RenderJob) -> None:
     out_dir = job_dir / "gen" / job.view_id
     out_dir.mkdir(parents=True, exist_ok=True)

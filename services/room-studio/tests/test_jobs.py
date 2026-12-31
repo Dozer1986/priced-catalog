@@ -5,7 +5,7 @@ import copy
 import json
 from pathlib import Path
 
-from jobs import Plan, pending_jobs, plan_jobs, write_hash
+from jobs import Plan, pending_jobs, plan_jobs, select_render_jobs, write_hash
 from schema import can_be_together
 
 EXAMPLE_DIR = Path(__file__).resolve().parent.parent / "example"
@@ -79,3 +79,34 @@ def test_walk_plan_keeps_other_fingerprints_unchanged():
     assert {j.view_id for j in walk_jobs} == {design_with["walk"]["view"]}
     assert {j.pass_kind for j in walk_jobs} == {"L", "M", "D"}
     assert {j.walk_frame for j in walk_jobs} == set(range(27))
+
+
+def test_select_render_jobs_splits_main_and_walk(tmp_path: Path):
+    room = json.loads((EXAMPLE_DIR / "room.json").read_text(encoding="utf-8"))
+    design = json.loads((EXAMPLE_DIR / "design.json").read_text(encoding="utf-8"))
+
+    main_planned, main_todo = select_render_jobs(room, design, ENGINE_DIR, job_dir=tmp_path, walk=False, spp=64)
+    assert main_planned and main_todo == main_planned
+    assert all(j.walk_frame is None for j in main_planned)
+
+    # Walk selection includes walk frames + missing base room
+    walk_planned, walk_todo = select_render_jobs(room, design, ENGINE_DIR, job_dir=tmp_path, walk=True, spp=64)
+    assert len([j for j in walk_planned if j.walk_frame is None]) == 1
+    assert len([j for j in walk_planned if j.walk_frame is not None]) == 27 * 3
+    assert len(walk_todo) == len(walk_planned)
+
+    # Once base room is cached, --walk skips re-rendering it (even with --force)
+    base_job = next(j for j in walk_planned if j.walk_frame is None)
+    exr = tmp_path / "gen" / base_job.view_id / base_job.filename
+    exr.parent.mkdir(parents=True, exist_ok=True)
+    exr.write_bytes(b"fake-exr")
+    write_hash(tmp_path, base_job)
+
+    _, walk_todo_after = select_render_jobs(room, design, ENGINE_DIR, job_dir=tmp_path, walk=True, force=True, spp=64)
+    assert all(j.walk_frame is not None for j in walk_todo_after)
+    assert len(walk_todo_after) == 27 * 3
+
+    design_no_walk = copy.deepcopy(design)
+    design_no_walk["walk"] = None
+    p0, t0 = select_render_jobs(room, design_no_walk, ENGINE_DIR, job_dir=tmp_path, walk=True, spp=64)
+    assert p0 == [] and t0 == []

@@ -1084,3 +1084,25 @@ def test_apply_confirm_single_shape_and_no_half_apply(env_setup):
         q.stop()
         srv.shutdown()
         srv.server_close()
+
+
+def test_unread_body_does_not_spoil_the_next_request(env_setup):
+    """A browser reuses its connection: what one request leaves unread is read as the next one."""
+    import http.client
+
+    base, srv, q = _start_worker_server()
+    try:
+        job_id = _create_and_upload(base)
+        conn = http.client.HTTPConnection(base.removeprefix("http://"), timeout=10)
+        head = {"Authorization": GOOD_AUTH, "Content-Type": "application/json"}
+        for path, code in ((f"/jobs/{job_id}/retry", 400), ("/nowhere", 404)):
+            conn.request("POST", path, body=b"{}", headers=head)
+            resp = conn.getresponse()
+            assert (resp.status, bool(resp.read())) == (code, True)
+            conn.request("GET", f"/jobs/{job_id}", headers=head)
+            resp = conn.getresponse()
+            assert resp.status == 200 and json.loads(resp.read())["id"] == job_id
+        conn.close()
+    finally:
+        srv.shutdown()
+        q.stop()

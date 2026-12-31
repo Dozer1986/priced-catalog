@@ -990,6 +990,8 @@ class RoomStudioHandler(http.server.BaseHTTPRequestHandler):
         # Suppress default stderr logging; we emit sanitized one-line logs without headers.
         return
 
+    _body_read = True  # _dispatch sets it to False for each request
+
     _ERROR_CODES = (
         (BadRequestError, 400),
         (NotFoundError, 404),
@@ -1009,7 +1011,19 @@ class RoomStudioHandler(http.server.BaseHTTPRequestHandler):
     def _send_json(self, code: int, payload: Any, started: float) -> None:
         self._send_bytes(code, "application/json", json.dumps(payload).encode("utf-8"), started)
 
+    def _skip_unread_body(self) -> None:
+        """Bytes of a body no handler read would be taken for the start of the next request on this connection."""
+        if self._body_read:
+            return
+        self._body_read = True
+        cl = self.headers.get("Content-Length", "0")
+        if cl.isdecimal() and int(cl) <= MAX_PHOTO_BYTES:
+            self.rfile.read(int(cl))
+        else:
+            self.close_connection = True
+
     def _send_bytes(self, code: int, content_type: str, data: bytes, started: float) -> None:
+        self._skip_unread_body()
         self.send_response(code)
         self._cors_headers()
         self.send_header("Content-Type", content_type)
@@ -1046,6 +1060,7 @@ class RoomStudioHandler(http.server.BaseHTTPRequestHandler):
         if cl > max_bytes:
             self.close_connection = True
             raise PayloadTooLargeError(too_big_msg)
+        self._body_read = True
         data = self.rfile.read(cl)
         if len(data) != cl:
             raise BadRequestError("Incomplete request body.")
@@ -1088,6 +1103,7 @@ class RoomStudioHandler(http.server.BaseHTTPRequestHandler):
 
     def _dispatch(self, handler) -> None:
         started = time.monotonic()
+        self._body_read = False
         if not self._require_auth(started):
             return
         try:

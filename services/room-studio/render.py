@@ -5,24 +5,18 @@ import argparse
 import json
 import math
 import os
-import sys
 import time
 from pathlib import Path
 
-os.environ["OPENCV_IO_ENABLE_OPENEXR"] = "1"
-
 import bpy
-import cv2
-import numpy as np
 from mathutils import Matrix, Vector
 
-from jobs import DEFAULT_STOP_SIZE, RenderJob, pending_jobs, plan_jobs, write_hash
+from jobs import DEFAULT_STOP_SIZE, DIM, Plan, pending_jobs, plan_jobs, write_hash
 from scene import build_scene
 from schema import selected
 
 SPP = int(os.environ.get("SPP", 64))
 PCT = int(os.environ.get("PCT", 100))
-PAD = 170
 
 
 def _flat_material(name: str, node_type: str, output_name: str):
@@ -38,7 +32,7 @@ def _flat_material(name: str, node_type: str, output_name: str):
     return m
 
 
-def _configure_camera(sc, target_cfg: dict, kind: str) -> tuple[int, int]:
+def _configure_camera(sc, target_cfg: dict, kind: str) -> None:
     cam = sc.camera.data
     cam_obj = sc.camera
     eye = Vector(target_cfg["eye"])
@@ -71,38 +65,10 @@ def _configure_camera(sc, target_cfg: dict, kind: str) -> tuple[int, int]:
     r.resolution_x = int(w)
     r.resolution_y = int(h)
     r.resolution_percentage = PCT
-    r.use_border = True
-    r.use_crop_to_border = True
-    r.border_min_x, r.border_max_x = 0.0, 1.0
-    r.border_min_y, r.border_max_y = 0.0, 1.0
     r.image_settings.file_format = "OPEN_EXR"
     r.image_settings.color_mode = "RGB"
     r.image_settings.color_depth = "16"
     r.image_settings.exr_codec = "ZIP"
-    return int(w), int(h)
-
-
-def _apply_crop(sc, mask_path: Path, crop_json_path: Path) -> None:
-    arr = cv2.imread(str(mask_path), -1)
-    if arr is None:
-        raise FileNotFoundError(f"Mask EXR missing for crop: {mask_path}")
-    rh, rw = arr.shape[:2]
-    m = arr[..., 0] > 0.01
-    ys, xs = np.where(m)
-    if len(xs):
-        pad = max(1, round(PAD * rw / max(sc.render.resolution_x, 1)))
-        x0 = max(int(xs.min()) - pad, 0)
-        x1 = min(int(xs.max()) + 1 + pad, rw)
-        y0 = max(int(ys.min()) - pad, 0)
-        y1 = min(int(ys.max()) + 1 + pad, rh)
-    else:
-        x0, y0, x1, y1 = 0, 0, 8, 8
-    crop_json_path.write_text(json.dumps([x0, y0, x1, y1, rw, rh]), encoding="utf-8")
-    r = sc.render
-    r.border_min_x = x0 / rw
-    r.border_max_x = x1 / rw
-    r.border_max_y = 1.0 - y0 / rh
-    r.border_min_y = 1.0 - y1 / rh
 
 
 def _set_lighting(groups: dict, ceiling_mult: float, active_lights: tuple[str, ...]) -> None:
@@ -138,96 +104,43 @@ def _set_lighting(groups: dict, ceiling_mult: float, active_lights: tuple[str, .
             obj.hide_render = not is_on
 
 
-def _render_job(sc, groups: dict, job: RenderJob, job_dir: Path,
-                view_cfg: dict, mask_mat, dist_mat) -> None:
-    w, h = _configure_camera(sc, view_cfg, job.view_kind)
-    show_set = set(job.show_groups)
-    mask_set = set(job.mask_groups)
-
+def _render(sc, groups: dict, view_cfg: dict, view_kind: str, show: tuple[str, ...], mask: tuple[str, ...],
+            ceiling: float, lights: tuple[str, ...], pass_kind: str, override, out_path: Path) -> None:
+    _configure_camera(sc, view_cfg, view_kind)
     for gname, objs in groups.items():
         if gname.startswith("light:"):
             continue
-        visible = gname in show_set
-        is_mask = gname in mask_set
         for obj in objs:
             if gname == "room_lights" and obj.type == "LIGHT":
                 continue
-            obj.hide_render = not visible
-            obj.pass_index = 1 if is_mask else 0
+            obj.hide_render = gname not in show
+            obj.pass_index = int(gname in mask)
+    _set_lighting(groups, ceiling, lights)
 
-    _set_lighting(groups, job.lights_ceiling, job.active_light_opts)
-
-    vl = sc.view_layers[0]
-    vl.material_override = {"M": mask_mat, "D": dist_mat}.get(job.pass_kind)
-    is_aux = job.pass_kind in ("M", "D")
-    sc.cycles.samples = 1 if job.pass_kind == "D" else (16 if is_aux else SPP)
+    sc.view_layers[0].material_override = override
+    is_aux = pass_kind in ("M", "D")
+    sc.cycles.samples = 1 if pass_kind == "D" else (16 if is_aux else SPP)
     sc.cycles.use_denoising = not is_aux
-    sc.cycles.pixel_filter_type = "BOX" if job.pass_kind == "D" else "BLACKMAN_HARRIS"
-    sc.cycles.filter_width = 0.01 if job.pass_kind == "D" else 1.5
+    sc.cycles.pixel_filter_type = "BOX" if pass_kind == "D" else "BLACKMAN_HARRIS"
+    sc.cycles.filter_width = 0.01 if pass_kind == "D" else 1.5
 
-    out_dir = job_dir / "gen" / job.view_id
-    out_dir.mkdir(parents=True, exist_ok=True)
-    out_path = out_dir / job.filename
+    out_path.parent.mkdir(parents=True, exist_ok=True)
     sc.render.filepath = str(out_path)
-
-    crop_json = out_dir / f"{job.name}.{job.pass_kind}.json"
-    if job.crop_from_mask:
-        _apply_crop(sc, out_dir / f"{job.crop_from_mask}.M.exr", crop_json)
-    elif crop_json.exists():
-        crop_json.unlink()
-
     t0 = time.time()
     bpy.ops.render.render(write_still=True)
-    write_hash(job_dir, job)
-    print(f"done {job.view_id} {job.filename} ({time.time() - t0:.1f}s)", flush=True)
+    print(f"done {view_cfg['id']} {out_path.name} ({time.time() - t0:.1f}s)", flush=True)
 
 
-def render_full_looks(sc, groups: dict, room: dict, design: dict, job_dir: Path,
-                      view_filter: set[str] | None, mask_mat, dist_mat) -> None:
+def render_full_looks(sc, groups: dict, plan: Plan, job_dir: Path, view_filter: set[str] | None) -> None:
     """Render full ground-truth pictures for each look at each view (for check_layers.py)."""
-    room_thing_ids = [th["id"] for th in room.get("things", [])]
-    by_id = {o["id"]: o for o in design.get("options", [])}
-    views = [v for v in design.get("views", []) if view_filter is None or v["id"] in view_filter]
-
-    for li, look in enumerate(design.get("looks", [])):
-        active = selected(design, look.get("options", []))
-        removed = {tid for oid in active for tid in (by_id[oid].get("remove") or ())}
-        show_set = {"shell", "room_lights"} | {f"thing:{tid}" for tid in room_thing_ids if tid not in removed}
-        light_opts = []
-        for oid in active:
-            o = by_id[oid]
-            if o.get("finish"):
-                show_set.add(f"fin:{oid}")
-            if o.get("parts"):
-                show_set.add(f"opt:{oid}")
-                if groups.get(f"light:{oid}"):
-                    light_opts.append(oid)
-
-        ceil_mult = 0.62 if light_opts else 1.0
-        for v in views:
-            _configure_camera(sc, v, "view")
-            for gname, objs in groups.items():
-                if gname.startswith("light:"):
-                    continue
-                for obj in objs:
-                    if gname == "room_lights" and obj.type == "LIGHT":
-                        continue
-                    obj.hide_render = gname not in show_set
-                    obj.pass_index = 0
-            _set_lighting(groups, ceil_mult, tuple(light_opts))
-            sc.view_layers[0].material_override = None
-            sc.cycles.samples = SPP
-            sc.cycles.use_denoising = True
-            sc.cycles.pixel_filter_type = "BLACKMAN_HARRIS"
-            sc.cycles.filter_width = 1.5
-
-            out_dir = job_dir / "gen" / v["id"]
-            out_dir.mkdir(parents=True, exist_ok=True)
-            out_path = out_dir / f"full_{li}.exr"
-            sc.render.filepath = str(out_path)
-            t0 = time.time()
-            bpy.ops.render.render(write_still=True)
-            print(f"done {v['id']} full_{li}.exr ({time.time() - t0:.1f}s)", flush=True)
+    keeps = [o["id"] for o in plan.options if o["id"].startswith("keep_")]
+    for li, look in enumerate(plan.design.get("looks", [])):
+        active = selected(plan.design, look["options"] + keeps)
+        lights = plan.lights_in(active)
+        for v in plan.design["views"]:
+            if view_filter is None or v["id"] in view_filter:
+                _render(sc, groups, v, "view", plan.groups(active), (), DIM if lights else 1.0, lights, "L", None,
+                        job_dir / "gen" / v["id"] / f"full_{li}.exr")
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -249,7 +162,8 @@ def main(argv: list[str] | None = None) -> None:
     if not todo and not args.full_looks:
         return
 
-    built = build_scene(room, design)
+    plan = Plan(room, design)
+    built = build_scene(plan.room, plan.design)
     sc = built["scene"]
     groups = built["groups"]
     cam_data = bpy.data.cameras.new("rs_cam")
@@ -264,10 +178,13 @@ def main(argv: list[str] | None = None) -> None:
     targets = {v["id"]: v for v in design.get("views", [])} | {s["id"]: s for s in design.get("stops", [])}
 
     for job in todo:
-        _render_job(sc, groups, job, job_dir, targets[job.view_id], mask_mat, dist_mat)
+        _render(sc, groups, targets[job.view_id], job.view_kind, job.show_groups, job.mask_groups, job.lights_ceiling,
+                job.active_light_opts, job.pass_kind, {"M": mask_mat, "D": dist_mat}.get(job.pass_kind),
+                job_dir / "gen" / job.view_id / job.filename)
+        write_hash(job_dir, job)
 
     if args.full_looks:
-        render_full_looks(sc, groups, room, design, job_dir, vfilter, mask_mat, dist_mat)
+        render_full_looks(sc, groups, plan, job_dir, vfilter)
 
 
 if __name__ == "__main__":

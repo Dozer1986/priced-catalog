@@ -81,16 +81,4 @@ def _discover() -> None:
             importlib.import_module(f"{__name__}.{mod.name}")
 
 
-def get_part(name: str) -> PartSpec:
-    if name not in PARTS:
-        raise KeyError(f"Unknown part {name!r}")
-    return PARTS[name]
-
-
-def get_finish(name: str) -> FinishSpec:
-    if name not in FINISHES:
-        raise KeyError(f"Unknown finish {name!r}")
-    return FINISHES[name]
-
-
 _discover()

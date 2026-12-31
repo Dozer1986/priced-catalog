@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from schema import ValidationError, can_be_together, selected, validate_design, validate_room
+from schema import ValidationError, can_be_together, selected, split_removable, validate_design, validate_room
 
 EXAMPLE_DIR = Path(__file__).resolve().parent.parent / "example"
 
@@ -87,10 +87,10 @@ def test_unknown_part_and_disallowed_resize():
     assert any("unknown part" in e for e in exc.value.errors)
 
     r3 = copy.deepcopy(room)
-    r3["things"][3]["size"] = [5.0, 0.3, 4.5]  # outlet width cannot change
+    r3["things"][3]["size"] = [2.75, 1.5, 4.5]  # outlet depth cannot change
     with pytest.raises(ValidationError) as exc:
         validate_room(r3)
-    assert any("outlet" in e and "width" in e for e in exc.value.errors)
+    assert any("outlet" in e and "depth" in e for e in exc.value.errors)
 
     d2 = copy.deepcopy(design)
     d2["options"][0]["parts"][0]["part"] = "unknown_cab"
@@ -157,3 +157,49 @@ def test_selected_group_and_needs_resolution():
     assert not can_be_together(design, "open_shelf", "lights")
     assert can_be_together(design, "upper", "lights")
     assert can_be_together(design, "counter", "baskets")
+
+
+def test_parts_may_not_meet_in_a_corner():
+    room, design = _load_example()
+    # 20" deep from the left wall's end reaches the sink on the back wall
+    design["options"].append({"id": "corner", "name": "Corner", "parts": [
+        {"part": "base_cabinet", "wall": "left", "at": 58, "z": 0, "size": [24, 20, 34.5]}]})
+    with pytest.raises(ValidationError) as exc:
+        validate_design(design, room)
+    assert any("'corner'" in e and "overlapping" in e for e in exc.value.errors)
+
+
+def test_removed_thing_makes_room_for_what_needs_the_removal():
+    room, design = _load_example()
+    design["options"] = [
+        {"id": "sink_out", "name": "Sink out", "remove": ["sink"], "parts": []},
+        {"id": "cab", "name": "Cabinet", "needs": "sink_out", "parts": [
+            {"part": "base_cabinet", "wall": "back", "at": 2, "z": 0}]},
+    ]
+    design["looks"] = []
+    validate_design(design, room)
+    full, fixed = split_removable(design, room)
+    assert "sink" not in [t["id"] for t in fixed["things"]]
+    assert selected(full, ["keep_sink"]) == {"keep_sink"}
+    assert selected(full, ["keep_sink", "sink_out", "cab"]) == {"sink_out", "cab"}
+    # `cab` without what it needs is not on, so it must not count anywhere
+    assert selected(full, ["keep_sink", "cab"]) == {"keep_sink"}
+
+    design["options"][1].pop("needs")
+    with pytest.raises(ValidationError) as exc:
+        validate_design(design, room)
+    assert any("keep_sink" in e for e in exc.value.errors)
+
+
+def test_not_sees_resolved_options():
+    opts = {"options": [{"id": "x", "needs": "not a"}, {"id": "a", "needs": "b"}, {"id": "b"}]}
+    assert selected(opts, ["x", "a"]) == {"x"}  # `a` is off because `b` is
+    assert selected(opts, ["x", "a", "b"]) == {"a", "b"}
+
+
+def test_near_must_fit_together():
+    room, design = _load_example()
+    design["options"][1]["near"] = ["upper"]  # same group
+    with pytest.raises(ValidationError) as exc:
+        validate_design(design, room)
+    assert any(".near" in e for e in exc.value.errors)

@@ -8,9 +8,11 @@ from pathlib import Path
 from typing import Any
 
 from partslib import PARTS
-from schema import can_be_together, validate_design
+from schema import can_be_together, split_removable, validate_design
 
 DEFAULT_STOP_SIZE = (2048, 1024)
+DIM = 0.62  # the room lights, when a light the client picked is on
+NOT_IN_PICTURE = {"name", "title", "text", "source", "pm", "taped", "photos"}  # a change here needs no new render
 
 
 @dataclass(frozen=True)
@@ -23,7 +25,6 @@ class RenderJob:
     mask_groups: tuple[str, ...]
     lights_ceiling: float       # multiplier for room ceiling lights (0.0, DIM, or 1.0)
     active_light_opts: tuple[str, ...]  # light option ids turned on
-    crop_from_mask: str | None  # optional mask job name (without pass) to crop around
     input_hash: str
 
     @property
@@ -57,46 +58,62 @@ def _engine_fingerprint(engine_dir: Path) -> str:
     return h.hexdigest()[:16]
 
 
-def _job_hash(
-    room: dict[str, Any],
-    view_cfg: dict[str, Any],
-    view_kind: str,
-    name: str,
-    pass_kind: str,
-    show_groups: tuple[str, ...],
-    mask_groups: tuple[str, ...],
-    lights_ceiling: float,
-    active_light_opts: tuple[str, ...],
-    options_by_id: dict[str, dict[str, Any]],
-    spp: int,
-    pct: int,
-    engine_fp: str,
-    crop_mask: str | None = None,
-) -> str:
-    relevant_opts = {}
-    for g in show_groups:
-        if g.startswith(("opt:", "fin:", "light:")):
-            oid = g.split(":", 1)[1]
-            if oid in options_by_id:
-                relevant_opts[oid] = options_by_id[oid]
-    payload = {
-        "engine": engine_fp,
-        "room": room,
-        "view_kind": view_kind,
-        "view": view_cfg,
-        "name": name,
-        "pass": pass_kind,
-        "show": show_groups,
-        "mask": mask_groups,
-        "ceiling_mult": lights_ceiling,
-        "light_opts": active_light_opts,
-        "opts": relevant_opts,
-        "spp": spp if pass_kind in ("L", "U", "lit") else (1 if pass_kind == "D" else 16),
-        "pct": pct,
-        "crop": crop_mask,
-    }
-    blob = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    return hashlib.sha256(blob).hexdigest()
+def _picture_data(x: Any) -> Any:
+    if isinstance(x, dict):
+        return {k: _picture_data(v) for k, v in x.items() if k not in NOT_IN_PICTURE}
+    return [_picture_data(v) for v in x] if isinstance(x, (list, tuple)) else x
+
+
+class Plan:
+    """What is in the room for each render, shared by the planner, the renderer and the layer cutter."""
+
+    def __init__(self, room: dict[str, Any], design: dict[str, Any]):
+        validate_design(design, room)
+        self.design, self.room = split_removable(design, room)
+        self.options = self.design["options"]
+        self.by_id = {o["id"]: o for o in self.options}
+        self.fins = [o["id"] for o in self.options if option_is_finish(o)]
+        self.lights = [o["id"] for o in self.options if option_is_light(o)]
+        self.parts = [o["id"] for o in self.options if o.get("parts")]
+
+    def near(self, oid: str) -> set[str]:
+        return set(self.by_id[oid].get("near") or ())
+
+    def lights_in(self, ids: set[str]) -> tuple[str, ...]:
+        return tuple(sorted(ids & set(self.lights)))
+
+    def groups(self, ids: set[str]) -> tuple[str, ...]:
+        """Object groups to show for these options."""
+        out = ["shell", "room_lights"] + [f"thing:{t['id']}" for t in self.room.get("things", [])]
+        for oid in sorted(ids):
+            if self.by_id[oid].get("finish"):
+                out.append(f"fin:{oid}")
+            if self.by_id[oid].get("parts"):
+                out.append(f"opt:{oid}")
+        return tuple(out)
+
+    @staticmethod
+    def base_name(ids: set[str]) -> str:
+        return "ctx_" + "+".join(sorted(ids)) if ids else "room"
+
+    def lit_ids(self, oid: str) -> set[str] | None:
+        """The option, what is near it, and every light that fits with those (with what is near the light)."""
+        ids = {oid} | self.near(oid)
+        for lid in self.lights:
+            more = {lid} | self.near(lid)
+            if all(can_be_together(self.design, a, b) for a in ids for b in more):
+                ids |= more
+        return ids if self.lights_in(ids) else None
+
+    def lit_base_ids(self, oid: str) -> set[str] | None:
+        """The same room without the option; None when a light needs the option next to it, so
+        that room does not exist (then: the room dimmed plus each light's own render)."""
+        ids = self.lit_ids(oid)
+        if oid in self.lights:
+            return ids
+        if any(oid in self.near(lid) for lid in self.lights_in(ids)):
+            return None
+        return ids - {oid}
 
 
 def plan_jobs(
@@ -106,135 +123,52 @@ def plan_jobs(
     *,
     spp: int = 64,
     pct: int = 100,
-    dim: float = 0.62,
     view_filter: set[str] | None = None,
 ) -> list[RenderJob]:
     """Return the full ordered list of render jobs across views and 360 stops."""
-    validate_design(design, room)
-    if engine_dir is None:
-        engine_dir = Path(__file__).resolve().parent
-    engine_fp = _engine_fingerprint(engine_dir)
+    plan = Plan(room, design)
+    engine_fp = _engine_fingerprint(engine_dir or Path(__file__).resolve().parent)
+    targets = [("view", v) for v in design.get("views", [])] + [("stop", s) for s in design.get("stops", [])]
+    jobs: dict[tuple[str, str, str], RenderJob] = {}
 
-    options = design.get("options", [])
-    by_id = {o["id"]: o for o in options}
-    room_thing_ids = [th["id"] for th in room.get("things", [])]
+    for vkind, vcfg in targets:
+        vid = vcfg["id"]
+        if view_filter is not None and vid not in view_filter:
+            continue
 
-    light_opts = [o for o in options if option_is_light(o)]
-    fin_opts = [o for o in options if option_is_finish(o)]
-    part_opts = [o for o in options if o.get("parts")]
+        def add(name: str, pass_kind: str, ids: set[str], ceiling: float = 1.0,
+                lights: tuple[str, ...] = (), mask: tuple[str, ...] = ()) -> None:
+            show = plan.groups(ids)
+            blob = json.dumps(_picture_data({
+                "engine": engine_fp, "room": plan.room, "view_kind": vkind, "view": vcfg, "pass": pass_kind,
+                "show": show, "mask": mask, "ceiling_mult": ceiling, "light_opts": lights, "spp": spp, "pct": pct,
+                "opts": [[plan.by_id[i].get("parts"), plan.by_id[i].get("finish")] for i in sorted(ids)],
+            }), sort_keys=True)
+            jobs.setdefault((vid, name, pass_kind), RenderJob(
+                view_id=vid, view_kind=vkind, name=name, pass_kind=pass_kind, show_groups=show, mask_groups=mask,
+                lights_ceiling=ceiling, active_light_opts=lights,
+                input_hash=hashlib.sha256(blob.encode("utf-8")).hexdigest(),
+            ))
 
-    def base_groups_for(active_ids: tuple[str, ...]) -> tuple[str, ...]:
-        removed = set()
-        for oid in active_ids:
-            removed.update(by_id[oid].get("remove") or ())
-        grps = ["shell", "room_lights"] + [f"thing:{tid}" for tid in room_thing_ids if tid not in removed]
-        for oid in active_ids:
-            o = by_id[oid]
-            if o.get("finish"):
-                grps.append(f"fin:{oid}")
-            if o.get("parts"):
-                grps.append(f"opt:{oid}")
-        return tuple(grps)
-
-    def near_closure(oid: str) -> tuple[str, ...]:
-        seen: list[str] = []
-        for nid in by_id[oid].get("near") or ():
-            if nid not in seen:
-                seen.append(nid)
-        return tuple(sorted(seen))
-
-    targets: list[tuple[str, str, dict[str, Any]]] = [
-        ("view", v["id"], v) for v in design.get("views", [])
-    ] + [
-        ("stop", s["id"], s) for s in design.get("stops", [])
-    ]
-    if view_filter is not None:
-        targets = [t for t in targets if t[1] in view_filter]
-
-    jobs: list[RenderJob] = []
-
-    def add_job(vkind, vid, vcfg, name, pk, show_g, mask_g, ceil_m, act_lights, crop_mask=None):
-        h = _job_hash(
-            room, vcfg, vkind, name, pk, show_g, mask_g, ceil_m, act_lights,
-            by_id, spp, pct, engine_fp, crop_mask,
-        )
-        jobs.append(RenderJob(
-            view_id=vid,
-            view_kind=vkind,
-            name=name,
-            pass_kind=pk,
-            show_groups=show_g,
-            mask_groups=mask_g,
-            lights_ceiling=ceil_m,
-            active_light_opts=act_lights,
-            crop_from_mask=crop_mask,
-            input_hash=h,
-        ))
-
-    for vkind, vid, vcfg in targets:
-        # 1. Bare room
-        bare = base_groups_for(())
-        add_job(vkind, vid, vcfg, "room", "L", bare, (), 1.0, ())
-        add_job(vkind, vid, vcfg, "room", "D", bare, (), 1.0, ())
-
-        # 2. Finishes
-        for fo in fin_opts:
-            fid = fo["id"]
-            sg = base_groups_for((fid,))
-            add_job(vkind, vid, vcfg, f"fin_{fid}", "L", sg, (), 1.0, ())
-            add_job(vkind, vid, vcfg, f"fin_{fid}", "M", sg, (f"fin:{fid}",), 1.0, ())
-            add_job(vkind, vid, vcfg, f"fin_{fid}", "D", sg, (), 1.0, ())
-
-        # 3. Unique near-contexts (without the option itself)
-        seen_ctx: set[tuple[str, ...]] = set()
-        for po in part_opts:
-            ctx = near_closure(po["id"])
-            if ctx and ctx not in seen_ctx:
-                seen_ctx.add(ctx)
-                cname = "ctx_" + "+".join(ctx)
-                sg = base_groups_for(ctx)
-                add_job(vkind, vid, vcfg, cname, "L", sg, (), 1.0, ())
-                compat_lights = tuple(
-                    lo["id"] for lo in light_opts
-                    if all(can_be_together(design, lo["id"], cid) for cid in ctx)
-                )
-                if compat_lights:
-                    lit_ids = tuple(sorted(set(ctx) | set(compat_lights) | {
-                        nid for lid in compat_lights for nid in near_closure(lid)
-                    }))
-                    add_job(vkind, vid, vcfg, cname, "lit", base_groups_for(lit_ids), (), dim, compat_lights)
-
-        # 4. Light-strip isolated :U passes
-        for lo in light_opts:
-            lid = lo["id"]
-            ctx = near_closure(lid)
-            active = tuple(sorted(set(ctx) | {lid}))
-            sg = base_groups_for(active)
-            add_job(vkind, vid, vcfg, f"U_{lid}", "U", sg, (), 0.0, (lid,))
-
-        # 5. Option parts (:M, :D, :L, and :lit when compatible lights exist)
-        for po in part_opts:
-            oid = po["id"]
-            ctx = near_closure(oid)
-            active = tuple(sorted(set(ctx) | {oid}))
-            sg = base_groups_for(active)
-            add_job(vkind, vid, vcfg, f"opt_{oid}", "M", sg, (f"opt:{oid}",), 1.0, ())
-            add_job(vkind, vid, vcfg, f"opt_{oid}", "D", sg, (), 1.0, ())
-            add_job(vkind, vid, vcfg, f"opt_{oid}", "L", sg, (), 1.0, ())
-
-            compat_lights = tuple(lo["id"] for lo in light_opts if can_be_together(design, oid, lo["id"]))
-            if compat_lights:
-                lit_ids = tuple(sorted(
-                    set(active) | set(compat_lights) | {
-                        nid for lid in compat_lights for nid in near_closure(lid)
-                    }
-                ))
-                add_job(
-                    vkind, vid, vcfg, f"opt_{oid}", "lit",
-                    base_groups_for(lit_ids), (), dim, compat_lights,
-                )
-
-    return jobs
+        add("room", "L", set())
+        for fid in plan.fins:
+            add(f"fin_{fid}", "L", {fid})
+            add(f"fin_{fid}", "M", {fid}, mask=(f"fin:{fid}",))
+        for lid in plan.lights:
+            add(f"U_{lid}", "U", {lid} | plan.near(lid), 0.0, (lid,))
+        for oid in plan.parts:
+            near = plan.near(oid)
+            add(plan.base_name(near), "L", near)
+            add(f"opt_{oid}", "M", {oid} | near, mask=(f"opt:{oid}",))
+            add(f"opt_{oid}", "D", {oid} | near)
+            add(f"opt_{oid}", "L", {oid} | near)
+            lit = plan.lit_ids(oid)
+            if lit:
+                add(f"opt_{oid}", "lit", lit, DIM, plan.lights_in(lit))
+                base = plan.lit_base_ids(oid)
+                if base:
+                    add(plan.base_name(base), "lit", base, DIM, plan.lights_in(base))
+    return list(jobs.values())
 
 
 def is_cached(job_dir: Path, job: RenderJob) -> bool:

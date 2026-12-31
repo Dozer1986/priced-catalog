@@ -6,13 +6,12 @@ run without ``bpy``.
 from __future__ import annotations
 
 import math
-import random
 from typing import Sequence
 
 import bmesh
 import bpy
 import numpy as np
-from mathutils import Euler, Matrix, Vector, noise
+from mathutils import Matrix, Vector, noise
 
 
 def hex_to_linear(hex_str: str) -> tuple[float, float, float]:
@@ -377,7 +376,6 @@ def shaker_door(M: Matrix, u0: float, u1: float, v0: float, v1: float, z0: float
     """Shaker door in local (u, v, z) frame; v0..v1 is thickness, facing +v."""
     w = u1 - u0
     S, Rl, rec = min(1.7, w * 0.2), 1.6, 0.3
-    T = v1 - v0
     q = [
         (u0, z0), (u1, z0), (u1, z1), (u0, z1),
         (u0 + S, z0 + Rl), (u1 - S, z0 + Rl), (u1 - S, z1 - Rl), (u0 + S, z1 - Rl),

@@ -126,7 +126,7 @@ def build_dryer(size, M=None, group=None, **_params):
     return objs
 
 
-@register_part("outlet", (2.75, 0.3, 4.5), (False, False, False), surface_mount=True)
+@register_part("outlet", (2.75, 0.3, 4.5), (True, False, True), surface_mount=True)
 def build_outlet(size, M=None, group=None, **_params):
     from mathutils import Matrix
     from ._geo import box, prism
@@ -275,7 +275,7 @@ def build_counter(size, M=None, group=None, round: float = 0.0, brackets: bool =
     if brackets:
         u_lo = 3.0 if (round_end or r <= 0.2) else max(3.0, r + 1.0)
         u_hi = (W - 3.0) if (not round_end or r <= 0.2) else min(W - 3.0, W - r - 1.0)
-        count = max(2, int(round_count := math.ceil((u_hi - u_lo) / 18.0)) + 1)
+        count = max(2, math.ceil((u_hi - u_lo) / 18.0) + 1)
         us = np.linspace(u_lo, u_hi, count).tolist() if u_hi > u_lo else [W / 2.0]
         for u in us:
             bracket(float(u), max(6.0, D - 2.0), 0.0, pal["black"], M, v_drop=12.0, group=group)

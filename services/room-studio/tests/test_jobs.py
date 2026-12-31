@@ -5,7 +5,7 @@ import copy
 import json
 from pathlib import Path
 
-from jobs import pending_jobs, plan_jobs, write_hash
+from jobs import Plan, pending_jobs, plan_jobs, write_hash
 
 EXAMPLE_DIR = Path(__file__).resolve().parent.parent / "example"
 ENGINE_DIR = Path(__file__).resolve().parent.parent
@@ -38,3 +38,22 @@ def test_job_plan_and_hash_cache(tmp_path: Path):
     jobs2 = plan_jobs(room2, design, ENGINE_DIR, spp=64)
     assert jobs2[0].input_hash != j0.input_hash
     assert len(pending_jobs(tmp_path, jobs2)) == len(jobs2)
+
+    # Words and prices are not in the picture
+    design2 = copy.deepcopy(design)
+    design2["options"][0].update(name="New name", hours=99)
+    assert [j.input_hash for j in plan_jobs(room, design2, ENGINE_DIR, spp=64)] == [j.input_hash for j in jobs]
+
+
+def test_lit_render_and_its_base_differ_by_the_option_only():
+    room = json.loads((EXAMPLE_DIR / "room.json").read_text(encoding="utf-8"))
+    design = json.loads((EXAMPLE_DIR / "design.json").read_text(encoding="utf-8"))
+    upper = next(o for o in design["options"] if o["id"] == "upper")
+    upper["near"] = ["counter"]
+    plan = Plan(room, design)
+    assert plan.lit_ids("counter") - plan.lit_base_ids("counter") == {"counter"}
+    # the light hangs under `upper`: no render of the light without it
+    assert plan.lit_base_ids("upper") is None
+    planned = {(j.name, j.pass_kind) for j in plan_jobs(room, design, ENGINE_DIR)}
+    assert all((plan.base_name(b), "lit") in planned for o in plan.parts if plan.lit_ids(o)
+               for b in [plan.lit_base_ids(o)] if b is not None)

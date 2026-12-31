@@ -18,11 +18,10 @@ import cv2
 import numpy as np
 from PIL import Image
 
-from jobs import option_is_finish, option_is_light
-from schema import can_be_together, selected, validate_design
+from jobs import DIM, Plan
+from schema import can_be_together, selected, split_removable
 
 EXP = 1.12
-DIM = 0.62
 DARK = DIM ** (1.0 / 2.4)
 WEBP_QUALITY = {"view": 85, "stop": 72}
 
@@ -167,20 +166,10 @@ def compute_order(
 
 
 class _ViewReader:
-    """Cached EXR reader with crop-stitching for one job view."""
+    """Cached EXR reader for one job view."""
 
-    def __init__(self, job_dir: Path, view_id: str, opt_near: dict[str, tuple[str, ...]], light_ids: list[str]):
-        self.view_dir = job_dir / "gen" / view_id
-        self.opt_near = opt_near
-        self.light_ids = light_ids
-
-    def room_lit(self) -> np.ndarray:
-        base = self.raw("room", "L") * DIM
-        for lid in self.light_ids:
-            u_exr = self.view_dir / f"U_{lid}.U.exr"
-            if u_exr.exists():
-                base = base + self.raw(f"U_{lid}", "U")
-        return base
+    def __init__(self, view_dir: Path):
+        self.view_dir = view_dir
 
     @lru_cache(maxsize=48)
     def raw(self, name: str, pass_kind: str) -> np.ndarray:
@@ -188,37 +177,7 @@ class _ViewReader:
         arr = cv2.imread(str(exr), -1)
         if arr is None:
             raise FileNotFoundError(f"Missing render: {exr}")
-        rgb = arr[..., :3][..., ::-1].astype(np.float32)  # BGR -> RGB
-
-        crop_file = self.view_dir / f"{name}.{pass_kind}.json"
-        if not crop_file.exists():
-            return rgb
-
-        x0, y0, x1, y1, w, h = json.loads(crop_file.read_text(encoding="utf-8"))
-        if rgb.shape[:2] == (h, w) and (x0, y0, x1, y1) != (0, 0, w, h):
-            return rgb
-        oid = name.split("_", 1)[1] if name.startswith("opt_") else ""
-        ctx = self.opt_near.get(oid, ())
-        base_name = f"ctx_{'+'.join(ctx)}" if ctx else "room"
-        if base_name == "room" and pass_kind == "lit":
-            base = self.room_lit().copy()
-        else:
-            base = self.raw(base_name, pass_kind).copy()
-        hh, ww = rgb.shape[:2]
-
-        def ramp(n: int, lo: bool, hi: bool) -> np.ndarray:
-            a = np.ones(n, np.float32) if lo else np.minimum(1.0, (np.arange(n, dtype=np.float32) + 1.0) / 40.0)
-            b = np.ones(n, np.float32) if hi else np.minimum(1.0, (n - np.arange(n, dtype=np.float32)) / 40.0)
-            return np.minimum(a, b)
-
-        g = np.clip(np.minimum(ramp(hh, y0 == 0, y1 == h)[:, None], ramp(ww, x0 == 0, x1 == w)[None, :]), 0.0, 1.0)[
-            ..., None
-        ]
-        yy1, xx1 = min(y0 + hh, h), min(x0 + ww, w)
-        rgb = rgb[: yy1 - y0, : xx1 - x0]
-        g = g[: yy1 - y0, : xx1 - x0]
-        base[y0:yy1, x0:xx1] = base[y0:yy1, x0:xx1] * (1.0 - g) + rgb * g
-        return base
+        return arr[..., :3][..., ::-1].astype(np.float32)  # BGR -> RGB
 
     def mask(self, name: str) -> np.ndarray:
         return np.clip(self.raw(name, "M").mean(-1), 0.0, 1.0)
@@ -258,48 +217,33 @@ def build_layers(job_dir: Path, view_filter: set[str] | None = None) -> dict[str
     """Process EXRs in ``job_dir/gen/`` into ``site/img/`` WebP layers and ``site/boxes.json``."""
     room = json.loads((job_dir / "room.json").read_text(encoding="utf-8"))
     design = json.loads((job_dir / "design.json").read_text(encoding="utf-8"))
-    validate_design(design, room)
+    plan = Plan(room, design)
 
-    options = design.get("options", [])
-    by_id = {o["id"]: o for o in options}
-    fin_opts = [o for o in options if option_is_finish(o)]
-    light_opts = [o for o in options if option_is_light(o)]
-    part_opts = [o for o in options if o.get("parts")]
-
-    opt_near = {o["id"]: tuple(sorted(o.get("near") or ())) for o in options}
-    near_map = {o["id"]: set(o.get("near") or ()) for o in options}
-
-    targets = [("view", v["id"], v["size"]) for v in design.get("views", [])] + [
-        ("stop", s["id"], s.get("size", [2048, 1024])) for s in design.get("stops", [])
+    targets = [("view", v["id"]) for v in design.get("views", [])] + [
+        ("stop", s["id"]) for s in design.get("stops", [])
     ]
     if view_filter is not None:
         targets = [t for t in targets if t[1] in view_filter]
 
     boxes_path = job_dir / "site" / "boxes.json"
-    if boxes_path.exists():
+    boxes: dict[str, Any] = {"ORDER": {}, "FRONT": {}, "views": {}}
+    if view_filter is not None and boxes_path.exists():
         boxes = json.loads(boxes_path.read_text(encoding="utf-8"))
-    else:
-        boxes = {}
-
     boxes["DARK"] = round(DARK, 5)
-    boxes["FIN"] = [o["id"] for o in fin_opts]
-    boxes["LIGHTS"] = [o["id"] for o in light_opts]
-    boxes.setdefault("ORDER", {})
-    boxes.setdefault("FRONT", {})
-    boxes.setdefault("views", {})
+    boxes["FIN"] = plan.fins
+    boxes["LIGHTS"] = plan.lights
+    # Room things some option removes: a layer that is on while its expression holds
+    boxes["KEEP"] = {o["id"]: o["needs"] for o in plan.options if o["id"].startswith("keep_")}
 
-    for vkind, vid, vsize in targets:
+    for vkind, vid in targets:
         gen_dir = job_dir / "gen" / vid
-        if not gen_dir.exists():
-            continue
-
         out_dir = job_dir / "site" / "img" / vid
         out_dir.mkdir(parents=True, exist_ok=True)
         for old in out_dir.glob("*.webp"):
             old.unlink()
 
         q = WEBP_QUALITY[vkind]
-        reader = _ViewReader(job_dir, vid, opt_near, [lo["id"] for lo in light_opts])
+        reader = _ViewReader(gen_dir)
         layers_meta: dict[str, list[int]] = {}
 
         # Base room (and dimmed -lit base when design has light options)
@@ -308,34 +252,33 @@ def build_layers(job_dir: Path, view_filter: set[str] | None = None) -> dict[str
         h, w = room_rgb.shape[:2]
         _save_webp(out_dir / "room.webp", room_rgb, None, q)
         layers_meta["room"] = [0, 0, w, h]
-        if light_opts:
+        if plan.lights:
             _save_webp(out_dir / "room-lit.webp", show(room_lin * DIM), None, q)
             layers_meta["room-lit"] = [0, 0, w, h]
 
         # Finishes (and dimmed -lit finish; capture indirect bounce/reflections on room fixtures)
-        for fo in fin_opts:
-            fid = fo["id"]
+        for fid in plan.fins:
             m = reader.mask(f"fin_{fid}")
             fin_lin = reader.raw(f"fin_{fid}", "L")
             fin_rgb = show(fin_lin)
             bounce = np.clip((np.abs(fin_rgb - room_rgb).max(-1) - 4.0) / 6.0, 0.0, 1.0)
+            for other in plan.fins:  # its bounce must not paint the bare wall over another finish
+                if other != fid and can_be_together(plan.design, fid, other):
+                    bounce = bounce * (1.0 - reader.mask(f"fin_{other}"))
             m_eff = np.maximum(m, bounce)
             b = bbox(m_eff)
             if b[2] - b[0] >= 4 and m_eff.sum() >= 30:
                 x0, y0, x1, y1 = b
                 _save_webp(out_dir / f"fin_{fid}.webp", fin_rgb[y0:y1, x0:x1], m_eff[y0:y1, x0:x1], q)
                 layers_meta[f"fin_{fid}"] = list(b)
-                if light_opts:
+                if plan.lights:
                     _save_webp(out_dir / f"fin_{fid}-lit.webp", show(fin_lin * DIM)[y0:y1, x0:x1], m_eff[y0:y1, x0:x1], q)
                     layers_meta[f"fin_{fid}-lit"] = list(b)
 
         # LED Glow layers
-        wr = _white_ratio(reader, [fo["id"] for fo in fin_opts])
-        for lo in light_opts:
-            lid = lo["id"]
-            ctx = opt_near[lid]
-            base_name = f"ctx_{'+'.join(ctx)}" if ctx else "room"
-            a_lin = reader.raw(base_name, "L") * DIM
+        wr = _white_ratio(reader, plan.fins)
+        for lid in plan.lights:
+            a_lin = reader.raw(plan.base_name(plan.near(lid)), "L") * DIM
             b_lin = a_lin + reader.raw(f"U_{lid}", "U")
             d1 = 1.0 - (258.0 - show(b_lin)) / np.maximum(258.0 - show(a_lin), 1e-3)
             if isinstance(wr, np.ndarray):
@@ -355,13 +298,11 @@ def build_layers(job_dir: Path, view_filter: set[str] | None = None) -> dict[str
         alphas: dict[str, np.ndarray] = {}
         extracted: dict[tuple[str, bool], tuple[np.ndarray, np.ndarray]] = {}
 
-        for po in part_opts:
-            oid = po["id"]
-            ctx = opt_near[oid]
-            base_name = f"ctx_{'+'.join(ctx)}" if ctx else "room"
+        for oid in plan.parts:
+            near_l = reader.raw(plan.base_name(plan.near(oid)), "L")
             m = reader.mask(f"opt_{oid}")
             d = reader.depth(f"opt_{oid}")
-            c_day, a_day = extract_thing(show(reader.raw(f"opt_{oid}", "L")), show(reader.raw(base_name, "L")), m)
+            c_day, a_day = extract_thing(show(reader.raw(f"opt_{oid}", "L")), show(near_l), m)
             masks[oid] = m
             depths[oid] = d
             alphas[oid] = a_day
@@ -373,21 +314,14 @@ def build_layers(job_dir: Path, view_filter: set[str] | None = None) -> dict[str
                 _save_webp(out_dir / f"opt_{oid}.webp", c_day[y0:y1, x0:x1], a_day[y0:y1, x0:x1], q)
                 layers_meta[f"opt_{oid}"] = list(b)
 
-            lit_exr = gen_dir / f"opt_{oid}.lit.exr"
-            if lit_exr.exists():
-                compat_lights = [lo for lo in light_opts if can_be_together(design, oid, lo["id"])]
-                if ctx:
-                    base_lit = reader.raw(base_name, "lit")
+            if plan.lit_ids(oid):
+                base = plan.lit_base_ids(oid)
+                if base is not None:
+                    base_lit = reader.raw(plan.base_name(base), "lit")
                 else:
-                    light_ctx = tuple(sorted({
-                        nid for lo in compat_lights for nid in opt_near[lo["id"]]
-                    } - {oid}))
-                    if light_ctx and (gen_dir / f"ctx_{'+'.join(light_ctx)}.lit.exr").exists():
-                        base_lit = reader.raw(f"ctx_{'+'.join(light_ctx)}", "lit")
-                    else:
-                        base_lit = reader.raw("room", "L") * DIM
-                        for lo in compat_lights:
-                            base_lit = base_lit + reader.raw(f"U_{lo['id']}", "U")
+                    base_lit = near_l * DIM
+                    for lid in plan.lights_in(plan.lit_ids(oid)):
+                        base_lit = base_lit + reader.raw(f"U_{lid}", "U")
                 c_lit, a_lit = extract_thing(show(reader.raw(f"opt_{oid}", "lit")), show(base_lit), m)
                 extracted[(oid, True)] = (c_lit, a_lit)
                 b_lit = bbox(a_lit)
@@ -397,14 +331,14 @@ def build_layers(job_dir: Path, view_filter: set[str] | None = None) -> dict[str
                     layers_meta[f"opt_{oid}-lit"] = list(b_lit)
 
         # Depth ordering for visible part options
-        vis_opts = [po["id"] for po in part_opts if f"opt_{po['id']}" in layers_meta]
+        vis_opts = [oid for oid in plan.parts if f"opt_{oid}" in layers_meta]
         order, front_pairs = compute_order(
             vis_opts,
             masks,
             depths,
-            lambda a, b: can_be_together(design, a, b),
+            lambda a, b: can_be_together(plan.design, a, b),
             alphas=alphas,
-            near_map=near_map,
+            near_map={oid: plan.near(oid) for oid in plan.parts},
         )
 
         # Build front-part layers for cyclic / mutual-occlusion pairs
@@ -446,8 +380,9 @@ def compose(view: str, ids: Iterable[str], job_dir: Path | str = ".") -> np.ndar
     """Composite WebP layers for ``view`` and option selection ``ids`` in numpy, matching the page."""
     job_path = Path(job_dir)
     boxes = json.loads((job_path / "site" / "boxes.json").read_text(encoding="utf-8"))
-    design = json.loads((job_path / "design.json").read_text(encoding="utf-8"))
-    on = selected(design, ids)
+    room = json.loads((job_path / "room.json").read_text(encoding="utf-8"))
+    design, _ = split_removable(json.loads((job_path / "design.json").read_text(encoding="utf-8")), room)
+    on = selected(design, [*ids, *boxes["KEEP"]])
 
     img_dir = job_path / "site" / "img" / view
     vinfo = boxes["views"][view]

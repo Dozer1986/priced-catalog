@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 import ast
+import itertools
 import math
 import re
 from dataclasses import dataclass
+from functools import lru_cache
 from typing import Any, Iterable, Sequence
 
 from partslib import FINISHES, PARTS
@@ -16,6 +18,7 @@ CLEARANCE_IN = 10.0
 CLOSURE_TOL = 0.05
 ANGLE_TOL = 0.5
 SIZE_TOL = 1e-3
+FIT_TOL = 0.5  # fitted numbers are this rough: a smaller overlap or overhang is no error
 
 
 class ValidationError(ValueError):
@@ -293,16 +296,26 @@ def _check_source(obj: dict[str, Any], field: str, errors: list[str]) -> None:
 
 def _rects_overlap_2d(a0: float, a1: float, az0: float, az1: float,
                       b0: float, b1: float, bz0: float, bz1: float) -> bool:
-    return (min(a1, b1) - max(a0, b0) > 1e-4) and (min(az1, bz1) - max(az0, bz0) > 1e-4)
+    return (min(a1, b1) - max(a0, b0) > FIT_TOL) and (min(az1, bz1) - max(az0, bz0) > FIT_TOL)
 
 
-def _boxes_overlap_3d(a: tuple[float, float, float, float, float, float],
-                      b: tuple[float, float, float, float, float, float]) -> bool:
-    return (
-        min(a[1], b[1]) - max(a[0], b[0]) > 1e-4
-        and min(a[3], b[3]) - max(a[2], b[2]) > 1e-4
-        and min(a[5], b[5]) - max(a[4], b[4]) > 1e-4
-    )
+def _clash(wall_a: WallGeom, a: tuple[float, ...], solid_a: bool,
+           wall_b: WallGeom, b: tuple[float, ...], solid_b: bool) -> bool:
+    """True when two wall-mounted boxes (u0, u1, v0, v1, z0, z1) run into each other, also around a corner.
+
+    An outlet plate may sit behind furniture, but not on another plate.
+    """
+    if solid_a != solid_b:
+        return False
+    tol = FIT_TOL if solid_a else 1e-4
+    if min(a[5], b[5]) - max(a[4], b[4]) <= tol:
+        return False
+    pts = [[w.to_world(u, v)[:2] for u in c[:2] for v in c[2:4]] for w, c in ((wall_a, a), (wall_b, b))]
+    for ax, ay in (wall_a.u, wall_a.v, wall_b.u, wall_b.v):
+        pa, pb = ([x * ax + y * ay for x, y in p] for p in pts)
+        if min(max(pa), max(pb)) - max(min(pa), min(pb)) <= tol:
+            return False
+    return True
 
 
 def _validate_part_placement(
@@ -354,11 +367,11 @@ def _validate_part_placement(
     if "color" in item and (not isinstance(item["color"], str) or not HEX_RE.match(item["color"])):
         errors.append(f"{field}.color: must be a #rrggbb hex color")
 
-    if at < -1e-6 or at + w > wall.length + 1e-6:
+    if at < -FIT_TOL or at + w > wall.length + FIT_TOL:
         errors.append(
             f"{field}: does not fit on wall {wid!r} (at={at}..{at + w}, wall length={wall.length})"
         )
-    if z < -1e-6 or z + h > ceiling + 1e-6:
+    if z < -FIT_TOL or z + h > ceiling + FIT_TOL:
         errors.append(
             f"{field}: does not fit vertically (z={z}..{z + h}, ceiling={ceiling})"
         )
@@ -450,9 +463,9 @@ def validate_room(room: Any) -> list[WallGeom]:
         if not ok:
             continue
         at, width, z, height = float(at), float(width), float(z), float(height)
-        if at + width > wall.length + 1e-6:
+        if at + width > wall.length + FIT_TOL:
             errors.append(f"{field}: exceeds wall {wid!r} length ({at + width} > {wall.length})")
-        if z + height > ceiling_val + 1e-6:
+        if z + height > ceiling_val + FIT_TOL:
             errors.append(f"{field}: exceeds ceiling height ({z + height} > {ceiling_val})")
         if op.get("kind") == "door":
             if "hinge" in op and op["hinge"] not in ("start", "end"):
@@ -490,10 +503,8 @@ def validate_room(room: Any) -> list[WallGeom]:
         if placed:
             wid, pname, box, is_solid = placed
             for prev_id, p_wid, p_pname, p_box, p_solid in placed_things:
-                if p_wid == wid and _boxes_overlap_3d(box, p_box):
-                    # Allow surface_mount (outlet) behind furniture, but not two surface_mounts or two solids
-                    if (is_solid and p_solid) or (not is_solid and not p_solid):
-                        errors.append(f"{field}: overlaps thing {prev_id!r} on wall {wid!r}")
+                if _clash(walls_by_id[wid], box, is_solid, walls_by_id[p_wid], p_box, p_solid):
+                    errors.append(f"{field}: overlaps thing {prev_id!r} on wall {p_wid!r}")
             placed_things.append((tid, wid, pname, box, is_solid))
 
     # Lights
@@ -606,13 +617,38 @@ def selected(design: dict[str, Any], ids: Iterable[str]) -> set[str]:
         else:
             ungrouped.add(oid)
 
-    active = ungrouped | set(active_by_group.values())
-    needs_map = {o["id"]: o.get("needs") for o in opts}
-    while True:
-        next_active = {oid for oid in active if not needs_map.get(oid) or eval_expr(needs_map[oid], active)}
-        if next_active == active:
-            return active
-        active = next_active
+    picked = ungrouped | set(active_by_group.values())
+
+    @lru_cache(maxsize=None)
+    def is_on(oid: str) -> bool:
+        needs = by_id[oid].get("needs")
+        return oid in picked and (not needs or eval_expr(needs, {v for v in expr_vars(needs) if is_on(v)}))
+
+    return {oid for oid in picked if is_on(oid)}
+
+
+def keep_id(thing_id: str) -> str:
+    return f"keep_{thing_id}"
+
+
+def split_removable(design: dict[str, Any], room: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Turn every room thing that some option removes into an always-picked option ``keep_<id>``.
+
+    It then gets its own layer, so whatever is behind it (a new wall finish too) shows once it is gone.
+    """
+    removers: dict[str, list[str]] = {}
+    for o in design["options"]:
+        for tid in o.get("remove") or ():
+            removers.setdefault(tid, []).append(o["id"])
+    keeps = [
+        {"id": keep_id(t["id"]), "name": t["id"], "parts": [t],
+         "needs": " and ".join(f"not {oid}" for oid in removers[t["id"]])}
+        for t in room.get("things", []) if t["id"] in removers
+    ]
+    return (
+        {**design, "options": design["options"] + keeps},
+        {**room, "things": [t for t in room.get("things", []) if t["id"] not in removers]},
+    )
 
 
 def can_be_together(design: dict[str, Any], id_a: str, id_b: str) -> bool:
@@ -728,8 +764,8 @@ def validate_design(design: Any, room: dict[str, Any]) -> None:
         oid = opt.get("id")
         if not isinstance(oid, str) or not oid.isidentifier():
             errors.append(f"{field}.id: must be a valid identifier string, got {oid!r}")
-        elif oid in seen_opt_ids:
-            errors.append(f"{field}.id: duplicate option id {oid!r}")
+        elif oid in seen_opt_ids or oid.startswith("keep_"):
+            errors.append(f"{field}.id: duplicate or reserved option id {oid!r}")
         if isinstance(oid, str):
             seen_opt_ids.add(oid)
         if not isinstance(opt.get("name"), str) or not opt["name"].strip():
@@ -737,8 +773,7 @@ def validate_design(design: Any, room: dict[str, Any]) -> None:
 
     # Validate needs, near, remove, parts, finishes
     deps: dict[str, set[str]] = {}
-    needs_valid = True
-    opt_boxes: dict[str, list[tuple[str, str, tuple[float, float, float, float, float, float], bool]]] = {}
+    opt_boxes: dict[str, list[tuple[str, tuple[float, float, float, float, float, float], bool]]] = {}
     solid_boxes: list[tuple[str, WallGeom, tuple[float, float, float, float, float, float]]] = []
     for tid, (wid, box, is_solid) in room_things.items():
         if is_solid:
@@ -756,11 +791,9 @@ def validate_design(design: Any, room: dict[str, Any]) -> None:
             except ValueError as exc:
                 errors.append(f"{field}.needs: {exc}")
                 refs = set()
-                needs_valid = False
             unknown = sorted(refs - seen_opt_ids)
             if unknown:
                 errors.append(f"{field}.needs: references unknown option(s) {unknown}")
-                needs_valid = False
             deps[oid] = refs & seen_opt_ids
         else:
             deps[oid] = set()
@@ -794,16 +827,9 @@ def validate_design(design: Any, room: dict[str, Any]) -> None:
                     placed = _validate_part_placement(part, pfield, walls_by_id, ceiling, openings_by_wall, errors)
                     if placed:
                         wid, pname, box, is_solid = placed
-                        boxes.append((wid, pname, box, is_solid))
+                        boxes.append((wid, box, is_solid))
                         if is_solid:
                             solid_boxes.append((f"{oid}:{pname}", walls_by_id[wid], box))
-                        # Check against non-removed room things on same wall
-                        removed = set(opt.get("remove") or ())
-                        for tid, (t_wid, t_box, t_solid) in room_things.items():
-                            if tid in removed or t_wid != wid:
-                                continue
-                            if _boxes_overlap_3d(box, t_box) and ((is_solid and t_solid) or (not is_solid and not t_solid)):
-                                errors.append(f"{pfield}: overlaps room thing {tid!r} on wall {wid!r}")
                 opt_boxes[oid] = boxes
 
         if "finish" in opt and opt["finish"] is not None:
@@ -828,16 +854,32 @@ def validate_design(design: Any, room: dict[str, Any]) -> None:
     if cyc:
         errors.append(f"options: cyclic 'needs' dependency: {' -> '.join(cyc)}")
 
-    # Check overlap among compatible option pairs (only when all needs parsed cleanly & acyclically)
-    if needs_valid and not cyc and not any(not isinstance(o, dict) or not isinstance(o.get("id"), str) for o in options):
-        opt_ids = [o["id"] for o in options]
+    # Overlaps among everything that can be in the room together, and `near` lists that can't be
+    if not errors:
+        full, fixed = split_removable(design, room)
+        for th in room.get("things", []):
+            if th not in fixed["things"]:
+                opt_boxes[keep_id(th["id"])] = [room_things[th["id"]]]
+        for th in fixed["things"]:
+            for oid, boxes in opt_boxes.items():
+                for wid, box, solid in boxes:
+                    t_wid, t_box, t_solid = room_things[th["id"]]
+                    if _clash(walls_by_id[wid], box, solid, walls_by_id[t_wid], t_box, t_solid):
+                        errors.append(f"options: {oid!r} overlaps room thing {th['id']!r} on wall {t_wid!r}")
+        for i, opt in enumerate(options):
+            group = [opt["id"], *(opt.get("near") or ())]
+            for a, b in itertools.combinations(group, 2):
+                if not can_be_together(design, a, b):
+                    errors.append(f"options[{i}].near: {a!r} and {b!r} can never be chosen together")
+        design = full
+        opt_ids = [o["id"] for o in full["options"]]
         for i, a in enumerate(opt_ids):
             for b in opt_ids[i + 1:]:
                 if not can_be_together(design, a, b):
                     continue
-                for wid_a, _, box_a, sol_a in opt_boxes.get(a, ()):
-                    for wid_b, _, box_b, sol_b in opt_boxes.get(b, ()):
-                        if wid_a == wid_b and _boxes_overlap_3d(box_a, box_b) and ((sol_a and sol_b) or (not sol_a and not sol_b)):
+                for wid_a, box_a, sol_a in opt_boxes.get(a, ()):
+                    for wid_b, box_b, sol_b in opt_boxes.get(b, ()):
+                        if _clash(walls_by_id[wid_a], box_a, sol_a, walls_by_id[wid_b], box_b, sol_b):
                             errors.append(
                                 f"options: compatible options {a!r} and {b!r} have overlapping parts on wall {wid_a!r}"
                             )

@@ -6,11 +6,11 @@ from typing import Any
 
 import bpy
 import bmesh
-from mathutils import Matrix, Vector, geometry
+from mathutils import Matrix, geometry
 
 from partslib import FINISHES, PARTS
 from partslib._geo import box, disc, get_palette, hex_to_linear, link, mat, prism, tube, wall_grid_rects
-from schema import WallGeom, validate_design, validate_room
+from schema import WallGeom, compute_walls
 
 WALL_THICKNESS = 4.5
 
@@ -200,7 +200,7 @@ def _build_window_in_opening(M: Matrix, u0: float, u1: float, z0: float, z1: flo
 
 
 def build_scene(room: dict[str, Any], design: dict[str, Any] | None = None) -> dict[str, Any]:
-    """Reset Blender and build all geometry, finishes, lights, and option groups."""
+    """Reset Blender and build everything in an already checked room and design (``jobs.Plan``)."""
     bpy.ops.wm.read_factory_settings(use_empty=True)
     sc = bpy.context.scene
     sc.render.engine = "CYCLES"
@@ -214,12 +214,7 @@ def build_scene(room: dict[str, Any], design: dict[str, Any] | None = None) -> d
     wd.use_nodes = True
     wd.node_tree.nodes["Background"].inputs[1].default_value = 0.0
 
-    if design is not None:
-        validate_design(design, room)
-        walls = validate_room(room)
-    else:
-        walls = validate_room(room)
-
+    walls = compute_walls(room["walls"])[0]
     walls_by_id = {w.id: w for w in walls}
     ceiling = float(room["ceiling"]["value"])
     pal = get_palette()
@@ -335,9 +330,4 @@ def build_scene(room: dict[str, Any], design: dict[str, Any] | None = None) -> d
                     else:
                         spec.build(size, M=M, group=grp, at=float(p["at"]), wall_length=w.length, **extra)
 
-    return {
-        "scene": sc,
-        "groups": groups,
-        "walls": walls,
-        "ceiling": ceiling,
-    }
+    return {"scene": sc, "groups": groups}

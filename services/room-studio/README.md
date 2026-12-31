@@ -6,7 +6,7 @@ Data-driven room geometry, Blender rendering, WebP layer composer, pricing, inte
 
 ```bash
 cd services/room-studio
-PYTHONPATH=. uv run --python 3.11 --with pytest,numpy,scipy,pillow,opencv-python-headless pytest -q tests/
+PYTHONPATH=. uv run --python 3.11 --with pytest,numpy,scipy,pillow,opencv-python-headless pytest -q tests/ solve/test_solve.py
 ```
 
 ## Worker (`worker.py` + `claude_steps.py`)

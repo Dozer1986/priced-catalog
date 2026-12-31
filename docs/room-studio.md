@@ -21,14 +21,15 @@ offices/bars/living. Later: surface-only jobs (a backsplash), so a job has a `ki
 | Step | In | Out | Who |
 |---|---|---|---|
 | 1 intake | photos (4+), at least one taped length, wishes | `photos/`, `job.json` | app or chat |
-| 2 observe | photos | `observations.json`: corners, edges, openings and things, as pixels per photo | Claude |
-| 3 solve | observations, taped lengths | `room.json`, cameras, `proof/<photo>.jpg` with the model's lines drawn over the photo | code |
+| 2 observe | `photos/`, `job.json` | `observations.json` (corners, edges, openings and things as pixels per photo), `seed_room.json` | Claude |
+| 3 solve | `observations.json`, `seed_room.json` (taped lengths) | `room.json`, cameras, `proof/<photo>.jpg` with the model's lines drawn over the photo | code |
 | 4 confirm | proof pictures | corrected / taped numbers | **Aaron** |
 | 5 design | `room.json`, wishes, the parts list | `design.json` | Claude, then Aaron edits |
-| 6 render | room, design | `gen/<view>/*.exr` | code, `render` on base-desk |
-| 7 layers | renders | `site/img/`, `site/boxes.json` | code |
-| 8 page | layers, design, prices | `site/index.html`, `doc/proposal.pdf` | code |
-| 9 check | page, PDF | `check.json`; anything red blocks the preview | code |
+| 6 prices | `job.json` area | `prices.json` (via `kamo-rates`) | code |
+| 7 render | room, design | `gen/<view>/*.exr` | code, `render` on base-desk |
+| 8 layers | renders | `site/img/`, `site/boxes.json` | code |
+| 9 page | layers, design, prices | `site/index.html`, `doc/proposal.pdf` | code |
+| 10 check | page, PDF | `check.json`; anything red blocks the preview | code |
 
 ## Coordinates
 Inches. Origin: floor at the start of wall 0. Walls run counter-clockwise seen from above, corner to corner, so the room is on

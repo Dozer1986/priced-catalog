@@ -1,4 +1,4 @@
-"""Tests for the single boolean expression evaluator (Python, CSS, JS)."""
+"""Tests for the single boolean expression evaluator (Python and CSS)."""
 from __future__ import annotations
 
 import itertools

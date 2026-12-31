@@ -65,7 +65,7 @@ class WallGeom:
         )
 
 
-# ---- Expression evaluator (Python / CSS / JS from one AST)
+# ---- Expression evaluator (Python / CSS from one AST)
 
 _BIN_NODE_TYPES = (ast.Expression, ast.BoolOp, ast.UnaryOp, ast.Name, ast.And, ast.Or, ast.Not, ast.Load)
 

@@ -1283,6 +1283,8 @@ class RoomStudioHandler(http.server.BaseHTTPRequestHandler):
             design = self._read_json_body()
             with STATUS_LOCK:
                 status = _require_idle(job_dir)
+                if status.get("step") in ("intake", "observe", "solve", "confirm"):
+                    raise ConflictError("Confirm the room measurements before editing the design.")
                 room_path = job_dir / "room.json"
                 if not room_path.is_file():
                     raise BadRequestError("Room measurements are not ready yet.")

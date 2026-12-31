@@ -1150,3 +1150,36 @@ def test_cli_new_and_confirm_use_the_servers_queue(env_setup, tmp_path: Path, ca
     finally:
         srv.shutdown()
         q.stop()
+
+
+def test_put_design_blocked_before_confirm_and_allowed_after(env_setup):
+    _, jobs_dir, _ = env_setup
+    _, jdir = _make_bare_job(jobs_dir, "job-put-design-guard")
+    room = json.loads((EXAMPLE_DIR / "room.json").read_text(encoding="utf-8"))
+    design = json.loads((EXAMPLE_DIR / "design.json").read_text(encoding="utf-8"))
+    (jdir / "room.json").write_text(json.dumps(room), encoding="utf-8")
+    worker.save_status(jdir, {"step": "intake", "state": "waiting", "message": "Wait.", "history": []})
+
+    base, srv, q = _start_worker_server()
+    try:
+        for pre_step, pre_state in (
+            ("intake", "waiting"),
+            ("observe", "failed"),
+            ("solve", "failed"),
+            ("confirm", "waiting"),
+        ):
+            worker.save_status(jdir, {"step": pre_step, "state": pre_state, "message": "Wait.", "history": []})
+            c, _, body = _http(f"{base}/jobs/job-put-design-guard/design", method="PUT", json_body=design)
+            assert c == 409, f"Expected 409 at {pre_step}/{pre_state}, got {c}"
+            assert "confirm" in json.loads(body)["error"].lower()
+
+        # After confirmation (at design or failed later step), PUT /design succeeds
+        worker.save_status(jdir, {"step": "render", "state": "failed", "confirmed": True, "message": "Failed.", "history": []})
+        c_ok, _, _ = _http(f"{base}/jobs/job-put-design-guard/design", method="PUT", json_body=design)
+        assert c_ok == 200
+        detail = _wait_for_state(base, "job-put-design-guard", {"ready", "failed"})
+        assert detail["status"]["state"] == "ready"
+    finally:
+        q.stop()
+        srv.shutdown()
+        srv.server_close()

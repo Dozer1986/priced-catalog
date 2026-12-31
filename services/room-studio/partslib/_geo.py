@@ -58,12 +58,17 @@ def bumpy(m, scale: float, dist: float, strength: float = 0.6, detail: float = 3
     return m
 
 
+_PALETTE_CACHE: dict[str, bpy.types.Material] | None = None
+_PALETTE_NAMES: dict[str, str] = {}
+
+
 def get_palette() -> dict[str, bpy.types.Material]:
     """Build or reuse standard materials on the current Blender scene."""
-    cache = getattr(bpy.data, "_rs_palette", None)
-    # Check that cached materials are still in bpy.data.materials
-    if cache is not None and all(m.name in bpy.data.materials for m in cache.values()):
-        return cache
+    global _PALETTE_CACHE, _PALETTE_NAMES
+    if _PALETTE_CACHE is not None and all(
+        bpy.data.materials.get(_PALETTE_NAMES[k]) is m for k, m in _PALETTE_CACHE.items()
+    ):
+        return _PALETTE_CACHE
 
     pal = {
         "paint": mat("rs_paint", (0.395, 0.375, 0.36), 0.42),
@@ -94,6 +99,8 @@ def get_palette() -> dict[str, bpy.types.Material]:
     b_node.inputs["Emission Color"].default_value = (0.03, 0.28, 1.0, 1.0)
     b_node.inputs["Emission Strength"].default_value = 0.9
     pal["blue"] = blue
+    _PALETTE_CACHE = pal
+    _PALETTE_NAMES = {k: m.name for k, m in pal.items()}
     return pal
 
 

@@ -581,6 +581,7 @@ def build_page(job_dir: Path) -> Path:
 
     go_label = f"Email {html.escape(from_name)} this room" if email else "Send this room"
     mailto_base = f"mailto:{html.escape(email)}?subject={html.escape(title)}"
+    data_json = json.dumps(js_data, separators=(",", ":")).replace("</", "<\\/")
 
     doc_html = f"""<!doctype html>
 <html lang="en">
@@ -644,7 +645,7 @@ def build_page(job_dir: Path) -> Path:
   <p class="foot">{" &middot; ".join(foot_parts)}</p>
 </section>
 <script>
-const DATA={json.dumps(js_data, separators=(",", ":"))};
+const DATA={data_json};
 {page_js}
 </script>
 </body>

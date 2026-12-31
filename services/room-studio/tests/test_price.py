@@ -292,3 +292,64 @@ def test_is_final_price_checks_walls_ceiling_openings_and_things():
     assert not is_final_price(r_free_thing, d_free, ["freestanding"])
     r_free_thing["things"][-1]["source"] = "taped"
     assert is_final_price(r_free_thing, d_free, ["freestanding"])
+
+
+def test_build_page_escapes_script_tag_in_title(tmp_path: Path):
+    from html.parser import HTMLParser
+
+    room, design, prices = _example_data()
+    evil_title = 'Laundry </script><script>alert(1)</script>'
+    d_evil = copy.deepcopy(design)
+    d_evil["title"] = evil_title
+
+    job_dir = tmp_path / "job"
+    for vid in ("sink", "counter", "middle"):
+        (job_dir / "site" / "img" / vid).mkdir(parents=True)
+        (job_dir / "site" / "img" / vid / "room.webp").write_bytes(
+            b"RIFF\x1a\x00\x00\x00WEBPVP8 \x0e\x00\x00\x000\x00\x00\x9d\x01*\x01\x00\x01\x00\x00\x00"
+        )
+    boxes = {
+        "LIGHTS": [],
+        "KEEP": {},
+        "views": {
+            "sink": {"size": [100, 100], "layers": {"room": [0, 0, 100, 100]}, "stack": [["room", "over", []]]},
+            "counter": {"size": [100, 100], "layers": {"room": [0, 0, 100, 100]}, "stack": [["room", "over", []]]},
+            "middle": {"size": [100, 100], "layers": {"room": [0, 0, 100, 100]}, "stack": [["room", "over", []]]},
+        },
+    }
+    (job_dir / "room.json").write_text(json.dumps(room), encoding="utf-8")
+    (job_dir / "design.json").write_text(json.dumps(d_evil), encoding="utf-8")
+    (job_dir / "prices.json").write_text(json.dumps(prices), encoding="utf-8")
+    (job_dir / "site" / "boxes.json").write_text(json.dumps(boxes), encoding="utf-8")
+
+    html_path = build_page(job_dir)
+    raw_html = html_path.read_text(encoding="utf-8")
+
+    class _ScriptCollector(HTMLParser):
+        def __init__(self):
+            super().__init__()
+            self.in_script = False
+            self.scripts: list[str] = []
+            self._buf: list[str] = []
+
+        def handle_starttag(self, tag, attrs):
+            if tag == "script":
+                self.in_script = True
+                self._buf = []
+
+        def handle_endtag(self, tag):
+            if tag == "script" and self.in_script:
+                self.scripts.append("".join(self._buf))
+                self.in_script = False
+
+        def handle_data(self, data):
+            if self.in_script:
+                self._buf.append(data)
+
+    parser = _ScriptCollector()
+    parser.feed(raw_html)
+    assert len(parser.scripts) == 1
+    m = re.match(r"\s*const\s+DATA\s*=\s*(\{.*?\});", parser.scripts[0], re.S)
+    assert m is not None
+    data = json.loads(m.group(1))
+    assert data["TITLE"] == evil_title

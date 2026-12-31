@@ -20,13 +20,14 @@ def color_mat(pal: dict, fallback_key: str, color: str | None, prefix: str,
     return pal[fallback_key]
 
 
-def wall_matrix(wall):
+def wall_matrix(wall, at: float = 0.0, depth: float = 0.0, z: float = 0.0):
     from mathutils import Matrix
 
+    ox, oy, oz = wall.to_world(at, depth, z)
     return Matrix((
-        (wall.u[0], wall.v[0], 0.0, wall.start[0]),
-        (wall.u[1], wall.v[1], 0.0, wall.start[1]),
-        (0.0, 0.0, 1.0, 0.0),
+        (wall.u[0], wall.v[0], 0.0, ox),
+        (wall.u[1], wall.v[1], 0.0, oy),
+        (0.0, 0.0, 1.0, oz),
         (0.0, 0.0, 0.0, 1.0),
     ))
 

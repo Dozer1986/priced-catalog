@@ -18,6 +18,7 @@ VALID_OPENING_KINDS = frozenset({"door", "window", "opening", "pass_through"})
 VALID_OPENING_TAPED = frozenset({"at", "width", "height", "z"})
 VALID_THING_TAPED = frozenset({"at", "z", "w", "d", "h", "size"})
 HEX_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
+ID_RE = re.compile(r"^[A-Za-z0-9_-]+$")
 CLEARANCE_IN = 10.0
 MAX_CLOSURE_GAP_IN = 2.0  # real rooms are a little out of square; more than this is a typing error
 ANGLE_TOL = 0.5
@@ -230,13 +231,7 @@ def compute_walls(walls_data: Any) -> tuple[list[WallGeom], list[str]]:
         if not isinstance(w, dict):
             errors.append(f"{prefix}: must be an object")
             continue
-        wid = w.get("id")
-        if not isinstance(wid, str) or not wid:
-            errors.append(f"{prefix}.id: must be a non-empty string")
-            wid = f"wall_{i}"
-        elif wid in seen_ids:
-            errors.append(f"{prefix}.id: duplicate wall id {wid!r}")
-        seen_ids.add(wid)
+        wid = _check_id(w.get("id"), f"{prefix}.id", seen_ids, errors, f"wall_{i}")
 
         name = w.get("name", wid)
         if not isinstance(name, str):
@@ -334,6 +329,23 @@ def _read_measured(val: Any, field: str, errors: list[str], *, positive: bool = 
     if s not in VALID_SOURCES:
         errors.append(f"{field}.source: must be one of {sorted(VALID_SOURCES)}, got {s!r}")
     return float(v) if v is not None else None
+
+
+def _check_id(
+    val: Any,
+    field: str,
+    seen: set[str],
+    errors: list[str],
+    fallback: str,
+    extra_seen: set[str] | None = None,
+) -> str:
+    if not isinstance(val, str) or not ID_RE.match(val):
+        errors.append(f"{field}: must match [A-Za-z0-9_-]+, got {val!r}")
+        return fallback
+    if val in seen or (extra_seen is not None and val in extra_seen):
+        errors.append(f"{field}: duplicate id {val!r}")
+    seen.add(val)
+    return val
 
 
 def _check_source(obj: dict[str, Any], field: str, errors: list[str]) -> None:
@@ -525,13 +537,7 @@ def validate_room(room: Any) -> list[WallGeom]:
         if not isinstance(op, dict):
             errors.append(f"{field}: must be an object")
             continue
-        oid = op.get("id")
-        if not isinstance(oid, str) or not oid:
-            errors.append(f"{field}.id: must be a non-empty string")
-            oid = f"opening_{i}"
-        elif oid in seen_open_ids:
-            errors.append(f"{field}.id: duplicate opening id {oid!r}")
-        seen_open_ids.add(oid)
+        oid = _check_id(op.get("id"), f"{field}.id", seen_open_ids, errors, f"opening_{i}")
         if op.get("kind") not in VALID_OPENING_KINDS:
             errors.append(f"{field}.kind: must be one of {sorted(VALID_OPENING_KINDS)}, got {op.get('kind')!r}")
         _check_source(op, field, errors)
@@ -578,13 +584,7 @@ def validate_room(room: Any) -> list[WallGeom]:
         if not isinstance(th, dict):
             errors.append(f"{field}: must be an object")
             continue
-        tid = th.get("id")
-        if not isinstance(tid, str) or not tid:
-            errors.append(f"{field}.id: must be a non-empty string")
-            tid = f"thing_{i}"
-        elif tid in seen_thing_ids:
-            errors.append(f"{field}.id: duplicate thing id {tid!r}")
-        seen_thing_ids.add(tid)
+        tid = _check_id(th.get("id"), f"{field}.id", seen_thing_ids, errors, f"thing_{i}")
         _check_source(th, field, errors)
         _check_taped(th, VALID_THING_TAPED, field, errors)
         placed = _validate_part_placement(th, field, walls_by_id, ceiling_val, openings_by_wall, errors)
@@ -606,13 +606,7 @@ def validate_room(room: Any) -> list[WallGeom]:
         if not isinstance(lt, dict):
             errors.append(f"{field}: must be an object")
             continue
-        lid = lt.get("id")
-        if not isinstance(lid, str) or not lid:
-            errors.append(f"{field}.id: must be a non-empty string")
-        elif lid in seen_light_ids:
-            errors.append(f"{field}.id: duplicate light id {lid!r}")
-        if isinstance(lid, str):
-            seen_light_ids.add(lid)
+        _check_id(lt.get("id"), f"{field}.id", seen_light_ids, errors, f"light_{i}")
         _check_source(lt, field, errors)
         pname = lt.get("part")
         if not isinstance(pname, str) or pname not in PARTS:
@@ -1059,13 +1053,7 @@ def validate_design(design: Any, room: dict[str, Any]) -> None:
         if not isinstance(vw, dict):
             errors.append(f"{vfield}: must be an object")
             continue
-        vid = vw.get("id")
-        if not isinstance(vid, str) or not vid:
-            errors.append(f"{vfield}.id: must be a non-empty string")
-        elif vid in seen_view_ids:
-            errors.append(f"{vfield}.id: duplicate view id {vid!r}")
-        if isinstance(vid, str):
-            seen_view_ids.add(vid)
+        _check_id(vw.get("id"), f"{vfield}.id", seen_view_ids, errors, f"view_{i}")
         if not isinstance(vw.get("name"), str) or not vw["name"].strip():
             errors.append(f"{vfield}.name: must be a non-empty string")
         eye = _check_eye_clearance(vw.get("eye"), f"{vfield}.eye", walls, poly, ceiling, solid_boxes, errors)
@@ -1093,13 +1081,7 @@ def validate_design(design: Any, room: dict[str, Any]) -> None:
         if not isinstance(st, dict):
             errors.append(f"{sfield}: must be an object")
             continue
-        sid = st.get("id")
-        if not isinstance(sid, str) or not sid:
-            errors.append(f"{sfield}.id: must be a non-empty string")
-        elif sid in seen_stop_ids or sid in seen_view_ids:
-            errors.append(f"{sfield}.id: duplicate stop/view id {sid!r}")
-        if isinstance(sid, str):
-            seen_stop_ids.add(sid)
+        _check_id(st.get("id"), f"{sfield}.id", seen_stop_ids, errors, f"stop_{i}", seen_view_ids)
         if not isinstance(st.get("name"), str) or not st["name"].strip():
             errors.append(f"{sfield}.name: must be a non-empty string")
         _check_eye_clearance(st.get("eye"), f"{sfield}.eye", walls, poly, ceiling, solid_boxes, errors)

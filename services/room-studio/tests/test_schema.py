@@ -320,3 +320,19 @@ def test_surfaces_lights_taped_and_keyword_option_id_validation():
         d_bad["options"].append({"id": kw, "name": "Bad id"})
         with pytest.raises(ValidationError):
             validate_design(d_bad, room)
+
+
+def test_ids_reject_unsafe_characters():
+    room, design = _load_example()
+
+    for bad_id in ("../escape", "a.b", "a/b", "has space", ""):
+        for section, key in (("walls", 0), ("openings", 0), ("things", 0), ("lights", 0)):
+            r_bad = copy.deepcopy(room)
+            r_bad[section][key]["id"] = bad_id
+            with pytest.raises(ValidationError):
+                validate_room(r_bad)
+        for section in ("views", "stops"):
+            d_bad = copy.deepcopy(design)
+            d_bad[section][0]["id"] = bad_id
+            with pytest.raises(ValidationError):
+                validate_design(d_bad, room)

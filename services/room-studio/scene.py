@@ -10,20 +10,10 @@ from mathutils import Matrix, geometry
 
 from partslib import FINISHES, PARTS
 from partslib._geo import box, disc, get_palette, hex_to_linear, link, mat, prism, tube, wall_grid_rects
+from partslib._helpers import wall_matrix
 from schema import WallGeom, compute_walls
 
 WALL_THICKNESS = 4.5
-
-
-def wall_matrix(wall: WallGeom, at: float = 0.0, depth: float = 0.0, z: float = 0.0) -> Matrix:
-    """Right-handed 4x4 matrix placing local (u, v, z) into world coordinates."""
-    ox, oy, oz = wall.to_world(at, depth, z)
-    return Matrix((
-        (wall.u[0], wall.v[0], 0.0, ox),
-        (wall.u[1], wall.v[1], 0.0, oy),
-        (0.0, 0.0, 1.0, oz),
-        (0.0, 0.0, 0.0, 1.0),
-    ))
 
 
 def _line_intersect_2d(p1, d1, p2, d2):

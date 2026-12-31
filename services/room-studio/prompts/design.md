@@ -26,9 +26,9 @@ You are designing remodel options for a room whose measured geometry (`room.json
   - `"drying_days"`: non-negative integer (`0` unless tile/grout/paint/etc. needs drying days).
   - Optional `"private"`: list of `{"name": "...", "hours": ..., "materials": ..., "work": ...}` for internal items the client never sees.
 - `"looks"`: **2 to 3** curated looks `[{"name": "...", "options": ["opt_id", ...]}]`.
-- `"views"`: **2 to 4** camera views `[{"id": "...", "name": "...", "eye": [x, y, z], "look_at": [x, y, z], "fov": <deg>, "size": [width, height]}]` (e.g., `[1600, 1200]`).
+- `"views"`: **2 to 4** camera views `[{"id": "...", "name": "...", "eye": [x, y, z], "look_at": [x, y, z], "fov": <deg>, "size": [width, height]}]` (e.g., `[1600, 1200]`; `id` MUST match `[A-Za-z0-9_-]+`).
   - Every `eye` MUST be inside the room polygon, at least `10"` from every wall, floor, ceiling, and every solid existing or option part!
-- `"stops"`: **1 to 3** 360-degree look-around stops `[{"id": "...", "name": "...", "eye": [x, y, z]}]` (each `eye` also >= `10"` clear of walls, floor, ceiling, and all solid parts; ids must not collide with `views` ids).
+- `"stops"`: **1 to 3** 360-degree look-around stops `[{"id": "...", "name": "...", "eye": [x, y, z]}]` (each `eye` also >= `10"` clear of walls, floor, ceiling, and all solid parts; `id` MUST match `[A-Za-z0-9_-]+` and must not collide with `views` ids).
 - `"walk"`: `null`.
 
 ## Output Format

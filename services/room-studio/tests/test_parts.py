@@ -50,3 +50,107 @@ def test_examples_validate(example_dir: str):
     walls = validate_room(room)
     assert len(walls) >= 4
     validate_design(design, room)
+
+
+def test_get_palette_caches_within_scene_and_rebuilds_on_new_scene(monkeypatch: pytest.MonkeyPatch):
+    import sys
+    import types
+
+    created_mats: list[str] = []
+
+    class FakeInput:
+        def __init__(self, val=0.0):
+            self.default_value = val
+
+    class FakeSockets(dict):
+        def __missing__(self, key):
+            val = FakeInput()
+            self[key] = val
+            return val
+
+    class FakeNode:
+        def __init__(self):
+            self.inputs = FakeSockets()
+            self.outputs = FakeSockets()
+            self.image = None
+            self.interpolation = "Linear"
+            self.operation = ""
+
+    class FakeNodes(dict):
+        def __init__(self):
+            super().__init__({"Principled BSDF": FakeNode()})
+
+        def new(self, kind):
+            return FakeNode()
+
+    class FakeNodeTree:
+        def __init__(self):
+            self.nodes = FakeNodes()
+
+        def links_new(self, *a):
+            pass
+
+        @property
+        def links(self):
+            return types.SimpleNamespace(new=lambda *a: None)
+
+    class FakeMaterial:
+        def __init__(self, name: str):
+            self._name = name
+            self.freed = False
+            self.use_nodes = False
+            self.node_tree = FakeNodeTree()
+
+        @property
+        def name(self):
+            if self.freed:
+                raise ReferenceError("StructRNA of type Material has been removed")
+            return self._name
+
+    class FakeMaterials(dict):
+        def new(self, name: str):
+            created_mats.append(name)
+            m = FakeMaterial(name)
+            self[name] = m
+            return m
+
+    class FakeImage:
+        def __init__(self, name):
+            self.name = name
+            self.colorspace_settings = types.SimpleNamespace(name="")
+            self.pixels = None
+
+    class FakeImages(dict):
+        def new(self, name, w, h, float_buffer=False):
+            im = FakeImage(name)
+            self[name] = im
+            return im
+
+    fake_bpy = types.ModuleType("bpy")
+    fake_bpy.types = types.SimpleNamespace(Material=FakeMaterial)
+    fake_bpy.data = types.SimpleNamespace(materials=FakeMaterials(), images=FakeImages())
+    fake_mathutils = types.ModuleType("mathutils")
+    fake_mathutils.Matrix = object
+    fake_mathutils.Vector = object
+    fake_mathutils.noise = types.SimpleNamespace()
+
+    monkeypatch.setitem(sys.modules, "bpy", fake_bpy)
+    monkeypatch.setitem(sys.modules, "bmesh", types.ModuleType("bmesh"))
+    monkeypatch.setitem(sys.modules, "mathutils", fake_mathutils)
+    monkeypatch.delitem(sys.modules, "partslib._geo", raising=False)
+
+    import partslib._geo as geo
+
+    p1 = geo.get_palette()
+    p2 = geo.get_palette()
+    assert p1 is p2
+    assert created_mats.count("rs_blue") == 1
+
+    # Simulate scene reset: old materials are freed and bpy.data.materials is empty
+    for m in p1.values():
+        m.freed = True
+    fake_bpy.data.materials.clear()
+    p3 = geo.get_palette()
+    assert p3 is not p1
+    assert created_mats.count("rs_blue") == 2
+    assert fake_bpy.data.materials.get("rs_blue") is p3["blue"]

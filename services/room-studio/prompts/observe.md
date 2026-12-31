@@ -8,6 +8,7 @@ You are looking at photos of a room in the current working directory. You have O
 - All dimensions are in inches.
 - Origin `(0, 0, 0)` is on the floor at the start of `walls[0]`.
 - Walls run counter-clockwise seen from above, corner to corner, so the room interior is on the LEFT of each wall (`turn` in `(-180, 180)`, non-zero, turns sum to `+360`, polygon closes within `0.05"`).
+- All `id` fields (`walls`, `openings`, `things`, `lights`) MUST match `[A-Za-z0-9_-]+` (letters, digits, `_`, `-`; no dots, spaces, or slashes).
 - `ceiling`: `{"value": <number>, "source": "taped" | "guessed"}`.
 - `walls`: list of `{"id": "<short_id>", "name": "<label>", "length": {"value": <number>, "source": "taped" | "guessed"}, "turn": <deg>}`.
 - `openings`: list of `{"id": "<id>", "kind": "door" | "window" | "opening" | "pass_through", "wall": "<wall_id>", "at": <in>, "width": <in>, "height": <in>, "z": <in>, "source": "taped" | "guessed", ...}` (for doors add `"hinge": "start" | "end"`, `"swing": "in" | "out"`).

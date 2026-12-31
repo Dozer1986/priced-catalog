@@ -7,9 +7,10 @@ import math
 from pathlib import Path
 from typing import Any
 
-from PIL import Image
+from PIL import Image, ImageOps
 
 DEFAULT_FOCAL_MM_EQ = 26.0
+FILM_DIAGONAL_MM = math.hypot(36.0, 24.0)
 OUTLET_SIZE = (2.75, 0.3, 4.5)  # width, depth, height in inches
 
 _OPENING_CORNERS = {"bottom_start", "bottom_end", "top_start", "top_end"}
@@ -124,31 +125,19 @@ def extract_exif_focal_mm_eq(image_path: Path) -> float | None:
                     f = float(val)
                     if math.isfinite(f) and f > 0:
                         return f
-            # Fallback: compute from FocalLength + FocalPlaneXResolution if available
-            f_mm = exif_ifd.get(0x920A) or exif.get(0x920A)
-            res_x = exif_ifd.get(0xA20E) or exif.get(0xA20E)
-            unit = exif_ifd.get(0xA210) or exif.get(0xA210)
-            px_w = max(img.size)
-            if f_mm and res_x and unit in (2, 3):
-                mm_per_unit = 25.4 if unit == 2 else 10.0
-                sensor_w_mm = px_w / (float(res_x) / mm_per_unit)
-                if sensor_w_mm > 0:
-                    f_eq = float(f_mm) * (36.0 / sensor_w_mm)
-                    if math.isfinite(f_eq) and f_eq > 0:
-                        return f_eq
     except OSError:
         return None
     return None
 
 
 def focal_mm_eq_to_px(focal_mm_eq: float, width: int, height: int) -> float:
-    """Convert 35mm-equivalent focal length to pixels using 36mm full-frame width."""
-    return (focal_mm_eq / 36.0) * float(max(width, height))
+    """35mm-equivalent focal length to pixels. Phones define it on the picture's diagonal (43.27 mm on film), not its width."""
+    return focal_mm_eq / FILM_DIAGONAL_MM * math.hypot(width, height)
 
 
 def focal_px_to_mm_eq(focal_px: float, width: int, height: int) -> float:
     """Convert pixel focal length back to 35mm-equivalent mm."""
-    return focal_px * 36.0 / float(max(width, height))
+    return focal_px * FILM_DIAGONAL_MM / math.hypot(width, height)
 
 
 def _check_room_refs(mark_ref: dict[str, Any], room: dict[str, Any], ctx: str) -> None:
@@ -211,6 +200,11 @@ def validate_observations(
         if base_dir is not None:
             img_path = Path(file_rel) if Path(file_rel).is_absolute() else base_dir / file_rel
             exif_mm = extract_exif_focal_mm_eq(img_path)
+            if img_path.is_file():
+                with Image.open(img_path) as img:
+                    real = ImageOps.exif_transpose(img).size
+                if real != (width, height):
+                    raise ValidationError(f"{ctx}.size is {[width, height]} but the upright photo is {list(real)}")
 
         raw_mm = photo.get("focal_mm_eq")
         raw_px = photo.get("focal_px")

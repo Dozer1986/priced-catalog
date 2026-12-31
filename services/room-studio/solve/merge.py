@@ -43,15 +43,11 @@ def merge_room(
             continue
         taped_fields = set(o.get("taped", []))
         for k in ("at", "width", "height", "z"):
-            if k in taped_fields or _is_taped(o.get(k)):
-                if isinstance(o.get(k), dict):
-                    o[k] = float(o[k]["value"])
-            else:
+            if k not in taped_fields:
                 o[k] = so[k]
         o["source"] = so["source"]
         if so["pm"]:
             o["pm"] = copy.deepcopy(so["pm"])
-        o.pop("taped", None)
 
     # Things
     solved_things = {t["id"]: t for t in solved.things}
@@ -63,22 +59,12 @@ def merge_room(
             continue
         taped_fields = set(t.get("taped", []))
         for k in ("at", "z"):
-            if k in taped_fields or _is_taped(t.get(k)):
-                if isinstance(t.get(k), dict):
-                    t[k] = float(t[k]["value"])
-            else:
+            if k not in taped_fields:
                 t[k] = st[k]
-        orig_sz = t.get("size")
-        new_sz = list(st["size"])
-        if isinstance(orig_sz, list) and len(orig_sz) == 3:
-            for idx_s, sk in enumerate(("w", "d", "h")):
-                if sk in taped_fields or "size" in taped_fields or _is_taped(orig_sz[idx_s]):
-                    new_sz[idx_s] = float(orig_sz[idx_s]["value"] if isinstance(orig_sz[idx_s], dict) else orig_sz[idx_s])
-        t["size"] = new_sz
+        t["size"] = list(st["size"])  # the solver hands taped sizes back unchanged
         t["source"] = st["source"]
         if st["pm"]:
             t["pm"] = copy.deepcopy(st["pm"])
-        t.pop("taped", None)
 
     merged["photos"] = copy.deepcopy(solved.cameras)
 

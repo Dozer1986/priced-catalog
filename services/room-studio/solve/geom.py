@@ -144,17 +144,10 @@ class WallClosure:
                 lengths[idx] = val
         return lengths
 
-    def alpha_from_lengths(self, lengths: np.ndarray) -> np.ndarray:
-        if self.dof == 0:
-            return np.zeros(0, dtype=float)
-        l_free = np.array([lengths[i] for i in self.free_indices], dtype=float)
-        return self.null_basis.T @ (l_free - self.l_part)
-
 
 def build_wall_closure(
     turns_deg: list[float],
     taped_map: dict[int, float],
-    default_lengths: list[float] | None = None,
 ) -> WallClosure:
     """Build exact closure parameterization keeping taped wall lengths fixed."""
     n = len(turns_deg)
@@ -183,11 +176,8 @@ def build_wall_closure(
     null_basis = vt[rank:].T  # shape (m, m - rank)
 
     # Particular solution near positive default lengths
-    if default_lengths is not None:
-        l_seed = np.array([default_lengths[i] for i in free_indices], dtype=float)
-    else:
-        mean_t = float(np.mean(taped_lengths)) if len(taped_lengths) else 100.0
-        l_seed = np.full(len(free_indices), max(mean_t, 60.0), dtype=float)
+    mean_t = float(np.mean(taped_lengths)) if len(taped_lengths) else 100.0
+    l_seed = np.full(len(free_indices), max(mean_t, 60.0), dtype=float)
 
     # Project l_seed onto D_free @ L_free = rhs
     d_pinv = np.linalg.pinv(d_free, rcond=1e-8)

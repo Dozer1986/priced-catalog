@@ -37,6 +37,7 @@ CAM_Z_MAX = 75.0
 FOCAL_FIT_FRAC = 0.05
 STD_1PX_REFUSAL_IN = 6.0
 MAX_MEDIAN_ERR_1500 = 25.0
+MAX_CLOSURE_GAP_IN = 2.0  # real rooms are a little out of square; more than this is a typing error
 
 
 class RefusalError(RuntimeError):
@@ -52,7 +53,6 @@ class SolveResult:
     openings: list[dict[str, Any]]
     things: list[dict[str, Any]]
     cameras: list[dict[str, Any]]
-    mark_errors: list[dict[str, Any]]
     residual_scale_px: float
 
 
@@ -81,6 +81,9 @@ def _parse_room_spec(room: dict[str, Any], obs: dict[str, Any]) -> dict[str, Any
             taped_walls[i] = val
 
     closure = build_wall_closure(turns, taped_walls)
+    gap = float(np.linalg.norm(closure.lengths_from_alpha(np.zeros(closure.dof)) @ closure.dirs))
+    if gap > MAX_CLOSURE_GAP_IN:
+        raise RefusalError(f"The taped walls do not close: {gap:.1f}\" left over. Check the taped lengths and turns.")
 
     # Identify outlets from part name or outlet_outline marks
     outlet_ids: set[str] = set()
@@ -95,12 +98,8 @@ def _parse_room_spec(room: dict[str, Any], obs: dict[str, Any]) -> dict[str, Any
         taped_fields = set(o.get("taped", []))
         fields: dict[str, tuple[bool, float | None]] = {}
         for k in ("at", "width", "height", "z"):
-            raw = o.get(k)
-            is_t, val = _is_taped_scalar(raw)
-            if all_taped or k in taped_fields:
-                is_t = True
-                val = float(raw["value"] if isinstance(raw, dict) else raw)
-            fields[k] = (is_t, val)
+            is_t = all_taped or k in taped_fields
+            fields[k] = (is_t, float(o[k]) if is_t else None)
         openings_spec.append(
             {
                 "id": o["id"],
@@ -118,12 +117,8 @@ def _parse_room_spec(room: dict[str, Any], obs: dict[str, Any]) -> dict[str, Any
         taped_fields = set(t.get("taped", []))
         fields = {}
         for k in ("at", "z"):
-            raw = t.get(k)
-            is_t, val = _is_taped_scalar(raw)
-            if all_taped or k in taped_fields:
-                is_t = True
-                val = float(raw["value"] if isinstance(raw, dict) else raw)
-            fields[k] = (is_t, val)
+            is_t = all_taped or k in taped_fields
+            fields[k] = (is_t, float(t[k]) if is_t else None)
         raw_size = t.get("size", list(OUTLET_SIZE) if is_outlet else [24.0, 24.0, 34.0])
         if is_outlet:
             depth = float(raw_size[1]) if len(raw_size) >= 2 else OUTLET_SIZE[1]
@@ -132,12 +127,8 @@ def _parse_room_spec(room: dict[str, Any], obs: dict[str, Any]) -> dict[str, Any
                 fields[sk] = (True, size_vals[idx_s])
         else:
             for idx_s, sk in enumerate(("w", "d", "h")):
-                raw = raw_size[idx_s]
-                is_t, val = _is_taped_scalar(raw)
-                if all_taped or sk in taped_fields or "size" in taped_fields:
-                    is_t = True
-                    val = float(raw["value"] if isinstance(raw, dict) else raw)
-                fields[sk] = (is_t, val)
+                is_t = all_taped or sk in taped_fields or "size" in taped_fields
+                fields[sk] = (is_t, float(raw_size[idx_s]) if is_t else None)
         things_spec.append(
             {
                 "id": tid,
@@ -520,8 +511,7 @@ def _init_single_camera(
     normals: np.ndarray,
     openings_by_id: dict[str, dict[str, Any]],
     things_by_id: dict[str, dict[str, Any]],
-    use_structural_only: bool = True,
-) -> tuple[np.ndarray, float]:
+) -> np.ndarray:
     """Find best 6-DOF pose [cx, cy, cz, yaw, pitch, roll] from multiple starting points."""
     width, height = photo["size"]
     f0 = photo["focal_px"]
@@ -536,7 +526,7 @@ def _init_single_camera(
         for m in photo["marks"]
         if m["ref"]["type"] in ("corner", "wall_edge", "outlet_outline")
     ]
-    if not use_structural_only or sum(8 if m["kind"] == "outline" else 2 for m in marks_sub) < 6:
+    if sum(8 if m["kind"] == "outline" else 2 for m in marks_sub) < 6:
         marks_sub = photo["marks"]
 
     rot_cands = _candidate_rotations_for_photo(
@@ -591,7 +581,7 @@ def _init_single_camera(
     assert best_pose is not None
     # Wrap yaw to [-pi, pi]
     best_pose[3] = (best_pose[3] + math.pi) % (2 * math.pi) - math.pi
-    return best_pose, best_cost
+    return best_pose
 
 
 def _ray_intersect_wall(
@@ -877,18 +867,6 @@ def solve_room(
             ],
         }
 
-    # Check if metric scale comes purely from an outlet plate (no taped metric length)
-    has_taped_metric = (
-        (spec["ceil_taped"] and (spec["ceil_val"] or 0.0) > 0)
-        or any(v > 0 for v in spec["taped_walls"].values())
-        or any(is_t and (v or 0.0) > 0 for op in spec["openings"] for is_t, v in op["fields"].values())
-        or any(
-            is_t and not th["is_outlet"] and (v or 0.0) > 0
-            for th in spec["things"]
-            for is_t, v in th["fields"].values()
-        )
-    )
-
     # Stage 1: Initial per-camera placement
     lookup = room_feature_lookup(
         ceiling_h, lengths, closure.dirs, closure.normals, spec["wall_id_to_idx"], openings_vals, things_vals
@@ -896,199 +874,9 @@ def solve_room(
     cam_poses: list[np.ndarray] = []
     cam_focals: list[float] = [float(p["focal_px"]) for p in obs["photos"]]
     for photo in obs["photos"]:
-        pose, _ = _init_single_camera(
-            photo, spec, lookup, closure.dirs, closure.normals, openings_by_id, things_by_id
+        cam_poses.append(
+            _init_single_camera(photo, spec, lookup, closure.dirs, closure.normals, openings_by_id, things_by_id)
         )
-        cam_poses.append(pose)
-
-    # Stage 1b: Structural warm-up (cameras + ceiling + wall_alpha) on structural + taped + outlet marks
-    struct_marks_per_photo: list[list[dict[str, Any]]] = []
-    for p in obs["photos"]:
-        sm = [
-            m
-            for m in p["marks"]
-            if m["ref"]["type"] in ("corner", "wall_edge", "outlet_outline")
-            or (m["ref"]["type"] == "opening_corner" and openings_by_id[m["ref"]["id"]]["fields"]["at"][0])
-        ]
-        struct_marks_per_photo.append(sm)
-
-    # If no taped metric length (scale from outlet only), temporarily anchor wall 0 to estimate relative shape,
-    # compute global scale factor S from outlet apparent size, and rescale everything before BA!
-    if not has_taped_metric and closure.n_walls >= 3:
-        temp_closure = build_wall_closure(spec["turns"], {0: 100.0})
-        t_alpha = np.zeros(temp_closure.dof, dtype=float)
-        n_cams = len(obs["photos"])
-
-        def _pack_shape(poses: list[np.ndarray], c_h: float, al: np.ndarray) -> np.ndarray:
-            return np.concatenate([np.concatenate(poses), np.array([c_h]), al])
-
-        def _res_shape(x: np.ndarray) -> np.ndarray:
-            poses = [x[6 * i : 6 * (i + 1)] for i in range(n_cams)]
-            c_h = float(x[6 * n_cams])
-            al = x[6 * n_cams + 1 :]
-            ls = temp_closure.lengths_from_alpha(al)
-            lk = room_feature_lookup(
-                c_h, ls, temp_closure.dirs, temp_closure.normals, spec["wall_id_to_idx"], openings_vals, things_vals
-            )
-            rv: list[float] = []
-            for pi, photo in enumerate(obs["photos"]):
-                sm = [m for m in struct_marks_per_photo[pi] if m["ref"]["type"] in ("corner", "wall_edge")]
-                if sm:
-                    r_p, _ = _mark_residuals(
-                        sm,
-                        lk,
-                        poses[pi][:3],
-                        camera_rotation_matrix(poses[pi][3], poses[pi][4], poses[pi][5]),
-                        cam_focals[pi],
-                        photo["size"][0],
-                        photo["size"][1],
-                        1500.0 / photo["size"][0],
-                    )
-                    rv.extend(r_p)
-            return np.array(rv, dtype=float)
-
-        x_sh0 = _pack_shape(cam_poses, ceiling_h, t_alpha)
-        if len(_res_shape(x_sh0)) >= len(x_sh0):
-            lb_sh = np.concatenate(
-                [np.tile([-1000.0, -1000.0, 20.0, -2 * math.pi, -1.1, -0.7], n_cams), [40.0], np.full(temp_closure.dof, -400.0)]
-            )
-            ub_sh = np.concatenate(
-                [np.tile([1000.0, 1000.0, 150.0, 2 * math.pi, 1.1, 0.7], n_cams), [300.0], np.full(temp_closure.dof, 400.0)]
-            )
-            x_sh0 = np.clip(x_sh0, lb_sh + 1e-4, ub_sh - 1e-4)
-            sol_sh = least_squares(_res_shape, x_sh0, bounds=(lb_sh, ub_sh), loss="soft_l1", f_scale=4.0, max_nfev=80)
-            cam_poses = [sol_sh.x[6 * i : 6 * (i + 1)].copy() for i in range(n_cams)]
-            ceiling_h = float(sol_sh.x[6 * n_cams])
-            lengths = temp_closure.lengths_from_alpha(sol_sh.x[6 * n_cams + 1 :])
-
-            # Estimate global metric scale S from observed outlet size on its wall
-            tcorners = wall_corners_2d(lengths, temp_closure.dirs)
-            scale_ratios: list[float] = []
-            for pi, photo in enumerate(obs["photos"]):
-                rm = camera_rotation_matrix(cam_poses[pi][3], cam_poses[pi][4], cam_poses[pi][5])
-                w_px, h_px = photo["size"]
-                for m in photo["marks"]:
-                    if m["ref"]["type"] == "outlet_outline":
-                        th = things_by_id[m["ref"]["id"]]
-                        wi = spec["wall_id_to_idx"][th["wall"]]
-                        hits = [
-                            _ray_intersect_wall(
-                                cam_poses[pi][:3],
-                                rm,
-                                cam_focals[pi],
-                                w_px,
-                                h_px,
-                                pt,
-                                tcorners[wi],
-                                temp_closure.dirs[wi],
-                                temp_closure.normals[wi],
-                                0.0,
-                            )
-                            for pt in m["pts"]
-                        ]
-                        if all(h is not None for h in hits):
-                            us = [h[0] for h in hits if h is not None]
-                            zs = [h[1] for h in hits if h is not None]
-                            obs_w = max(us) - min(us)
-                            obs_h = max(zs) - min(zs)
-                            if obs_w > 0.1 and obs_h > 0.1:
-                                scale_ratios.append(OUTLET_SIZE[0] / obs_w)
-                                scale_ratios.append(OUTLET_SIZE[2] / obs_h)
-            if scale_ratios:
-                s_factor = float(np.median(scale_ratios))
-                s_factor = float(np.clip(s_factor, 0.2, 5.0))
-                lengths = lengths * s_factor
-                ceiling_h = float(np.clip(ceiling_h * s_factor, 60.0, 240.0))
-                for cp in cam_poses:
-                    cp[:3] *= s_factor
-                    cp[2] = float(np.clip(cp[2], CAM_Z_MIN, CAM_Z_MAX))
-                alpha = closure.alpha_from_lengths(lengths)
-
-    # Structural warm-up at metric scale (if structural marks exist)
-    n_cams = len(obs["photos"])
-    total_struct = sum(len(sm) for sm in struct_marks_per_photo)
-    if total_struct >= 6:
-        # First seed any outlets so outlet_outline contributes in warm-up
-        _seed_openings_and_things(
-            spec, obs, cam_poses, cam_focals, ceiling_h, lengths, openings_vals, things_vals
-        )
-        # Re-polish any camera that looks badly placed
-        lookup = room_feature_lookup(
-            ceiling_h, lengths, closure.dirs, closure.normals, spec["wall_id_to_idx"], openings_vals, things_vals
-        )
-        for pi, photo in enumerate(obs["photos"]):
-            rm = camera_rotation_matrix(cam_poses[pi][3], cam_poses[pi][4], cam_poses[pi][5])
-            _, errs = _mark_residuals(
-                struct_marks_per_photo[pi] or photo["marks"],
-                lookup,
-                cam_poses[pi][:3],
-                rm,
-                cam_focals[pi],
-                photo["size"][0],
-                photo["size"][1],
-                1500.0 / photo["size"][0],
-            )
-            if errs and float(np.median(errs)) > 15.0:
-                pose, _ = _init_single_camera(
-                    photo, spec, lookup, closure.dirs, closure.normals, openings_by_id, things_by_id, False
-                )
-                cam_poses[pi] = pose
-
-        # Joint structural warm-up (cameras + ceiling + wall_alpha) on structural + outlet marks
-        x_w0_parts: list[float] = []
-        lb_w_parts: list[float] = []
-        ub_w_parts: list[float] = []
-        for pi in range(n_cams):
-            p = cam_poses[pi]
-            x_w0_parts.extend([p[0], p[1], float(np.clip(p[2], CAM_Z_MIN, CAM_Z_MAX)), p[3], p[4], p[5]])
-            lb_w_parts.extend([-1500.0, -1500.0, CAM_Z_MIN, -2 * math.pi, -1.1, -0.7])
-            ub_w_parts.extend([1500.0, 1500.0, CAM_Z_MAX, 2 * math.pi, 1.1, 0.7])
-        w_ceil_idx: int | None = None
-        if not spec["ceil_taped"]:
-            w_ceil_idx = len(x_w0_parts)
-            x_w0_parts.append(ceiling_h)
-            lb_w_parts.append(60.0)
-            ub_w_parts.append(240.0)
-        w_alpha_slice = slice(len(x_w0_parts), len(x_w0_parts) + closure.dof)
-        x_w0_parts.extend(float(v) for v in alpha)
-        lb_w_parts.extend([-600.0] * closure.dof)
-        ub_w_parts.extend([600.0] * closure.dof)
-
-        def _res_struct_warm(xw: np.ndarray) -> np.ndarray:
-            ch = spec["ceil_val"] if w_ceil_idx is None else float(xw[w_ceil_idx])
-            assert ch is not None
-            ls = closure.lengths_from_alpha(xw[w_alpha_slice])
-            lk = room_feature_lookup(
-                ch, ls, closure.dirs, closure.normals, spec["wall_id_to_idx"], openings_vals, things_vals
-            )
-            rv: list[float] = [max(0.0, 6.0 - float(li)) * 50.0 for li in ls]
-            for pi, photo in enumerate(obs["photos"]):
-                sm = struct_marks_per_photo[pi]
-                if not sm:
-                    continue
-                cp = xw[6 * pi : 6 * (pi + 1)]
-                rm = camera_rotation_matrix(float(cp[3]), float(cp[4]), float(cp[5]))
-                rp, _ = _mark_residuals(
-                    sm, lk, cp[:3], rm, cam_focals[pi], photo["size"][0], photo["size"][1], 1500.0 / photo["size"][0]
-                )
-                rv.extend(rp)
-            return np.array(rv, dtype=float)
-
-        xw0 = np.clip(np.array(x_w0_parts), np.array(lb_w_parts) + 1e-5, np.array(ub_w_parts) - 1e-5)
-        if len(_res_struct_warm(xw0)) >= len(xw0):
-            sol_w = least_squares(
-                _res_struct_warm,
-                xw0,
-                bounds=(np.array(lb_w_parts), np.array(ub_w_parts)),
-                loss="soft_l1",
-                f_scale=4.0,
-                max_nfev=100,
-            )
-            cam_poses = [sol_w.x[6 * pi : 6 * (pi + 1)].copy() for pi in range(n_cams)]
-            if w_ceil_idx is not None:
-                ceiling_h = float(sol_w.x[w_ceil_idx])
-            alpha = sol_w.x[w_alpha_slice].copy()
-            lengths = closure.lengths_from_alpha(alpha)
 
     # Stage 2: Seed all non-taped openings & things from placed cameras
     _seed_openings_and_things(
@@ -1261,8 +1049,7 @@ def solve_room(
         c_h, ls, closure.dirs, closure.normals, spec["wall_id_to_idx"], ops, ths
     )
 
-    # Collect per-mark errors and check Refusal 2 (photo placement)
-    mark_errors: list[dict[str, Any]] = []
+    # Refusal 2 (photo placement)
     cam_row_slices: list[slice] = []
     row_cursor = 0
     for pi, photo in enumerate(obs["photos"]):
@@ -1305,20 +1092,6 @@ def solve_room(
                         in_front += 1
         if total_pts == 0 or in_front < 0.5 * total_pts:
             raise RefusalError(f"Photo '{photo['id']}' cannot be placed (features behind camera).")
-
-        for mi, (m, er, e15) in enumerate(zip(photo["marks"], raw_errs, errs_1500)):
-            mark_errors.append(
-                {
-                    "photo": photo["id"],
-                    "mark_index": mi,
-                    "kind": m["kind"],
-                    "ref": m["ref"],
-                    "weight": m["weight"],
-                    "error_px": round(float(er), 3),
-                    "error_1500_px": round(float(e15), 3),
-                    "within_4px": bool(e15 <= 4.0),
-                }
-            )
 
     # Refusal 3 & Jacobian covariance (strip fixed-length wall-positivity guard rows)
     n_guard = closure.n_walls
@@ -1494,14 +1267,12 @@ def solve_room(
             }
         )
 
-    mark_errors.sort(key=lambda item: item["error_1500_px"], reverse=True)
     return SolveResult(
         ceiling=ceiling_out,
         walls=walls_out,
         openings=openings_out,
         things=things_out,
         cameras=cameras_out,
-        mark_errors=mark_errors,
         residual_scale_px=round(s_px, 3),
     )
 

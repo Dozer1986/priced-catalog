@@ -285,13 +285,19 @@ def test_observations_validation_and_exif(tmp_path: Path) -> None:
     loaded = load_observations(obs_path)
     assert loaded["photos"][0]["focal_mm_eq"] == 24.0
     assert loaded["photos"][0]["focal_source"] == "exif"
-    assert math.isclose(loaded["photos"][0]["focal_px"], (24.0 / 36.0) * 1500.0)
+    assert math.isclose(loaded["photos"][0]["focal_px"], 24.0 / 43.2666 * 1875.0, rel_tol=1e-4)
 
     # Missing weight fails validation
     bad = copy.deepcopy(obs)
     del bad["photos"][0]["marks"][0]["weight"]
     with pytest.raises(ValidationError):
         validate_observations(bad)
+
+    # A size that is not the upright photo's fails validation (marks would sit on a squashed picture)
+    bad_size = copy.deepcopy(obs)
+    bad_size["photos"][0]["size"] = [1125, 1500]
+    with pytest.raises(ValidationError, match="upright photo"):
+        validate_observations(bad_size, base_dir=tmp_path)
 
     # Out-of-bounds pixel fails validation
     bad2 = copy.deepcopy(obs)
@@ -301,8 +307,8 @@ def test_observations_validation_and_exif(tmp_path: Path) -> None:
 
 
 def _example_cameras(n_photos: int) -> list[dict[str, Any]]:
-    # Portrait phone photos [1125, 1500] at 26mm eq -> focal_px = 26/36 * 1500 = 1083.33
-    f_px = (26.0 / 36.0) * 1500.0
+    # Portrait phone photos [1125, 1500] at 26mm eq
+    f_px = 26.0 / 43.2666 * 1875.0  # an iPhone 11: 3028 px on a 4032 x 3024 photo; the diagonal, not the width
     cams = [
         {"id": "p1", "eye": [78, 72, 54], "yaw": -142.0, "pitch": -10.0, "roll": 1.5, "focal_px": f_px * 1.02, "focal_mm_eq": 26.0, "size": [1125, 1500]},
         {"id": "p2", "eye": [18, 70, 50], "yaw": -42.0, "pitch": -8.0, "roll": -1.0, "focal_px": f_px * 0.98, "focal_mm_eq": 26.0, "size": [1125, 1500]},
@@ -386,7 +392,7 @@ def test_l_shaped_room(tmp_path: Path) -> None:
         ],
         "photos": [],
     }
-    f_px = (26.0 / 36.0) * 1500.0
+    f_px = 26.0 / 43.2666 * 1875.0  # an iPhone 11: 3028 px on a 4032 x 3024 photo; the diagonal, not the width
     cams = [
         {"id": "l1", "eye": [18, 108, 54], "yaw": -45.0, "pitch": -8.0, "roll": 1.0, "focal_px": f_px, "size": [1125, 1500]},
         {"id": "l2", "eye": [126, 16, 52], "yaw": 135.0, "pitch": -8.0, "roll": -1.0, "focal_px": f_px * 1.02, "size": [1125, 1500]},
@@ -420,7 +426,7 @@ def test_scale_from_outlet_plate_only() -> None:
 
     # Keep all 4 room cameras and add a 5th camera close to the left wall outlet plate
     cams = _example_cameras(4)
-    f_px = (26.0 / 36.0) * 1500.0
+    f_px = 26.0 / 43.2666 * 1875.0  # an iPhone 11: 3028 px on a 4032 x 3024 photo; the diagonal, not the width
     cams.append({"id": "p_outlet", "eye": [48, 44, 42], "yaw": 180.0, "pitch": -20.0, "roll": 0.0, "focal_px": f_px, "focal_mm_eq": 26.0, "size": [1125, 1500]})
 
     obs_clean, _ = _make_synthetic_observations(true_room, cams, noise_px=0.0, outlier_frac=0.0, seed=9)
@@ -466,6 +472,12 @@ def test_refusals() -> None:
     with pytest.raises(RefusalError, match="cannot be placed"):
         solve_room(obs_garbled, _scrub_untaped(true_room))
 
+    # Taped walls that cannot close (96 typed as 69)
+    typo = copy.deepcopy(true_room)
+    typo["walls"][2]["length"] = {"value": 69, "source": "taped"}
+    with pytest.raises(RefusalError, match="do not close"):
+        solve_room(_make_synthetic_observations(true_room, cams, seed=8)[0], _scrub_untaped(typo))
+
     # 3) Refusal: a room number not determined by the marks
     obs_unobs_win, _ = _make_synthetic_observations(true_room, cams, seed=6)
     for ph in obs_unobs_win["photos"]:
@@ -498,6 +510,7 @@ def test_partial_taped_merge_and_cli(tmp_path: Path) -> None:
     merged = json.loads(out_room.read_text(encoding="utf-8"))
     assert merged["openings"][0]["width"] == 30.0
     assert "width" not in merged["openings"][0]["pm"]
+    assert merged["openings"][0]["taped"] == ["width"]  # still known as taped when the room is solved again
     assert merged["openings"][0]["source"] == "fitted"
     assert len(merged["photos"]) == 4
     assert (proof_dir / "worst_marks.json").is_file()

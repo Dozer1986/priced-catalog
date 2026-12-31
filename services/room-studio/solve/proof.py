@@ -42,21 +42,20 @@ def _room_lookup_from_merged(room: dict[str, Any]) -> tuple[dict[str, Any], np.n
     openings = {
         o["id"]: {
             "wall": o["wall"],
-            "at": float(o["at"]["value"] if isinstance(o["at"], dict) else o["at"]),
-            "width": float(o["width"]["value"] if isinstance(o["width"], dict) else o["width"]),
-            "height": float(o["height"]["value"] if isinstance(o["height"], dict) else o["height"]),
-            "z": float(o["z"]["value"] if isinstance(o["z"], dict) else o["z"]),
+            "at": float(o["at"]),
+            "width": float(o["width"]),
+            "height": float(o["height"]),
+            "z": float(o["z"]),
         }
         for o in room.get("openings", [])
     }
     things = {}
     for t in room.get("things", []):
-        sz = t["size"]
         things[t["id"]] = {
             "wall": t["wall"],
-            "at": float(t["at"]["value"] if isinstance(t["at"], dict) else t["at"]),
-            "z": float(t["z"]["value"] if isinstance(t["z"], dict) else t["z"]),
-            "size": [float(s["value"] if isinstance(s, dict) else s) for s in sz],
+            "at": float(t["at"]),
+            "z": float(t["z"]),
+            "size": [float(s) for s in t["size"]],
         }
     lk = room_feature_lookup(ceiling_h, lengths, dirs, normals, wid_idx, openings, things)
     return lk, dirs, normals, wid_idx, openings, things
@@ -175,9 +174,9 @@ def render_proof(
     worst_marks: list[dict[str, Any]] = []
     proof_files: list[str] = []
 
-    for idx, photo in enumerate(obs["photos"]):
+    for photo in obs["photos"]:
         pid = photo["id"]
-        cam = cams_by_id.get(pid) or room_dict["photos"][idx]
+        cam = cams_by_id[pid]
         width, height = photo["size"]
         cam_pos = np.array(cam["eye"], dtype=float)
         r_w2c = camera_rotation_matrix(
@@ -193,8 +192,6 @@ def render_proof(
         if img_file.is_file():
             with Image.open(img_file) as im:
                 img = ImageOps.exif_transpose(im).convert("RGB")
-                if img.size != (width, height):
-                    img = img.resize((width, height))
         else:
             img = Image.new("RGB", (width, height), (28, 32, 38))
 

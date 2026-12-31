@@ -308,21 +308,8 @@ def room_feature_lookup(
 
         raise ValueError(f"Not a segment ref: {rt!r}")
 
-    def get_outlet_corners(ref: dict[str, Any]) -> list[np.ndarray]:
-        th = things[ref["id"]]
-        wi = wall_id_to_idx[th["wall"]]
-        at, z0 = th["at"], th["z"]
-        sw, sd, sh = th["size"]
-        return [
-            wall_point_3d(wi, at, sd, z0, corners, dirs, normals),
-            wall_point_3d(wi, at + sw, sd, z0, corners, dirs, normals),
-            wall_point_3d(wi, at + sw, sd, z0 + sh, corners, dirs, normals),
-            wall_point_3d(wi, at, sd, z0 + sh, corners, dirs, normals),
-        ]
-
     return {
         "corners": corners,
         "get_point": get_point,
         "get_segment": get_segment,
-        "get_outlet_corners": get_outlet_corners,
     }

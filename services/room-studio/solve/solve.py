@@ -25,7 +25,6 @@ from .geom import (
     wall_point_3d,
 )
 from .observations import (
-    OUTLET_SIZE,
     ValidationError,
     focal_px_to_mm_eq,
     load_observations,
@@ -35,8 +34,10 @@ from .observations import (
 CAM_Z_MIN = 40.0
 CAM_Z_MAX = 75.0
 FOCAL_FIT_FRAC = 0.05
+FOCAL_PRIOR_PX = 200.0  # a lens 1% off the photo's own number costs as much as a mark 2 px off
 STD_1PX_REFUSAL_IN = 6.0
 MAX_MEDIAN_ERR_1500 = 25.0
+MIN_SCALE_IN = 12.0  # a shorter one, such as a plate's depth, is too small to scale a room by
 MAX_CLOSURE_GAP_IN = 2.0  # real rooms are a little out of square; more than this is a typing error
 
 
@@ -85,13 +86,6 @@ def _parse_room_spec(room: dict[str, Any], obs: dict[str, Any]) -> dict[str, Any
     if gap > MAX_CLOSURE_GAP_IN:
         raise RefusalError(f"The taped walls do not close: {gap:.1f}\" left over. Check the taped lengths and turns.")
 
-    # Identify outlets from part name or outlet_outline marks
-    outlet_ids: set[str] = set()
-    for p in obs["photos"]:
-        for m in p["marks"]:
-            if m["ref"]["type"] == "outlet_outline":
-                outlet_ids.add(m["ref"]["id"])
-
     openings_spec: list[dict[str, Any]] = []
     for o in room.get("openings", []):
         all_taped = o.get("source") == "taped"
@@ -112,29 +106,20 @@ def _parse_room_spec(room: dict[str, Any], obs: dict[str, Any]) -> dict[str, Any
     things_spec: list[dict[str, Any]] = []
     for t in room.get("things", []):
         tid = t["id"]
-        is_outlet = t.get("part") == "outlet" or tid in outlet_ids
         all_taped = t.get("source") == "taped"
         taped_fields = set(t.get("taped", []))
         fields = {}
         for k in ("at", "z"):
             is_t = all_taped or k in taped_fields
             fields[k] = (is_t, float(t[k]) if is_t else None)
-        raw_size = t.get("size", list(OUTLET_SIZE) if is_outlet else [24.0, 24.0, 34.0])
-        if is_outlet:
-            depth = float(raw_size[1]) if len(raw_size) >= 2 else OUTLET_SIZE[1]
-            size_vals = [OUTLET_SIZE[0], depth, OUTLET_SIZE[2]]
-            for idx_s, sk in enumerate(("w", "d", "h")):
-                fields[sk] = (True, size_vals[idx_s])
-        else:
-            for idx_s, sk in enumerate(("w", "d", "h")):
-                is_t = all_taped or sk in taped_fields or "size" in taped_fields
-                fields[sk] = (is_t, float(raw_size[idx_s]) if is_t else None)
+        for idx_s, sk in enumerate(("w", "d", "h")):
+            is_t = all_taped or sk in taped_fields or "size" in taped_fields
+            fields[sk] = (is_t, float(t["size"][idx_s]) if is_t else None)
         things_spec.append(
             {
                 "id": tid,
                 "part": t.get("part", ""),
                 "wall": t["wall"],
-                "is_outlet": is_outlet,
                 "fields": fields,
             }
         )
@@ -152,33 +137,11 @@ def _parse_room_spec(room: dict[str, Any], obs: dict[str, Any]) -> dict[str, Any
     }
 
 
-def _check_scale_known(spec: dict[str, Any], obs: dict[str, Any]) -> None:
-    if spec["ceil_taped"] and (spec["ceil_val"] or 0.0) > 0:
-        return
-    if any(v > 0 for v in spec["taped_walls"].values()):
-        return
-    for op in spec["openings"]:
-        for is_t, val in op["fields"].values():
-            if is_t and (val or 0.0) > 0:
-                return
-    outlet_obs_counts: dict[str, int] = {}
-    for p in obs["photos"]:
-        for m in p["marks"]:
-            rt = m["ref"]["type"]
-            if rt == "outlet_outline":
-                return
-            if rt == "thing_corner":
-                tid = m["ref"]["id"]
-                outlet_obs_counts[tid] = outlet_obs_counts.get(tid, 0) + 1
-    for th in spec["things"]:
-        for is_t, val in th["fields"].values():
-            if is_t and not th["is_outlet"] and (val or 0.0) > 0:
-                return
-        if th["is_outlet"] and outlet_obs_counts.get(th["id"], 0) >= 2:
-            return
-    raise RefusalError(
-        "Scale is unknown: provide at least one taped length or observe a known-size outlet plate."
-    )
+def _check_scale_known(spec: dict[str, Any]) -> None:
+    taped = [spec["ceil_val"] if spec["ceil_taped"] else None, *spec["taped_walls"].values()]
+    taped += [val for item in spec["openings"] + spec["things"] for is_t, val in item["fields"].values() if is_t]
+    if not any((v or 0.0) >= MIN_SCALE_IN for v in taped):
+        raise RefusalError(f"Scale is unknown: provide at least one taped length of {MIN_SCALE_IN:.0f}\" or more.")
 
 
 def _mark_wall_id(
@@ -192,13 +155,6 @@ def _mark_wall_id(
     if rt in ("opening_corner", "opening_edge"):
         return openings_by_id[ref["id"]]["wall"]
     return things_by_id[ref["id"]]["wall"]
-
-
-def _photo_constraint_count(photo: dict[str, Any]) -> int:
-    total = 0
-    for m in photo["marks"]:
-        total += 8 if m["kind"] == "outline" else 2
-    return total
 
 
 def _mark_residuals(
@@ -239,7 +195,7 @@ def _mark_residuals(
             err_px = float(np.linalg.norm(diff)) + pen
             raw_errs.append(err_px)
             res_list.extend([float(diff[0]) * w + pen * w, float(diff[1]) * w + pen * w])
-        elif kind == "line":
+        else:
             pa, pb = lookup["get_segment"](ref)
             seg = project_segment(pa, pb, cam_pos, r_w2c, focal_px, width, height, z_near=1.0)
             q1 = np.array(m["pts"][0], dtype=float)
@@ -265,16 +221,6 @@ def _mark_residuals(
                     d2 = float(np.dot(q2 - ua, n))
                 raw_errs.append(max(abs(d1), abs(d2)))
                 res_list.extend([d1 * w, d2 * w])
-        else:  # outline
-            pts3d = lookup["get_outlet_corners"](ref)
-            obs_pts = m["pts"]
-            corner_errs = []
-            for pt3d, obs_xy in zip(pts3d, obs_pts):
-                uv, pen = _proj_smooth(pt3d)
-                diff = uv - np.array(obs_xy, dtype=float)
-                corner_errs.append(float(np.linalg.norm(diff)) + pen)
-                res_list.extend([float(diff[0]) * w + pen * w, float(diff[1]) * w + pen * w])
-            raw_errs.append(float(np.mean(corner_errs)))
 
     return res_list, raw_errs
 
@@ -359,14 +305,6 @@ def _candidate_rotations_for_photo(
                 else:
                     ang = round(math.degrees(math.atan2(dirs[wi, 1], dirs[wi, 0])) % 180.0, 1)
                     _add_dir_line(f"h_{ang}", np.array([dirs[wi, 0], dirs[wi, 1], 0.0]), p1, p2)
-        elif m["kind"] == "outline":
-            pts = [np.array(p, dtype=float) for p in m["pts"]]
-            ang = round(math.degrees(math.atan2(dirs[wi, 1], dirs[wi, 0])) % 180.0, 1)
-            d_h = np.array([dirs[wi, 0], dirs[wi, 1], 0.0])
-            _add_dir_line(f"h_{ang}", d_h, pts[0], pts[1])
-            _add_dir_line(f"h_{ang}", d_h, pts[3], pts[2])
-            _add_dir_line("z", np.array([0.0, 0.0, 1.0]), pts[1], pts[2])
-            _add_dir_line("z", np.array([0.0, 0.0, 1.0]), pts[0], pts[3])
 
     n_avg = np.zeros(2, dtype=float)
     for wi, cnt in wall_counts.items():
@@ -473,9 +411,6 @@ def _linear_camera_pos(
         rt = m["ref"]["type"]
         if rt == "corner":
             _add_point(lookup["get_point"](m["ref"]), m["px"])
-        elif rt == "outlet_outline":
-            for pt3d, obs_xy in zip(lookup["get_outlet_corners"](m["ref"]), m["pts"]):
-                _add_point(pt3d, obs_xy)
         elif rt == "wall_edge":
             pa, pb = lookup["get_segment"](m["ref"])
             d = pb - pa
@@ -524,9 +459,9 @@ def _init_single_camera(
     marks_sub = [
         m
         for m in photo["marks"]
-        if m["ref"]["type"] in ("corner", "wall_edge", "outlet_outline")
+        if m["ref"]["type"] in ("corner", "wall_edge")
     ]
-    if sum(8 if m["kind"] == "outline" else 2 for m in marks_sub) < 6:
+    if len(marks_sub) < 3:
         marks_sub = photo["marks"]
 
     rot_cands = _candidate_rotations_for_photo(
@@ -696,105 +631,69 @@ def _seed_openings_and_things(
         if not fmap["height"][0] and z_top_samples:
             ov["height"] = float(np.clip(np.median(z_top_samples) - ov["z"], 6.0, ceiling_h))
 
-    # Seed things (outlet via wall plane, general things via local 5-DOF soft_l1 fit)
+    # Seed things via local 5-DOF soft_l1 fit
     for th in spec["things"]:
         tid = th["id"]
         wi = wid_idx[th["wall"]]
         tv = things_vals[tid]
         fmap = th["fields"]
-        if th["is_outlet"]:
-            at_s, z_s = [], []
-            sw, sd, sh = tv["size"]
-            for pi, photo in enumerate(obs["photos"]):
+        # Collect all thing_corner marks across photos for this thing
+        obs_items: list[tuple[int, dict[str, Any]]] = []
+        for pi, photo in enumerate(obs["photos"]):
+            for m in photo["marks"]:
+                if m["ref"]["type"] == "thing_corner" and m["ref"]["id"] == tid:
+                    obs_items.append((pi, m))
+        if not obs_items:
+            continue
+        free_keys = [k for k in ("at", "z", "w", "d", "h") if not fmap[k][0]]
+        if not free_keys:
+            continue
+        init_map = {
+            "at": tv["at"],
+            "z": tv["z"],
+            "w": tv["size"][0],
+            "d": tv["size"][1],
+            "h": tv["size"][2],
+        }
+        bounds_map = {
+            "at": (0.0, max(float(lengths[wi]), 200.0)),
+            "z": (0.0, max(ceiling_h, 120.0)),
+            "w": (0.5, 300.0),
+            "d": (0.5, 300.0),
+            "h": (0.5, 200.0),
+        }
+        x0 = np.array([init_map[k] for k in free_keys], dtype=float)
+        lb = np.array([bounds_map[k][0] for k in free_keys], dtype=float)
+        ub = np.array([bounds_map[k][1] for k in free_keys], dtype=float)
+        x0 = np.clip(x0, lb + 1e-3, ub - 1e-3)
+
+        def _res_thing(x: np.ndarray) -> np.ndarray:
+            cur = dict(init_map)
+            for k, val in zip(free_keys, x):
+                cur[k] = float(val)
+            rv: list[float] = []
+            for pi, m in obs_items:
+                photo = obs["photos"][pi]
                 w_px, h_px = photo["size"]
+                scale_1500 = 1500.0 / float(w_px)
                 pose = cam_poses[pi]
                 rm = camera_rotation_matrix(pose[3], pose[4], pose[5])
-                f_px = cam_focals[pi]
-                for m in photo["marks"]:
-                    ref = m["ref"]
-                    if ref["type"] == "outlet_outline" and ref["id"] == tid:
-                        hits = [
-                            _ray_intersect_wall(
-                                pose[:3], rm, f_px, w_px, h_px, pt, corners[wi], dirs[wi], normals[wi], sd
-                            )
-                            for pt in m["pts"]
-                        ]
-                        if all(h is not None for h in hits):
-                            us = [h[0] for h in hits if h is not None]
-                            zs = [h[1] for h in hits if h is not None]
-                            at_s.append(min(us))
-                            z_s.append(min(zs))
-                    elif ref["type"] == "thing_corner" and ref["id"] == tid:
-                        u_side, v_side, z_side = ref["corner"].split("_")
-                        vd = 0.0 if v_side == "wall" else sd
-                        hit = _ray_intersect_wall(
-                            pose[:3], rm, f_px, w_px, h_px, m["px"], corners[wi], dirs[wi], normals[wi], vd
-                        )
-                        if hit is not None:
-                            at_s.append(hit[0] if u_side == "start" else hit[0] - sw)
-                            z_s.append(hit[1] if z_side == "bottom" else hit[1] - sh)
-            if not fmap["at"][0] and at_s:
-                tv["at"] = float(np.clip(np.median(at_s), 0.0, lengths[wi]))
-            if not fmap["z"][0] and z_s:
-                tv["z"] = float(np.clip(np.median(z_s), 0.0, ceiling_h))
-        else:
-            # Collect all thing_corner marks across photos for this thing
-            obs_items: list[tuple[int, dict[str, Any]]] = []
-            for pi, photo in enumerate(obs["photos"]):
-                for m in photo["marks"]:
-                    if m["ref"]["type"] == "thing_corner" and m["ref"]["id"] == tid:
-                        obs_items.append((pi, m))
-            if not obs_items:
-                continue
-            free_keys = [k for k in ("at", "z", "w", "d", "h") if not fmap[k][0]]
-            if not free_keys:
-                continue
-            init_map = {
-                "at": tv["at"],
-                "z": tv["z"],
-                "w": tv["size"][0],
-                "d": tv["size"][1],
-                "h": tv["size"][2],
-            }
-            bounds_map = {
-                "at": (0.0, max(float(lengths[wi]), 200.0)),
-                "z": (0.0, max(ceiling_h, 120.0)),
-                "w": (0.5, 300.0),
-                "d": (0.5, 300.0),
-                "h": (0.5, 200.0),
-            }
-            x0 = np.array([init_map[k] for k in free_keys], dtype=float)
-            lb = np.array([bounds_map[k][0] for k in free_keys], dtype=float)
-            ub = np.array([bounds_map[k][1] for k in free_keys], dtype=float)
-            x0 = np.clip(x0, lb + 1e-3, ub - 1e-3)
+                u_side, v_side, z_side = m["ref"]["corner"].split("_")
+                u = cur["at"] if u_side == "start" else cur["at"] + cur["w"]
+                v = 0.0 if v_side == "wall" else cur["d"]
+                z = cur["z"] if z_side == "bottom" else cur["z"] + cur["h"]
+                pt3d = wall_point_3d(wi, u, v, z, corners, dirs, normals)
+                uv, _ = project_point(pt3d, pose[:3], rm, cam_focals[pi], w_px, h_px)
+                diff = (uv - np.array(m["px"], dtype=float)) * math.sqrt(m["weight"]) * scale_1500
+                rv.extend([float(diff[0]), float(diff[1])])
+            return np.array(rv, dtype=float)
 
-            def _res_thing(x: np.ndarray) -> np.ndarray:
-                cur = dict(init_map)
-                for k, val in zip(free_keys, x):
-                    cur[k] = float(val)
-                rv: list[float] = []
-                for pi, m in obs_items:
-                    photo = obs["photos"][pi]
-                    w_px, h_px = photo["size"]
-                    scale_1500 = 1500.0 / float(w_px)
-                    pose = cam_poses[pi]
-                    rm = camera_rotation_matrix(pose[3], pose[4], pose[5])
-                    u_side, v_side, z_side = m["ref"]["corner"].split("_")
-                    u = cur["at"] if u_side == "start" else cur["at"] + cur["w"]
-                    v = 0.0 if v_side == "wall" else cur["d"]
-                    z = cur["z"] if z_side == "bottom" else cur["z"] + cur["h"]
-                    pt3d = wall_point_3d(wi, u, v, z, corners, dirs, normals)
-                    uv, _ = project_point(pt3d, pose[:3], rm, cam_focals[pi], w_px, h_px)
-                    diff = (uv - np.array(m["px"], dtype=float)) * math.sqrt(m["weight"]) * scale_1500
-                    rv.extend([float(diff[0]), float(diff[1])])
-                return np.array(rv, dtype=float)
-
-            sol = least_squares(_res_thing, x0, bounds=(lb, ub), loss="soft_l1", f_scale=4.0, max_nfev=60)
-            for k, val in zip(free_keys, sol.x):
-                init_map[k] = float(val)
-            tv["at"] = init_map["at"]
-            tv["z"] = init_map["z"]
-            tv["size"] = [init_map["w"], init_map["d"], init_map["h"]]
+        sol = least_squares(_res_thing, x0, bounds=(lb, ub), loss="soft_l1", f_scale=4.0, max_nfev=60)
+        for k, val in zip(free_keys, sol.x):
+            init_map[k] = float(val)
+        tv["at"] = init_map["at"]
+        tv["z"] = init_map["z"]
+        tv["size"] = [init_map["w"], init_map["d"], init_map["h"]]
 
 
 def solve_room(
@@ -821,12 +720,12 @@ def solve_room(
 
     obs = validate_observations(raw_obs, room=room_dict, base_dir=base_dir)
     spec = _parse_room_spec(room_dict, obs)
-    _check_scale_known(spec, obs)
+    _check_scale_known(spec)
 
     for photo in obs["photos"]:
-        if _photo_constraint_count(photo) < 6:
+        if len(photo["marks"]) < 3:
             raise RefusalError(
-                f"Photo '{photo['id']}' cannot be placed: at least 6 scalar constraints (e.g. 3 marks) are required."
+                f"Photo '{photo['id']}' cannot be placed: at least 3 marks are required."
             )
 
     openings_by_id = {o["id"]: o for o in spec["openings"]}
@@ -1014,6 +913,12 @@ def solve_room(
                 1500.0 / float(photo["size"][0]),
             )
             rv.extend(rp)
+        # Without a number in the photo the 26 mm start is only a guess, so it gets no say
+        rv.extend(
+            FOCAL_PRIOR_PX * (float(x[cs.start + 6]) / p["focal_px"] - 1.0)
+            for cs, p in zip(cam_slices, obs["photos"])
+            if p["focal_source"] != "default"
+        )
         return np.array(rv, dtype=float)
 
     # First polish with moderate f_scale, then tight f_scale=2.0
@@ -1079,17 +984,11 @@ def solve_room(
                 total_pts += 1
                 if zc > 1.0:
                     in_front += 1
-            elif m["kind"] == "line":
+            else:
                 pa, pb = lk["get_segment"](m["ref"])
                 total_pts += 1
                 if project_segment(pa, pb, cp[:3], rm, float(cp[6]), w_px, h_px) is not None:
                     in_front += 1
-            else:
-                for pt3d in lk["get_outlet_corners"](m["ref"]):
-                    _, zc = project_point(pt3d, cp[:3], rm, float(cp[6]), w_px, h_px)
-                    total_pts += 1
-                    if zc > 1.0:
-                        in_front += 1
         if total_pts == 0 or in_front < 0.5 * total_pts:
             raise RefusalError(f"Photo '{photo['id']}' cannot be placed (features behind camera).")
 
@@ -1220,19 +1119,18 @@ def solve_room(
                 all_taped = False
                 idx = thing_param_idx[(tid, fk)]
                 pm_th[fk] = _pm_from_var(cov_1px[idx, idx], f"thing.{tid}.{fk}")
-        if not th["is_outlet"]:
-            pm_size: list[float] = []
-            any_size_fitted = False
-            for idx_s, sk in enumerate(("w", "d", "h")):
-                if not th["fields"][sk][0]:
-                    all_taped = False
-                    any_size_fitted = True
-                    pidx = thing_param_idx[(tid, sk)]
-                    pm_size.append(_pm_from_var(cov_1px[pidx, pidx], f"thing.{tid}.size[{idx_s}]"))
-                else:
-                    pm_size.append(0.0)
-            if any_size_fitted:
-                pm_th["size"] = pm_size
+        pm_size: list[float] = []
+        any_size_fitted = False
+        for idx_s, sk in enumerate(("w", "d", "h")):
+            if not th["fields"][sk][0]:
+                all_taped = False
+                any_size_fitted = True
+                pidx = thing_param_idx[(tid, sk)]
+                pm_size.append(_pm_from_var(cov_1px[pidx, pidx], f"thing.{tid}.size[{idx_s}]"))
+            else:
+                pm_size.append(0.0)
+        if any_size_fitted:
+            pm_th["size"] = pm_size
         things_out.append(
             {
                 "id": tid,

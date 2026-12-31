@@ -3,7 +3,6 @@
 from .merge import merge_room
 from .observations import (
     DEFAULT_FOCAL_MM_EQ,
-    OUTLET_SIZE,
     ValidationError,
     extract_exif_focal_mm_eq,
     load_observations,
@@ -14,7 +13,6 @@ from .solve import RefusalError, SolveResult, solve_room
 
 __all__ = [
     "DEFAULT_FOCAL_MM_EQ",
-    "OUTLET_SIZE",
     "RefusalError",
     "SolveResult",
     "ValidationError",

@@ -1,4 +1,7 @@
-"""Definition and validation of observations.json."""
+"""Definition and validation of observations.json.
+
+Outlet plates come in three sizes that look alike in a photo, so no plate gives the scale: only a taped length does.
+A flat thing (a plate, a sign) needs `"taped": ["d"]` in room.json, since no photo shows its depth."""
 
 from __future__ import annotations
 
@@ -11,8 +14,6 @@ from PIL import Image, ImageOps
 
 DEFAULT_FOCAL_MM_EQ = 26.0
 FILM_DIAGONAL_MM = math.hypot(36.0, 24.0)
-OUTLET_SIZE = (2.75, 0.3, 4.5)  # width, depth, height in inches
-
 _OPENING_CORNERS = {"bottom_start", "bottom_end", "top_start", "top_end"}
 _OPENING_EDGES = {"bottom", "top", "start", "end"}
 _WALL_EDGES = {"floor", "ceiling", "start", "end"}
@@ -99,13 +100,6 @@ def _validate_ref(kind: str, ref: Any, ctx: str) -> dict[str, Any]:
             f"{ctx}: line mark ref type must be 'wall_edge' or 'opening_edge'"
         )
 
-    if kind == "outline":
-        if rtype != "outlet_outline":
-            raise ValidationError(f"{ctx}: outline mark ref type must be 'outlet_outline'")
-        if not isinstance(ref.get("id"), str) or not ref["id"]:
-            raise ValidationError(f"{ctx}: outlet_outline ref needs non-empty 'id'")
-        return dict(ref)
-
     raise ValidationError(f"{ctx}: unknown mark kind {kind!r}")
 
 
@@ -151,7 +145,7 @@ def _check_room_refs(mark_ref: dict[str, Any], room: dict[str, Any], ctx: str) -
     elif rtype in ("opening_corner", "opening_edge"):
         if mark_ref["id"] not in opening_ids:
             raise ValidationError(f"{ctx}: unknown opening {mark_ref['id']!r}")
-    elif rtype in ("thing_corner", "outlet_outline"):
+    elif rtype == "thing_corner":
         if mark_ref["id"] not in thing_ids:
             raise ValidationError(f"{ctx}: unknown thing {mark_ref['id']!r}")
 
@@ -242,8 +236,8 @@ def validate_observations(
             if not isinstance(mark, dict):
                 raise ValidationError(f"{mctx} must be an object")
             kind = mark.get("kind")
-            if kind not in ("point", "line", "outline"):
-                raise ValidationError(f"{mctx}.kind must be 'point', 'line', or 'outline'")
+            if kind not in ("point", "line"):
+                raise ValidationError(f"{mctx}.kind must be 'point' or 'line'")
             weight = mark.get("weight")
             if not _is_finite_number(weight) or float(weight) <= 0:
                 raise ValidationError(f"{mctx}.weight must be a positive finite number")
@@ -258,7 +252,7 @@ def validate_observations(
             }
             if kind == "point":
                 nmark["px"] = _validate_xy(mark.get("px"), width, height, f"{mctx}.px")
-            elif kind == "line":
+            else:
                 pts = mark.get("pts")
                 if not isinstance(pts, (list, tuple)) or len(pts) != 2:
                     raise ValidationError(f"{mctx}.pts must be two [x, y] points")
@@ -267,13 +261,6 @@ def validate_observations(
                 if math.hypot(p2[0] - p1[0], p2[1] - p1[1]) < 1.0:
                     raise ValidationError(f"{mctx}.pts endpoints are too close together")
                 nmark["pts"] = [p1, p2]
-            else:  # outline (4 corners in order: bottom_start, bottom_end, top_end, top_start)
-                pts = mark.get("pts")
-                if not isinstance(pts, (list, tuple)) or len(pts) != 4:
-                    raise ValidationError(f"{mctx}.pts must be four [x, y] corners")
-                nmark["pts"] = [
-                    _validate_xy(pts[k], width, height, f"{mctx}.pts[{k}]") for k in range(4)
-                ]
             norm_marks.append(nmark)
 
         norm_photos.append(

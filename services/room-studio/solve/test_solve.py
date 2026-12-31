@@ -35,7 +35,6 @@ def _make_synthetic_observations(
     noise_px: float = 0.0,
     outlier_frac: float = 0.0,
     seed: int = 42,
-    include_outlet_outline: bool = True,
 ) -> tuple[dict[str, Any], list[tuple[int, int]]]:
     """Project visible room features into synthetic cameras, optionally adding noise and wrong marks."""
     rng = np.random.default_rng(seed)
@@ -82,8 +81,6 @@ def _make_synthetic_observations(
         for e in ("bottom", "top", "start", "end"):
             line_refs.append({"type": "opening_edge", "id": oid, "edge": e})
     for tid, th in things.items():
-        if th["part"] == "outlet" and include_outlet_outline:
-            continue
         for u_s in ("start", "end"):
             for v_s in ("wall", "front"):
                 for z_s in ("bottom", "top"):
@@ -145,19 +142,6 @@ def _make_synthetic_observations(
                         }
                     )
 
-        if include_outlet_outline:
-            for tid, th in things.items():
-                if th["part"] == "outlet":
-                    ref = {"type": "outlet_outline", "id": tid}
-                    pts3d = lookup["get_outlet_corners"](ref)
-                    projs = [project_point(p, cam_pos, r_w2c, f_px, width, height) for p in pts3d]
-                    if all(zc > 6.0 and _in_bounds(uv) for uv, zc in projs):
-                        obs_pts = []
-                        for uv, _ in projs:
-                            noisy = np.clip(uv + rng.normal(0.0, noise_px, size=2), [1.0, 1.0], [width - 1.0, height - 1.0])
-                            obs_pts.append([float(noisy[0]), float(noisy[1])])
-                        marks.append({"kind": "outline", "ref": ref, "pts": obs_pts, "weight": 1.2})
-
         photos_out.append(
             {
                 "id": cam["id"],
@@ -168,7 +152,7 @@ def _make_synthetic_observations(
             }
         )
 
-    # Inject wrong marks (5% outliers) deterministically on non-outline points/lines
+    # Inject wrong marks (5% outliers) deterministically on points/lines
     injected_outliers: list[tuple[int, int]] = []
     if outlier_frac > 0.0:
         candidates: list[tuple[int, int]] = []
@@ -219,7 +203,10 @@ def _scrub_untaped(room: dict[str, Any]) -> dict[str, Any]:
         if t.get("source") != "taped":
             t["at"] = 10.0
             t["z"] = 5.0
-            if t.get("part") != "outlet":
+            if t.get("part") == "outlet":  # flat: no photo shows its depth
+                t["size"] = [4.0, t["size"][1], 4.0]
+                t["taped"] = ["d"]
+            else:
                 t["size"] = [12.0, 12.0, 12.0]
             t["source"] = "guessed"
     return scrubbed
@@ -269,12 +256,6 @@ def test_observations_validation_and_exif(tmp_path: Path) -> None:
                         "ref": {"type": "wall_edge", "wall": "back", "edge": "floor"},
                         "pts": [[100, 300], [900, 300]],
                         "weight": 0.5,
-                    },
-                    {
-                        "kind": "outline",
-                        "ref": {"type": "outlet_outline", "id": "outlet1"},
-                        "pts": [[400, 500], [430, 500], [430, 550], [400, 550]],
-                        "weight": 1.5,
                     },
                 ],
             }
@@ -417,44 +398,17 @@ def test_l_shaped_room(tmp_path: Path) -> None:
     assert max(errs_noisy.values()) <= 1.0
 
 
-def test_scale_from_outlet_plate_only() -> None:
-    """No taped lengths at all; scale comes solely from a 2.75 x 4.5 outlet plate."""
-    true_room = json.loads(EXAMPLE_ROOM_PATH.read_text(encoding="utf-8"))
-    true_room["ceiling"]["source"] = "fitted"
-    true_room["walls"][0]["length"]["source"] = "fitted"
-    seed_room = _scrub_untaped(true_room)
-
-    # Keep all 4 room cameras and add a 5th camera close to the left wall outlet plate
-    cams = _example_cameras(4)
-    f_px = 26.0 / 43.2666 * 1875.0  # an iPhone 11: 3028 px on a 4032 x 3024 photo; the diagonal, not the width
-    cams.append({"id": "p_outlet", "eye": [48, 44, 42], "yaw": 180.0, "pitch": -20.0, "roll": 0.0, "focal_px": f_px, "focal_mm_eq": 26.0, "size": [1125, 1500]})
-
-    obs_clean, _ = _make_synthetic_observations(true_room, cams, noise_px=0.0, outlier_frac=0.0, seed=9)
-    res = solve_room(obs_clean, seed_room)
-    merged = merge_room(seed_room, res)
-    errs = _measure_room_errors(true_room, merged)
-    print(f"\n[outlet-only scale clean] max_err={max(errs.values()):.4f}\" errors={errs}")
-    assert max(errs.values()) <= 0.25
-
-
 def test_refusals() -> None:
     true_room = json.loads(EXAMPLE_ROOM_PATH.read_text(encoding="utf-8"))
     cams = _example_cameras(4)
 
-    # 1) Refusal: unknown scale (no taped length and no observed outlet)
+    # 1) Refusal: unknown scale (no taped length)
     no_scale_room = copy.deepcopy(true_room)
     no_scale_room["ceiling"]["source"] = "fitted"
     no_scale_room["walls"][0]["length"]["source"] = "fitted"
-    obs_no_outlet, _ = _make_synthetic_observations(
-        no_scale_room, cams, include_outlet_outline=False, seed=3
-    )
-    # Also remove any thing_corner marks on outlet1
-    for ph in obs_no_outlet["photos"]:
-        ph["marks"] = [
-            m for m in ph["marks"] if not (m["ref"].get("id") == "outlet1")
-        ]
+    obs_no_tape, _ = _make_synthetic_observations(no_scale_room, cams, seed=3)
     with pytest.raises(RefusalError, match="(?i)scale"):
-        solve_room(obs_no_outlet, _scrub_untaped(no_scale_room))
+        solve_room(obs_no_tape, _scrub_untaped(no_scale_room))
 
     # 2) Refusal: photo cannot be placed (too few marks / impossible marks)
     obs_bad_photo, _ = _make_synthetic_observations(true_room, cams, seed=4)

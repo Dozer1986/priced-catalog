@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-from PIL import Image, ImageDraw, ImageOps
+from PIL import Image, ImageDraw, ImageFont, ImageOps
 
 from .geom import (
     camera_rotation_matrix,
@@ -92,39 +92,27 @@ def _mark_error_1500(
 ) -> tuple[float, float, list[np.ndarray]]:
     """Return (error_raw_px, error_1500_px, projected_pts_for_overlay)."""
     ref = mark["ref"]
-    kind = mark["kind"]
-    if kind == "point":
+    if mark["kind"] == "point":
         pt3d = lookup["get_point"](ref)
         uv, zc = project_point(pt3d, cam_pos, r_w2c, focal_px, width, height)
         obs_xy = np.array(mark["px"], dtype=float)
         err = float(np.linalg.norm(uv - obs_xy)) if zc > 1.0 else 999.0
         return err, err * (1500.0 / width), [uv] if zc > 1.0 else []
-    if kind == "line":
-        pa, pb = lookup["get_segment"](ref)
-        seg = project_segment(pa, pb, cam_pos, r_w2c, focal_px, width, height, z_near=1.0)
-        q1 = np.array(mark["pts"][0], dtype=float)
-        q2 = np.array(mark["pts"][1], dtype=float)
-        if seg is None:
-            return 999.0, 999.0 * (1500.0 / width), []
-        ua, ub = seg
-        dv = ub - ua
-        norm = math.hypot(float(dv[0]), float(dv[1]))
-        if norm < 1e-6:
-            err = max(float(np.linalg.norm(q1 - ua)), float(np.linalg.norm(q2 - ua)))
-        else:
-            n = np.array([-dv[1] / norm, dv[0] / norm], dtype=float)
-            err = max(abs(float(np.dot(q1 - ua, n))), abs(float(np.dot(q2 - ua, n))))
-        return err, err * (1500.0 / width), [ua, ub]
-    pts3d = lookup["get_outlet_corners"](ref)
-    errs: list[float] = []
-    projs: list[np.ndarray] = []
-    for pt3d, obs_xy in zip(pts3d, mark["pts"]):
-        uv, zc = project_point(pt3d, cam_pos, r_w2c, focal_px, width, height)
-        errs.append(float(np.linalg.norm(uv - np.array(obs_xy, dtype=float))) if zc > 1.0 else 999.0)
-        if zc > 1.0:
-            projs.append(uv)
-    err = float(np.mean(errs))
-    return err, err * (1500.0 / width), projs
+    pa, pb = lookup["get_segment"](ref)
+    seg = project_segment(pa, pb, cam_pos, r_w2c, focal_px, width, height, z_near=1.0)
+    q1 = np.array(mark["pts"][0], dtype=float)
+    q2 = np.array(mark["pts"][1], dtype=float)
+    if seg is None:
+        return 999.0, 999.0 * (1500.0 / width), []
+    ua, ub = seg
+    dv = ub - ua
+    norm = math.hypot(float(dv[0]), float(dv[1]))
+    if norm < 1e-6:
+        err = max(float(np.linalg.norm(q1 - ua)), float(np.linalg.norm(q2 - ua)))
+    else:
+        n = np.array([-dv[1] / norm, dv[0] / norm], dtype=float)
+        err = max(abs(float(np.dot(q1 - ua, n))), abs(float(np.dot(q2 - ua, n))))
+    return err, err * (1500.0 / width), [ua, ub]
 
 
 def _ref_label(ref: dict[str, Any]) -> str:
@@ -137,9 +125,7 @@ def _ref_label(ref: dict[str, Any]) -> str:
         return f"{ref['id']}.{ref['corner']}"
     if rt == "opening_edge":
         return f"{ref['id']}.{ref['edge']}"
-    if rt == "thing_corner":
-        return f"{ref['id']}.{ref['corner']}"
-    return f"{ref['id']}.outline"
+    return f"{ref['id']}.{ref['corner']}"
 
 
 def render_proof(
@@ -196,6 +182,7 @@ def render_proof(
             img = Image.new("RGB", (width, height), (28, 32, 38))
 
         draw = ImageDraw.Draw(img)
+        draw.font = ImageFont.load_default(size=max(14, round(width / 55.0)))
         lw = max(2, round(width / 500.0))
         rad = max(5, round(width / 220.0))
 
@@ -264,16 +251,10 @@ def render_proof(
                 if not within and projs:
                     draw.line([(x, y), (float(projs[0][0]), float(projs[0][1]))], fill=col, width=lw)
                 draw.text((x + rad + 2, y - rad), lbl, fill=col)
-            elif m["kind"] == "line":
+            else:
                 p1, p2 = m["pts"]
                 draw.line([(p1[0], p1[1]), (p2[0], p2[1])], fill=col, width=lw + 2)
                 draw.text((0.5 * (p1[0] + p2[0]), 0.5 * (p1[1] + p2[1])), lbl, fill=col)
-            else:
-                pts = m["pts"]
-                for k in range(4):
-                    a, b = pts[k], pts[(k + 1) % 4]
-                    draw.line([(a[0], a[1]), (b[0], b[1])], fill=col, width=lw + 1)
-                draw.text((pts[0][0], pts[0][1] - 12), lbl, fill=col)
 
             worst_marks.append(
                 {

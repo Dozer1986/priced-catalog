@@ -1,0 +1,13 @@
+{
+  "area": "Example",
+  "read_on": "2026-12-30",
+  "rates": {
+    "basic": 50,
+    "skilled": 80,
+    "specialty": 110
+  },
+  "drive": 100,
+  "smallest_visit": 150,
+  "material_fee": 0.15,
+  "sales_tax": 0.07
+}

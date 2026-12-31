@@ -12,6 +12,7 @@ from typing import Any, Iterable, Sequence
 from partslib import FINISHES, PARTS
 
 VALID_SOURCES = frozenset({"taped", "fitted", "guessed"})
+VALID_WORK_KINDS = frozenset({"basic", "skilled", "specialty"})
 VALID_OPENING_KINDS = frozenset({"door", "window", "opening", "pass_through"})
 HEX_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
 CLEARANCE_IN = 10.0
@@ -861,6 +862,40 @@ def validate_design(design: Any, room: dict[str, Any]) -> None:
                     errors.append(f"{ffield}: 'from' and 'to' must satisfy 0 <= from < to <= {ceiling}")
                 if "color" in fin and (not isinstance(fin["color"], str) or not HEX_RE.match(fin["color"])):
                     errors.append(f"{ffield}.color: must be a #rrggbb hex color")
+
+        if "hours" in opt and opt["hours"] is not None:
+            if not _is_num(opt["hours"]) or opt["hours"] < 0:
+                errors.append(f"{field}.hours: must be a non-negative number")
+        if "work" in opt and opt["work"] is not None:
+            if opt["work"] not in VALID_WORK_KINDS:
+                errors.append(f"{field}.work: must be one of {sorted(VALID_WORK_KINDS)}, got {opt['work']!r}")
+        if "materials" in opt and opt["materials"] is not None:
+            if not _is_num(opt["materials"]) or opt["materials"] < 0:
+                errors.append(f"{field}.materials: must be a non-negative number")
+        if "drying_days" in opt and opt["drying_days"] is not None:
+            dd = opt["drying_days"]
+            if not isinstance(dd, int) or isinstance(dd, bool) or dd < 0:
+                errors.append(f"{field}.drying_days: must be a non-negative integer")
+        if "private" in opt and opt["private"] is not None:
+            if not isinstance(opt["private"], list):
+                errors.append(f"{field}.private: must be a list")
+            else:
+                for j, pitem in enumerate(opt["private"]):
+                    pfield = f"{field}.private[{j}]"
+                    if not isinstance(pitem, dict):
+                        errors.append(f"{pfield}: must be an object")
+                        continue
+                    if not isinstance(pitem.get("name"), str) or not pitem["name"].strip():
+                        errors.append(f"{pfield}.name: must be a non-empty string")
+                    if "hours" in pitem and pitem["hours"] is not None:
+                        if not _is_num(pitem["hours"]) or pitem["hours"] < 0:
+                            errors.append(f"{pfield}.hours: must be a non-negative number")
+                    if "materials" in pitem and pitem["materials"] is not None:
+                        if not _is_num(pitem["materials"]) or pitem["materials"] < 0:
+                            errors.append(f"{pfield}.materials: must be a non-negative number")
+                    if "work" in pitem and pitem["work"] is not None:
+                        if pitem["work"] not in VALID_WORK_KINDS:
+                            errors.append(f"{pfield}.work: must be one of {sorted(VALID_WORK_KINDS)}, got {pitem['work']!r}")
 
     cyc = _find_needs_cycle(deps)
     if cyc:

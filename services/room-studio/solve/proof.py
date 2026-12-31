@@ -54,6 +54,7 @@ def _room_lookup_from_merged(room: dict[str, Any]) -> tuple[dict[str, Any], np.n
         things[t["id"]] = {
             "wall": t["wall"],
             "at": float(t["at"]),
+            "off": float(t.get("off", 0.0)),
             "z": float(t["z"]),
             "size": [float(s) for s in t["size"]],
         }
@@ -222,11 +223,11 @@ def render_proof(
         # Draw things + names
         for tid, th in things.items():
             wi = wid_idx[th["wall"]]
-            at, tz = th["at"], th["z"]
+            at, off, tz = th["at"], th["off"], th["z"]
             sw, sd, sh = th["size"]
             # 8 corners: idx = u*4 + v*2 + z
             pts8 = [
-                wall_point_3d(wi, at + (sw if u else 0.0), sd if v else 0.0, tz + (sh if z else 0.0), corners, dirs, normals)
+                wall_point_3d(wi, at + (sw if u else 0.0), off + (sd if v else 0.0), tz + (sh if z else 0.0), corners, dirs, normals)
                 for u in (0, 1)
                 for v in (0, 1)
                 for z in (0, 1)

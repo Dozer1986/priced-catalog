@@ -58,6 +58,7 @@ def _make_synthetic_observations(
         t["id"]: {
             "wall": t["wall"],
             "at": float(t["at"]),
+            "off": float(t.get("off", 0.0)),
             "z": float(t["z"]),
             "size": [float(v) for v in t["size"]],
             "part": t.get("part", ""),
@@ -494,3 +495,26 @@ def test_partial_taped_merge_and_cli(tmp_path: Path) -> None:
     assert merged["openings"][0]["source"] == "fitted"
     assert len(merged["photos"]) == 4
     assert (proof_dir / "worst_marks.json").is_file()
+
+
+def test_solve_free_standing_thing_with_off(tmp_path: Path) -> None:
+    true_room = json.loads(EXAMPLE_ROOM_PATH.read_text(encoding="utf-8"))
+    true_room["things"] = [
+        {"id": "island1", "part": "island", "wall": "front", "at": 24, "off": 24, "z": 0, "size": [48, 24, 36], "source": "fitted"},
+    ]
+    cams = _example_cameras(4)
+    obs, _ = _make_synthetic_observations(true_room, cams, noise_px=0.25, outlier_frac=0.0, seed=19)
+    scrubbed = _scrub_untaped(true_room)
+    result = solve_room(obs, scrubbed)
+    merged = merge_room(scrubbed, result)
+
+    solved_island = merged["things"][0]
+    assert solved_island["off"] == 24
+    assert abs(solved_island["at"] - 24.0) < 0.25
+    assert abs(solved_island["z"] - 0.0) < 0.25
+    for idx, want in enumerate((48.0, 24.0, 36.0)):
+        assert abs(solved_island["size"][idx] - want) < 0.25
+
+    proof = render_proof(obs, merged, tmp_path / "proof")
+    island_errs = [m["error_1500_px"] for m in proof["worst_marks"] if m["ref"].get("id") == "island1"]
+    assert island_errs and max(island_errs) < 2.0

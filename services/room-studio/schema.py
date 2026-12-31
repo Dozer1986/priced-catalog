@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import ast
 import itertools
+import keyword
 import math
 import re
 from dataclasses import dataclass
@@ -14,6 +15,8 @@ from partslib import FINISHES, PARTS
 VALID_SOURCES = frozenset({"taped", "fitted", "guessed"})
 VALID_WORK_KINDS = frozenset({"basic", "skilled", "specialty"})
 VALID_OPENING_KINDS = frozenset({"door", "window", "opening", "pass_through"})
+VALID_OPENING_TAPED = frozenset({"at", "width", "height", "z"})
+VALID_THING_TAPED = frozenset({"at", "z", "w", "d", "h", "size"})
 HEX_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
 CLEARANCE_IN = 10.0
 MAX_CLOSURE_GAP_IN = 2.0  # real rooms are a little out of square; more than this is a typing error
@@ -338,6 +341,14 @@ def _check_source(obj: dict[str, Any], field: str, errors: list[str]) -> None:
         errors.append(f"{field}.source: must be one of {sorted(VALID_SOURCES)}, got {obj['source']!r}")
 
 
+def _check_taped(obj: dict[str, Any], valid_keys: frozenset[str], field: str, errors: list[str]) -> None:
+    if "taped" not in obj:
+        return
+    taped = obj["taped"]
+    if not isinstance(taped, list) or not all(isinstance(k, str) and k in valid_keys for k in taped):
+        errors.append(f"{field}.taped: must be a list of {sorted(valid_keys)}")
+
+
 def _rects_overlap_2d(a0: float, a1: float, az0: float, az1: float,
                       b0: float, b1: float, bz0: float, bz1: float) -> bool:
     return (min(a1, b1) - max(a0, b0) > FIT_TOL) and (min(az1, bz1) - max(az0, bz0) > FIT_TOL)
@@ -468,6 +479,11 @@ def _validate_room_surfaces(surfaces: Any, ceiling: float, errors: list[str]) ->
         fin = surf.get("finish")
         if not isinstance(fin, str) or fin not in FINISHES:
             errors.append(f"surfaces.{key}.finish: unknown finish {fin!r}")
+        elif key == "base":
+            if fin != "base":
+                errors.append(f"surfaces.base.finish: must be 'base', got {fin!r}")
+        elif FINISHES[fin].option_params is not None or fin == "base":
+            errors.append(f"surfaces.{key}.finish: {fin!r} is not a room {key} finish")
         if "color" in surf and (not isinstance(surf["color"], str) or not HEX_RE.match(surf["color"])):
             errors.append(f"surfaces.{key}.color: must be a #rrggbb hex color")
         if key == "base":
@@ -519,6 +535,7 @@ def validate_room(room: Any) -> list[WallGeom]:
         if op.get("kind") not in VALID_OPENING_KINDS:
             errors.append(f"{field}.kind: must be one of {sorted(VALID_OPENING_KINDS)}, got {op.get('kind')!r}")
         _check_source(op, field, errors)
+        _check_taped(op, VALID_OPENING_TAPED, field, errors)
         wid = op.get("wall")
         if not isinstance(wid, str) or wid not in walls_by_id:
             errors.append(f"{field}.wall: unknown wall {wid!r}")
@@ -569,6 +586,7 @@ def validate_room(room: Any) -> list[WallGeom]:
             errors.append(f"{field}.id: duplicate thing id {tid!r}")
         seen_thing_ids.add(tid)
         _check_source(th, field, errors)
+        _check_taped(th, VALID_THING_TAPED, field, errors)
         placed = _validate_part_placement(th, field, walls_by_id, ceiling_val, openings_by_wall, errors)
         if placed:
             wid, pname, box, is_solid = placed
@@ -599,6 +617,8 @@ def validate_room(room: Any) -> list[WallGeom]:
         pname = lt.get("part")
         if not isinstance(pname, str) or pname not in PARTS:
             errors.append(f"{field}.part: unknown part {pname!r}")
+        elif not PARTS[pname].ceiling_mounted:
+            errors.append(f"{field}.part: {pname!r} is not a ceiling-mounted light")
         lx, ly = lt.get("x"), lt.get("y")
         if not _is_num(lx) or not _is_num(ly):
             errors.append(f"{field}: x and y must be numbers")
@@ -833,7 +853,7 @@ def validate_design(design: Any, room: dict[str, Any]) -> None:
             errors.append(f"{field}: must be an object")
             continue
         oid = opt.get("id")
-        if not isinstance(oid, str) or not oid.isidentifier():
+        if not isinstance(oid, str) or not oid.isidentifier() or keyword.iskeyword(oid):
             errors.append(f"{field}.id: must be a valid identifier string, got {oid!r}")
         elif oid in seen_opt_ids or oid.startswith("keep_"):
             errors.append(f"{field}.id: duplicate or reserved option id {oid!r}")

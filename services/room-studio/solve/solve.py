@@ -125,6 +125,7 @@ def _parse_room_spec(room: dict[str, Any], obs: dict[str, Any]) -> dict[str, Any
                 "id": tid,
                 "part": t.get("part", ""),
                 "wall": t["wall"],
+                "off": float(t.get("off", 0.0)),
                 "fields": fields,
             }
         )
@@ -685,7 +686,8 @@ def _seed_openings_and_things(
                 rm = camera_rotation_matrix(pose[3], pose[4], pose[5])
                 u_side, v_side, z_side = m["ref"]["corner"].split("_")
                 u = cur["at"] if u_side == "start" else cur["at"] + cur["w"]
-                v = 0.0 if v_side == "wall" else cur["d"]
+                v_off = tv["off"]
+                v = v_off if v_side == "wall" else v_off + cur["d"]
                 z = cur["z"] if z_side == "bottom" else cur["z"] + cur["h"]
                 pt3d = wall_point_3d(wi, u, v, z, corners, dirs, normals)
                 uv, _ = project_point(pt3d, pose[:3], rm, cam_focals[pi], w_px, h_px)
@@ -762,6 +764,7 @@ def solve_room(
         fmap = th["fields"]
         things_vals[th["id"]] = {
             "wall": th["wall"],
+            "off": th["off"],
             "at": fmap["at"][1] if fmap["at"][0] else 0.25 * lw,
             "z": fmap["z"][1] if fmap["z"][0] else 0.0,
             "size": [
@@ -895,7 +898,7 @@ def solve_room(
         for (oid, fk), idx in opening_param_idx.items():
             ops[oid][fk] = float(x[idx])
         ths = {
-            k: {"wall": v["wall"], "at": v["at"], "z": v["z"], "size": list(v["size"])}
+            k: {"wall": v["wall"], "off": v["off"], "at": v["at"], "z": v["z"], "size": list(v["size"])}
             for k, v in things_vals.items()
         }
         for (tid, fk), idx in thing_param_idx.items():

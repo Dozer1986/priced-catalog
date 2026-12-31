@@ -233,8 +233,58 @@ def _thing_z_taped(th: dict[str, Any]) -> bool:
     return ("h" in taped or "size" in taped) and ("z" in taped or float(th.get("z", 0)) == 0.0)
 
 
+def _adjacent_untaped(
+    wi: int,
+    walls_list: list[dict[str, Any]],
+    untaped_walls: set[str],
+    openings_by_wall: dict[str, list[dict[str, Any]]],
+    things_by_wall: dict[str, list[dict[str, Any]]],
+    pu0: float,
+    pu1: float,
+    poff: float,
+    pd: float,
+) -> bool:
+    n = len(walls_list)
+    if n < 2:
+        return False
+    w_len = float((walls_list[wi].get("length") or {}).get("value") or 0)
+    reach = poff + pd + CLEARANCE_IN
+    adj = (
+        (walls_list[(wi - 1) % n], pu0 < CLEARANCE_IN, pu0, True),
+        (walls_list[(wi + 1) % n], pu1 > w_len - CLEARANCE_IN, w_len - pu1, False),
+    )
+    for aw, near_corner, dist_to_aw, at_end in adj:
+        if not near_corner and poff <= 0:
+            continue
+        aw_id = aw["id"]
+        if aw_id in untaped_walls:
+            return True
+        aw_len = float((aw.get("length") or {}).get("value") or 0)
+        lo, hi = (aw_len - reach, aw_len) if at_end else (0.0, reach)
+        if near_corner:
+            for op in openings_by_wall.get(aw_id, ()):
+                if not _opening_taped(op):
+                    ou0 = float(op["at"])
+                    ou1 = ou0 + float(op["width"])
+                    if op.get("source") == "guessed" or _intervals_overlap(lo, hi, ou0, ou1):
+                        return True
+        for th in things_by_wall.get(aw_id, ()):
+            if not _thing_taped(th):
+                tsize = th.get("size") or PARTS[th["part"]].default_size
+                tu0 = float(th["at"])
+                tu1 = tu0 + float(tsize[0])
+                th_reach = float(th.get("off", 0.0)) + float(tsize[1]) + CLEARANCE_IN
+                if th.get("source") == "guessed" or (
+                    (near_corner or dist_to_aw < th_reach) and _intervals_overlap(lo, hi, tu0, tu1)
+                ):
+                    return True
+    return False
+
+
 def _option_needs_untaped(
     opt: dict[str, Any],
+    walls_list: list[dict[str, Any]],
+    wall_index: dict[str, int],
     untaped_walls: set[str],
     ceiling_val: float,
     ceiling_taped: bool,
@@ -268,8 +318,9 @@ def _option_needs_untaped(
             continue
         wid = p["wall"]
         spec = PARTS[p["part"]]
-        pw, _, ph = (float(x) for x in p.get("size", spec.default_size))
+        pw, pd, ph = (float(x) for x in p.get("size", spec.default_size))
         pu0, pu1 = float(p["at"]), float(p["at"]) + pw
+        poff = float(p.get("off", 0.0))
         pz1 = float(p["z"]) + ph
         if not ceiling_taped and (spec.ceiling_mounted or pz1 >= ceiling_val - CLEARANCE_IN):
             return True
@@ -286,6 +337,11 @@ def _option_needs_untaped(
                 tu1 = tu0 + tw
                 if th.get("source") == "guessed" or _intervals_overlap(pu0 - CLEARANCE_IN, pu1 + CLEARANCE_IN, tu0, tu1):
                     return True
+        wi = wall_index.get(wid)
+        if wi is not None and _adjacent_untaped(
+            wi, walls_list, untaped_walls, openings_by_wall, things_by_wall, pu0, pu1, poff, pd
+        ):
+            return True
 
     return False
 
@@ -295,9 +351,11 @@ def untaped_options(room: dict[str, Any], design: dict[str, Any]) -> set[str]:
     ceiling_obj = room.get("ceiling") or {}
     ceiling_val = float(ceiling_obj.get("value") or 0)
     ceiling_taped = ceiling_obj.get("source") == "taped"
+    walls_list = room.get("walls", [])
+    wall_index = {w["id"]: i for i, w in enumerate(walls_list)}
     untaped_walls = {
         w["id"]
-        for w in room.get("walls", [])
+        for w in walls_list
         if (w.get("length") or {}).get("source") != "taped"
     }
     openings_by_wall: dict[str, list[dict[str, Any]]] = {}
@@ -310,7 +368,9 @@ def untaped_options(room: dict[str, Any], design: dict[str, Any]) -> set[str]:
     return {
         opt["id"]
         for opt in design.get("options", [])
-        if _option_needs_untaped(opt, untaped_walls, ceiling_val, ceiling_taped, openings_by_wall, things_by_wall)
+        if _option_needs_untaped(
+            opt, walls_list, wall_index, untaped_walls, ceiling_val, ceiling_taped, openings_by_wall, things_by_wall
+        )
     }
 
 

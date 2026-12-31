@@ -259,11 +259,11 @@ def room_feature_lookup(
         if rt == "thing_corner":
             th = things[ref["id"]]
             wi = wall_id_to_idx[th["wall"]]
-            at, z0 = th["at"], th["z"]
+            at, off, z0 = th["at"], float(th.get("off", 0.0)), th["z"]
             sw, sd, sh = th["size"]
             u_side, v_side, z_side = ref["corner"].split("_")
             u = at if u_side == "start" else at + sw
-            v = 0.0 if v_side == "wall" else sd
+            v = off if v_side == "wall" else off + sd
             z = z0 if z_side == "bottom" else z0 + sh
             return wall_point_3d(wi, u, v, z, corners, dirs, normals)
 

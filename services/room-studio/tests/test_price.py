@@ -243,10 +243,14 @@ def test_is_final_price_checks_walls_ceiling_openings_and_things():
     assert not is_final_price(room, design, ["shiplap"])
     assert not is_final_price(room, design, ["cabinet"])
 
-    # Tape sink and washer (near upper at 2..26), keep distant dryer (at 60..89) fitted -> upper IS final!
+    # Tape sink and washer (near upper at 2..26), keep distant dryer (at 60..89) fitted.
+    # Because upper sits at at=2 (< 10" from left wall corner), left wall and outlet1 must also be taped.
     r_taped = copy.deepcopy(room)
     r_taped["things"][0]["source"] = "taped"  # sink
     r_taped["things"][1]["source"] = "taped"  # washer
+    assert not is_final_price(r_taped, design, ["upper"])
+    r_taped["walls"][3]["length"]["source"] = "taped"  # left wall
+    r_taped["things"][3]["source"] = "taped"  # outlet1
     assert is_final_price(r_taped, design, ["upper"])
     # tile and shiplap span full back wall behind fitted dryer -> still NOT final
     assert not is_final_price(r_taped, design, ["tile"])
@@ -282,3 +286,22 @@ def test_is_final_price_checks_walls_ceiling_openings_and_things():
     # Taping entire window makes all three final
     r_win["openings"][1]["source"] = "taped"
     assert untaped_options(r_win, d_win) == set()
+
+    # Free-standing part (off > 0) depends on perpendicular walls, and corner-adjacent part depends on corner things/openings
+    r_adj = copy.deepcopy(r_taped)
+    r_adj["walls"][1]["length"]["source"] = "fitted"  # right wall untaped
+    r_adj["openings"][1]["source"] = "fitted"  # window on right
+    d_adj = copy.deepcopy(design)
+    d_adj["options"] = [
+        {"id": "freestanding", "name": "Island", "parts": [{"part": "island", "wall": "back", "at": 30, "off": 40, "z": 0, "size": [30, 20, 36]}]},
+        {"id": "near_right", "name": "Corner shelf", "parts": [{"part": "shelf", "wall": "back", "at": 70, "z": 60, "size": [24, 10, 1.5]}]},
+    ]
+    d_adj["looks"] = []
+    # right wall is untaped -> both freestanding (off=40) and near_right (at=70..94, <10" from right) are untaped
+    assert untaped_options(r_adj, d_adj) == {"freestanding", "near_right"}
+    r_adj["walls"][1]["length"]["source"] = "taped"
+    # right wall taped, window on right at=30..60 is far (> 20") from back/right corner -> both final
+    assert untaped_options(r_adj, d_adj) == set()
+    # Add an untaped thing on right wall near the back/right corner (at=2..16) -> near_right becomes untaped
+    r_adj["things"].append({"id": "corner_cab", "part": "base_cabinet", "wall": "right", "at": 2, "z": 0, "size": [14, 16, 34.5], "source": "fitted"})
+    assert "near_right" in untaped_options(r_adj, d_adj)

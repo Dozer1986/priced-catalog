@@ -288,3 +288,35 @@ def test_incomplete_design_and_room_validation():
     }
     with pytest.raises(ValidationError):
         validate_design(d_panel, room)
+
+
+def test_surfaces_lights_taped_and_keyword_option_id_validation():
+    room, design = _load_example()
+
+    for key, bad_fin in (("walls", "tile"), ("walls", "base"), ("floor", "wall_paint"), ("ceiling", "shiplap"), ("base", "paint")):
+        r_bad = copy.deepcopy(room)
+        r_bad["surfaces"][key]["finish"] = bad_fin
+        with pytest.raises(ValidationError):
+            validate_room(r_bad)
+
+    r_light = copy.deepcopy(room)
+    r_light["lights"][0]["part"] = "laundry_sink"
+    with pytest.raises(ValidationError, match="ceiling-mounted"):
+        validate_room(r_light)
+
+    for mutate in (
+        lambda r: r["openings"][0].update({"taped": "width"}),
+        lambda r: r["openings"][0].update({"taped": ["bogus"]}),
+        lambda r: r["things"][0].update({"taped": None}),
+        lambda r: r["things"][0].update({"taped": ["off"]}),
+    ):
+        r_bad = copy.deepcopy(room)
+        mutate(r_bad)
+        with pytest.raises(ValidationError, match="taped"):
+            validate_room(r_bad)
+
+    for kw in ("and", "or", "not", "class"):
+        d_bad = copy.deepcopy(design)
+        d_bad["options"].append({"id": kw, "name": "Bad id"})
+        with pytest.raises(ValidationError):
+            validate_design(d_bad, room)

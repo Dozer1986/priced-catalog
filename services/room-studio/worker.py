@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import argparse
 import datetime
-import functools
 import http.server
 import io
 import json
@@ -12,9 +11,9 @@ import os
 import re
 import secrets
 import shutil
+import signal
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 import urllib.error
@@ -25,6 +24,7 @@ from typing import Any
 
 from PIL import Image, UnidentifiedImageError
 
+from claude_steps import _write_bytes_atomic, _write_json_atomic
 from price import validate_prices
 from schema import ValidationError as SchemaValidationError, validate_design
 
@@ -85,8 +85,15 @@ class ConflictError(RuntimeError):
     """HTTP 409 plain-sentence error."""
 
 
+class LengthRequiredError(RuntimeError):
+    """HTTP 411 plain-sentence error."""
+
+
 class PayloadTooLargeError(RuntimeError):
     """HTTP 413 plain-sentence error."""
+
+
+STATUS_LOCK = threading.RLock()
 
 
 def jobs_root() -> Path:
@@ -101,43 +108,12 @@ def _utc_now() -> str:
     return datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z")
 
 
-def _write_json_atomic(path: Path, data: Any) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent))
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(data, f, indent=2)
-            f.write("\n")
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(tmp_name, path)
-    except BaseException:
-        try:
-            os.unlink(tmp_name)
-        except OSError:
-            pass
-        raise
-
-
-def _write_bytes_atomic(path: Path, data: bytes) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent))
-    try:
-        with os.fdopen(fd, "wb") as f:
-            f.write(data)
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(tmp_name, path)
-    except BaseException:
-        try:
-            os.unlink(tmp_name)
-        except OSError:
-            pass
-        raise
-
-
 def _read_json(path: Path) -> Any:
     return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _reject_json_constant(val: str) -> Any:
+    raise ValueError(f"Invalid JSON constant {val!r}")
 
 
 def _plain_sentence(raw: str, fallback: str) -> str:
@@ -237,9 +213,7 @@ def _validate_job_payload(data: Any) -> dict[str, Any]:
     if not isinstance(pays_travel, bool):
         raise BadRequestError("pays_travel must be true or false.")
 
-    raw_taped = data.get("taped_lengths")
-    if raw_taped is None:
-        raw_taped = data.get("taped", [])
+    raw_taped = data.get("taped_lengths", [])
     if not isinstance(raw_taped, list):
         raise BadRequestError("taped_lengths must be a list of {what, inches} items.")
     taped_lengths: list[dict[str, Any]] = []
@@ -294,8 +268,39 @@ def create_job(data: Any) -> tuple[str, dict[str, Any], dict[str, Any]]:
     (job_dir / "logs").mkdir(parents=True, exist_ok=True)
     copy_engine(job_dir)
     _write_json_atomic(job_dir / "job.json", job)
-    status = save_status(job_dir, _default_status())
+    with STATUS_LOCK:
+        status = save_status(job_dir, _default_status())
     return job_id, job, status
+
+
+def _require_idle(job_dir: Path) -> dict[str, Any]:
+    with STATUS_LOCK:
+        status = load_status(job_dir)
+        if status.get("state") == "running":
+            raise ConflictError("Job is currently running.")
+        return status
+
+
+def update_job(job_dir: Path, data: Any) -> tuple[dict[str, Any], dict[str, Any]]:
+    new_job = _validate_job_payload(data)
+    with STATUS_LOCK:
+        status = _require_idle(job_dir)
+        old_job = _read_json(job_dir / "job.json")
+        if isinstance(old_job, dict) and old_job.get("created"):
+            new_job["created"] = old_job["created"]
+        _write_json_atomic(job_dir / "job.json", new_job)
+        return new_job, status
+
+
+def delete_job_photo(job_dir: Path, filename: str) -> dict[str, Any]:
+    with STATUS_LOCK:
+        _require_idle(job_dir)
+        listed = {p.name: p for p in _list_photos(job_dir)}
+        if filename not in listed:
+            raise NotFoundError("Photo not found.")
+        listed[filename].unlink()
+        remaining = [p.name for p in _list_photos(job_dir)]
+        return {"deleted": filename, "photos": remaining, "count": len(remaining)}
 
 
 def _list_photos(job_dir: Path) -> list[Path]:
@@ -361,58 +366,92 @@ def _run_subproc(
         lf.write(f"=== {_utc_now()} {step}: {' '.join(cmd)} (cwd={cwd}) ===\n")
 
     try:
-        proc = subprocess.run(
+        proc = subprocess.Popen(
             cmd,
             cwd=str(cwd),
             env=run_env,
-            capture_output=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
             text=True,
-            timeout=timeout_sec,
-            check=False,
+            start_new_session=True,
         )
     except FileNotFoundError as exc:
         msg = f"Required command not found: {cmd[0]}."
         with log_path.open("a", encoding="utf-8") as lf:
             lf.write(f"[error] {msg}\n")
         raise StepFailure(msg) from exc
+
+    try:
+        stdout, stderr = proc.communicate(timeout=timeout_sec)
     except subprocess.TimeoutExpired as exc:
+        pgid = proc.pid
+        try:
+            os.killpg(pgid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+        deadline = time.monotonic() + 0.5
+        while proc.poll() is None and time.monotonic() < deadline:
+            time.sleep(0.02)
+        try:
+            os.killpg(pgid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        out, err = proc.communicate()
         with log_path.open("a", encoding="utf-8") as lf:
-            if exc.stdout:
-                lf.write(exc.stdout if isinstance(exc.stdout, str) else exc.stdout.decode("utf-8", "replace"))
-            if exc.stderr:
-                lf.write(exc.stderr if isinstance(exc.stderr, str) else exc.stderr.decode("utf-8", "replace"))
+            if out:
+                lf.write(out)
+            if err:
+                lf.write(err)
             lf.write(f"\n[timeout] exceeded {timeout_sec}s\n")
         raise StepFailure(f"The {step} step timed out.") from exc
 
     with log_path.open("a", encoding="utf-8") as lf:
-        if proc.stdout:
-            lf.write(proc.stdout)
-            if not proc.stdout.endswith("\n"):
+        if stdout:
+            lf.write(stdout)
+            if not stdout.endswith("\n"):
                 lf.write("\n")
-        if proc.stderr:
+        if stderr:
             lf.write("[stderr]\n")
-            lf.write(proc.stderr)
-            if not proc.stderr.endswith("\n"):
+            lf.write(stderr)
+            if not stderr.endswith("\n"):
                 lf.write("\n")
         lf.write(f"[exit] {proc.returncode}\n")
 
     if proc.returncode != 0 and not allow_nonzero:
-        combined = "\n".join(x for x in (proc.stderr, proc.stdout) if x)
+        combined = "\n".join(x for x in (stderr, stdout) if x)
         if step == "solve" and "RefusalError:" in combined:
             raise SolveRefusal(_plain_sentence(combined, "Could not solve room measurements."))
         raise StepFailure(_plain_sentence(combined, f"The {step} step failed."))
-    return proc.returncode, proc.stdout, proc.stderr
+    return proc.returncode, stdout, stderr
+
+
+def _run_claude_step(job_dir: Path, step: str, ok_msg: str) -> str:
+    env = os.environ.copy()
+    env["CLAUDE_TIMEOUT_SEC"] = str(max(1.0, STEP_TIMEOUTS[step] - 30))
+    _run_subproc(
+        [sys.executable, str(ENGINE_DIR / "claude_steps.py"), step, str(job_dir)],
+        cwd=ENGINE_DIR,
+        log_path=job_dir / "logs" / f"{step}.log",
+        step=step,
+        env=env,
+        timeout_sec=STEP_TIMEOUTS[step],
+    )
+    return ok_msg
+
+
+def _run_uv(args: list[str], *, cwd: Path, log_path: Path, step: str, allow_nonzero: bool = False) -> tuple[int, str, str]:
+    return _run_subproc(
+        [_uv_bin(), "run", *args],
+        cwd=cwd,
+        log_path=log_path,
+        step=step,
+        timeout_sec=STEP_TIMEOUTS[step],
+        allow_nonzero=allow_nonzero,
+    )
 
 
 def _step_observe(job_dir: Path) -> str:
-    _run_subproc(
-        [sys.executable, str(ENGINE_DIR / "claude_steps.py"), "observe", str(job_dir)],
-        cwd=ENGINE_DIR,
-        log_path=job_dir / "logs" / "observe.log",
-        step="observe",
-        timeout_sec=STEP_TIMEOUTS["observe"],
-    )
-    return "Observed room features from photos."
+    return _run_claude_step(job_dir, "observe", "Observed room features from photos.")
 
 
 def _step_solve(job_dir: Path) -> str:
@@ -430,16 +469,8 @@ def _step_solve(job_dir: Path) -> str:
 
     _run_subproc(
         [
-            sys.executable,
-            "-m",
-            "solve.solve",
-            str(obs_path),
-            "--room",
-            str(room_in),
-            "--out-room",
-            str(room_path),
-            "--proof-dir",
-            str(job_dir / "proof"),
+            sys.executable, "-m", "solve.solve", str(obs_path),
+            "--room", str(room_in), "--out-room", str(room_path), "--proof-dir", str(job_dir / "proof"),
         ],
         cwd=ENGINE_DIR,
         log_path=job_dir / "logs" / "solve.log",
@@ -450,14 +481,7 @@ def _step_solve(job_dir: Path) -> str:
 
 
 def _step_design(job_dir: Path) -> str:
-    _run_subproc(
-        [sys.executable, str(ENGINE_DIR / "claude_steps.py"), "design", str(job_dir)],
-        cwd=ENGINE_DIR,
-        log_path=job_dir / "logs" / "design.log",
-        step="design",
-        timeout_sec=STEP_TIMEOUTS["design"],
-    )
-    return "Generated design options and camera views."
+    return _run_claude_step(job_dir, "design", "Generated design options and camera views.")
 
 
 def _step_prices(job_dir: Path) -> str:
@@ -499,51 +523,25 @@ def _step_render(job_dir: Path) -> str:
 
 
 def _step_layers(job_dir: Path) -> str:
-    uv = _uv_bin()
-    _run_subproc(
-        [uv, "run", "layers.py"],
-        cwd=job_dir,
-        log_path=job_dir / "logs" / "layers.log",
-        step="layers",
-        timeout_sec=STEP_TIMEOUTS["layers"],
-    )
-    _run_subproc(
-        [uv, "run", "check_layers.py"],
-        cwd=job_dir,
-        log_path=job_dir / "logs" / "layers.log",
-        step="layers",
-        timeout_sec=STEP_TIMEOUTS["layers"],
-    )
+    log_path = job_dir / "logs" / "layers.log"
+    _run_uv(["layers.py"], cwd=job_dir, log_path=log_path, step="layers")
+    _run_uv(["check_layers.py"], cwd=job_dir, log_path=log_path, step="layers")
     return "Cut and verified WebP layers."
 
 
 def _step_page(job_dir: Path) -> str:
-    uv = _uv_bin()
-    _run_subproc(
-        [uv, "run", "--with", "numpy,pillow,opencv-python-headless", "python", "build_page.py", str(job_dir)],
-        cwd=ENGINE_DIR,
-        log_path=job_dir / "logs" / "page.log",
-        step="page",
-        timeout_sec=STEP_TIMEOUTS["page"],
-    )
-    _run_subproc(
-        [uv, "run", "--with", "playwright,numpy,pillow,opencv-python-headless", "python", "build_pdf.py", str(job_dir)],
-        cwd=ENGINE_DIR,
-        log_path=job_dir / "logs" / "page.log",
-        step="page",
-        timeout_sec=STEP_TIMEOUTS["page"],
-    )
+    log_path = job_dir / "logs" / "page.log"
+    _run_uv(["--with", "numpy,pillow,opencv-python-headless", "python", "build_page.py", str(job_dir)], cwd=ENGINE_DIR, log_path=log_path, step="page")
+    _run_uv(["--with", "playwright,numpy,pillow,opencv-python-headless", "python", "build_pdf.py", str(job_dir)], cwd=ENGINE_DIR, log_path=log_path, step="page")
     return "Built client page and PDF proposal."
 
 
 def _step_check(job_dir: Path) -> str:
-    uv = _uv_bin()
-    rc, stdout, stderr = _run_subproc(
-        [uv, "run", "--with", "playwright,numpy,pillow,opencv-python-headless", "python", "check_page.py", str(job_dir)],
+    rc, stdout, stderr = _run_uv(
+        ["--with", "playwright,numpy,pillow,opencv-python-headless", "python", "check_page.py", str(job_dir)],
         cwd=ENGINE_DIR,
         log_path=job_dir / "logs" / "check.log",
         step="check",
-        timeout_sec=STEP_TIMEOUTS["check"],
         allow_nonzero=True,
     )
     check_path = job_dir / "check.json"
@@ -600,31 +598,24 @@ def execute_single_step(job_dir: Path, step: str, *, standalone: bool = False) -
     """Run one pipeline step for ``job_dir``, updating ``status.json``."""
     if step not in STEP_HANDLERS:
         raise BadRequestError(f"Unknown step {step!r}.")
-    status = load_status(job_dir)
-    confirmed = bool(status.get("confirmed"))
-    started = _utc_now()
-    status["step"] = step
-    status["state"] = "running"
-    status["message"] = f"Running {step}."
-    save_status(job_dir, status)
+    with STATUS_LOCK:
+        status = load_status(job_dir)
+        if not standalone and (status.get("state") != "queued" or status.get("step") != step):
+            return status
+        if standalone and status.get("state") == "running":
+            raise ConflictError("Job is currently running.")
+        confirmed = bool(status.get("confirmed"))
+        started = _utc_now()
+        status["step"] = step
+        status["state"] = "running"
+        status["message"] = f"Running {step}."
+        save_status(job_dir, status)
 
     try:
         msg = STEP_HANDLERS[step](job_dir)
-    except SolveRefusal as exc:
+    except Exception as exc:
         ended = _utc_now()
-        status.setdefault("history", []).append(
-            {"step": step, "started": started, "ended": ended, "ok": False, "message": str(exc)}
-        )
-        if confirmed and not standalone:
-            status["step"] = "confirm"
-            status["state"] = "waiting"
-        else:
-            status["step"] = step
-            status["state"] = "failed"
-        status["message"] = str(exc)
-        return save_status(job_dir, status)
-    except (StepFailure, Exception) as exc:
-        ended = _utc_now()
+        wait_confirm = isinstance(exc, SolveRefusal) and confirmed and not standalone
         plain = str(exc) if isinstance(exc, StepFailure) else _plain_sentence(str(exc), f"The {step} step failed.")
         if not isinstance(exc, StepFailure):
             log_path = job_dir / "logs" / f"{step}.log"
@@ -632,35 +623,37 @@ def execute_single_step(job_dir: Path, step: str, *, standalone: bool = False) -
             import traceback
             with log_path.open("a", encoding="utf-8") as lf:
                 lf.write(traceback.format_exc())
-        status.setdefault("history", []).append(
-            {"step": step, "started": started, "ended": ended, "ok": False, "message": plain}
-        )
-        status["step"] = step
-        status["state"] = "failed"
-        status["message"] = plain
-        return save_status(job_dir, status)
+        with STATUS_LOCK:
+            status = load_status(job_dir)
+            status.setdefault("history", []).append({"step": step, "started": started, "ended": ended, "ok": False, "message": plain})
+            status["step"] = "confirm" if wait_confirm else step
+            status["state"] = "waiting" if wait_confirm else "failed"
+            status["message"] = plain
+            return save_status(job_dir, status)
 
     ended = _utc_now()
-    if step == "observe":
-        confirmed = False
-        status["confirmed"] = False
-    status.setdefault("history", []).append(
-        {"step": step, "started": started, "ended": ended, "ok": True, "message": msg}
-    )
-    nxt_step, nxt_state, nxt_msg = _next_after(step, confirmed=confirmed)
-    status["step"] = nxt_step
-    if standalone and nxt_state == "queued":
-        status["state"] = "waiting"
-        status["message"] = f"Finished {step}; next step is {nxt_step}."
-    else:
-        status["state"] = nxt_state
-        status["message"] = nxt_msg if nxt_state in ("waiting", "ready") else msg
-    return save_status(job_dir, status)
+    nxt_step, nxt_state, nxt_msg = _next_after(step, confirmed=False if step == "observe" else confirmed)
+    with STATUS_LOCK:
+        status = load_status(job_dir)
+        if step == "observe":
+            status["confirmed"] = False
+        status.setdefault("history", []).append(
+            {"step": step, "started": started, "ended": ended, "ok": True, "message": msg}
+        )
+        status["step"] = nxt_step
+        if standalone and nxt_state == "queued":
+            status["state"] = "waiting"
+            status["message"] = f"Finished {step}; next step is {nxt_step}."
+        else:
+            status["state"] = nxt_state
+            status["message"] = nxt_msg if nxt_state in ("waiting", "ready") else msg
+        return save_status(job_dir, status)
 
 
 def run_job_pipeline(job_dir: Path, *, stop_flag: threading.Event | None = None) -> dict[str, Any]:
     """Run ``job_dir`` from its current step until waiting, failed, or ready."""
-    status = load_status(job_dir)
+    with STATUS_LOCK:
+        status = load_status(job_dir)
     if status.get("state") == "ready":
         return status
     if status.get("step") == "intake":
@@ -670,10 +663,12 @@ def run_job_pipeline(job_dir: Path, *, stop_flag: threading.Event | None = None)
 
     while True:
         if stop_flag is not None and stop_flag.is_set():
-            return load_status(job_dir)
-        status = load_status(job_dir)
+            with STATUS_LOCK:
+                return load_status(job_dir)
+        with STATUS_LOCK:
+            status = load_status(job_dir)
         cur_step = status.get("step")
-        if cur_step not in STEP_HANDLERS:
+        if status.get("state") != "queued" or cur_step not in STEP_HANDLERS:
             return status
         status = execute_single_step(job_dir, cur_step, standalone=False)
         if status.get("state") in ("waiting", "failed", "ready"):
@@ -698,6 +693,12 @@ def apply_confirm(job_dir: Path, payload: Any) -> tuple[dict[str, Any], bool]:
         payload = {}
     if not isinstance(payload, dict):
         raise BadRequestError("Confirm payload must be a JSON object.")
+    extra = set(payload.keys()) - {"numbers"}
+    if extra:
+        raise BadRequestError(f"Unknown confirm key(s): {', '.join(sorted(extra))}.")
+    numbers = payload.get("numbers", {})
+    if not isinstance(numbers, dict):
+        raise BadRequestError("numbers must be an object.")
 
     room = _read_json(room_path)
     walls_by_id = {w["id"]: w for w in room.get("walls", [])}
@@ -705,151 +706,70 @@ def apply_confirm(job_dir: Path, payload: Any) -> tuple[dict[str, Any], bool]:
     things_by_id = {t["id"]: t for t in room.get("things", [])}
     changed = False
 
-    def set_ceiling(raw: Any) -> None:
-        nonlocal changed
-        val_raw = raw["value"] if isinstance(raw, dict) else raw
-        val = _check_positive_num(val_raw, "ceiling")
-        old_val = float(room["ceiling"]["value"])
-        if abs(val - old_val) > 1e-6:
-            changed = True
-        room["ceiling"] = {"value": val, "source": "taped"}
-
-    def set_wall(wid: str, raw: Any) -> None:
-        nonlocal changed
-        if wid not in walls_by_id:
-            raise BadRequestError(f"Unknown wall {wid!r}.")
-        val_raw = raw["value"] if isinstance(raw, dict) else raw
-        val = _check_positive_num(val_raw, f"wall.{wid}")
-        w = walls_by_id[wid]
-        old_val = float(w["length"]["value"])
-        if abs(val - old_val) > 1e-6:
-            changed = True
-        w["length"] = {"value": val, "source": "taped"}
-
-    def set_opening_field(oid: str, fk: str, raw: Any) -> None:
-        nonlocal changed
-        if oid not in openings_by_id:
-            raise BadRequestError(f"Unknown opening {oid!r}.")
-        if fk not in ("at", "width", "height", "z"):
-            raise BadRequestError(f"Unknown opening field {fk!r}.")
-        val = _check_positive_num(raw, f"opening.{oid}.{fk}", allow_zero=(fk in ("at", "z")))
-        op = openings_by_id[oid]
-        old_val = float(op[fk])
-        if abs(val - old_val) > 1e-6:
-            changed = True
-        op[fk] = val
-        taped = set(op.get("taped", []))
-        taped.add(fk)
-        op["taped"] = sorted(taped)
-        if isinstance(op.get("pm"), dict):
-            op["pm"].pop(fk, None)
-            if not op["pm"]:
+    for key, raw in numbers.items():
+        if key == "ceiling":
+            val = _check_positive_num(raw, "ceiling")
+            changed = changed or abs(val - float(room["ceiling"]["value"])) > 1e-6
+            room["ceiling"] = {"value": val, "source": "taped"}
+            continue
+        parts = key.split(".")
+        kind = parts[0]
+        if kind == "wall" and len(parts) == 2:
+            if parts[1] not in walls_by_id:
+                raise BadRequestError(f"Unknown wall {parts[1]!r}.")
+            val = _check_positive_num(raw, key)
+            w = walls_by_id[parts[1]]
+            changed = changed or abs(val - float(w["length"]["value"])) > 1e-6
+            w["length"] = {"value": val, "source": "taped"}
+        elif kind == "opening" and len(parts) == 3:
+            oid, fk = parts[1], parts[2]
+            if oid not in openings_by_id:
+                raise BadRequestError(f"Unknown opening {oid!r}.")
+            if fk not in ("at", "width", "height", "z"):
+                raise BadRequestError(f"Unknown opening field {fk!r}.")
+            val = _check_positive_num(raw, key, allow_zero=(fk in ("at", "z")))
+            op = openings_by_id[oid]
+            changed = changed or abs(val - float(op[fk])) > 1e-6
+            op[fk] = val
+            taped = set(op.get("taped", [])) | {fk}
+            op["taped"] = sorted(taped)
+            if isinstance(op.get("pm"), dict):
+                op["pm"].pop(fk, None)
+            if taped >= {"at", "width", "height", "z"}:
+                op["source"] = "taped"
                 op.pop("pm", None)
-        if taped >= {"at", "width", "height", "z"}:
-            op["source"] = "taped"
-            op.pop("pm", None)
-
-    def set_thing_field(tid: str, fk: str, raw: Any) -> None:
-        nonlocal changed
-        if tid not in things_by_id:
-            raise BadRequestError(f"Unknown thing {tid!r}.")
-        th = things_by_id[tid]
-        taped = set(th.get("taped", []))
-        if fk in ("at", "z"):
-            val = _check_positive_num(raw, f"thing.{tid}.{fk}", allow_zero=True)
-            if abs(val - float(th[fk])) > 1e-6:
-                changed = True
-            th[fk] = val
-            taped.add(fk)
-            if isinstance(th.get("pm"), dict):
-                th["pm"].pop(fk, None)
-        elif fk in ("w", "d", "h"):
-            idx = ("w", "d", "h").index(fk)
-            val = _check_positive_num(raw, f"thing.{tid}.{fk}")
-            if abs(val - float(th["size"][idx])) > 1e-6:
-                changed = True
-            th["size"][idx] = val
-            taped.add(fk)
-            if isinstance(th.get("pm"), dict) and isinstance(th["pm"].get("size"), list):
-                th["pm"]["size"][idx] = 0.0
-                if all(v == 0.0 for v in th["pm"]["size"]):
-                    th["pm"].pop("size", None)
-        elif fk == "size":
-            if not isinstance(raw, (list, tuple)) or len(raw) != 3:
-                raise BadRequestError(f"thing.{tid}.size must be [W, D, H].")
-            for idx, sk in enumerate(("w", "d", "h")):
-                set_thing_field(tid, sk, raw[idx])
-            return
-        else:
-            raise BadRequestError(f"Unknown thing field {fk!r}.")
-
-        th["taped"] = sorted(taped)
-        if isinstance(th.get("pm"), dict) and not th["pm"]:
-            th.pop("pm", None)
-        if taped >= {"at", "z", "w", "d", "h"} or ("size" in taped and taped >= {"at", "z"}):
-            th["source"] = "taped"
-            th.pop("pm", None)
-
-    if "ceiling" in payload and payload["ceiling"] is not None:
-        set_ceiling(payload["ceiling"])
-
-    walls_in = payload.get("walls")
-    if isinstance(walls_in, dict):
-        for wid, raw in walls_in.items():
-            set_wall(wid, raw)
-    elif isinstance(walls_in, list):
-        for item in walls_in:
-            if not isinstance(item, dict) or not isinstance(item.get("id"), str):
-                raise BadRequestError("Each wall entry must have id and length.")
-            set_wall(item["id"], item.get("length"))
-    elif walls_in is not None:
-        raise BadRequestError("walls must be an object or list.")
-
-    ops_in = payload.get("openings")
-    if isinstance(ops_in, dict):
-        for oid, fields in ops_in.items():
-            if not isinstance(fields, dict):
-                raise BadRequestError(f"openings.{oid} must be an object.")
-            for fk, raw in fields.items():
-                set_opening_field(oid, fk, raw)
-    elif ops_in is not None:
-        raise BadRequestError("openings must be an object.")
-
-    things_in = payload.get("things")
-    if isinstance(things_in, dict):
-        for tid, fields in things_in.items():
-            if not isinstance(fields, dict):
-                raise BadRequestError(f"things.{tid} must be an object.")
-            for fk, raw in fields.items():
-                set_thing_field(tid, fk, raw)
-    elif things_in is not None:
-        raise BadRequestError("things must be an object.")
-
-    flat_in = payload.get("numbers") or payload.get("corrections")
-    if isinstance(flat_in, dict):
-        for key, raw in flat_in.items():
-            if key == "ceiling":
-                set_ceiling(raw)
-            elif key.startswith("wall."):
-                parts = key.split(".")
-                if len(parts) in (2, 3) and (len(parts) == 2 or parts[2] == "length"):
-                    set_wall(parts[1], raw)
-                else:
-                    raise BadRequestError(f"Invalid wall key {key!r}.")
-            elif key.startswith("opening."):
-                parts = key.split(".")
-                if len(parts) != 3:
-                    raise BadRequestError(f"Invalid opening key {key!r}.")
-                set_opening_field(parts[1], parts[2], raw)
-            elif key.startswith("thing."):
-                parts = key.split(".")
-                if len(parts) != 3:
-                    raise BadRequestError(f"Invalid thing key {key!r}.")
-                set_thing_field(parts[1], parts[2], raw)
+            elif op.get("pm") == {}:
+                op.pop("pm", None)
+        elif kind == "thing" and len(parts) == 3:
+            tid, fk = parts[1], parts[2]
+            if tid not in things_by_id:
+                raise BadRequestError(f"Unknown thing {tid!r}.")
+            if fk not in ("at", "z", "w", "d", "h"):
+                raise BadRequestError(f"Unknown thing field {fk!r}.")
+            val = _check_positive_num(raw, key, allow_zero=(fk in ("at", "z")))
+            th = things_by_id[tid]
+            if fk in ("at", "z"):
+                changed = changed or abs(val - float(th[fk])) > 1e-6
+                th[fk] = val
+                if isinstance(th.get("pm"), dict):
+                    th["pm"].pop(fk, None)
             else:
-                raise BadRequestError(f"Unknown measurement key {key!r}.")
-    elif flat_in is not None:
-        raise BadRequestError("numbers must be an object.")
+                idx = ("w", "d", "h").index(fk)
+                changed = changed or abs(val - float(th["size"][idx])) > 1e-6
+                th["size"][idx] = val
+                if isinstance(th.get("pm"), dict) and isinstance(th["pm"].get("size"), list):
+                    th["pm"]["size"][idx] = 0.0
+                    if all(v == 0.0 for v in th["pm"]["size"]):
+                        th["pm"].pop("size", None)
+            taped = set(th.get("taped", [])) | {fk}
+            th["taped"] = sorted(taped)
+            if taped >= {"at", "z", "w", "d", "h"} or ("size" in taped and taped >= {"at", "z"}):
+                th["source"] = "taped"
+                th.pop("pm", None)
+            elif th.get("pm") == {}:
+                th.pop("pm", None)
+        else:
+            raise BadRequestError(f"Unknown measurement key {key!r}.")
 
     _write_json_atomic(room_path, room)
     return room, changed
@@ -871,11 +791,18 @@ class WorkerQueue:
         for entry in sorted(root.iterdir()):
             if not entry.is_dir() or not JOB_ID_RE.match(entry.name) or not (entry / "job.json").is_file():
                 continue
-            status = load_status(entry)
-            if status.get("state") == "running":
-                status["state"] = "queued"
-                status["message"] = f"Restarting interrupted {status.get('step', 'job')} step."
-                save_status(entry, status)
+            try:
+                with STATUS_LOCK:
+                    job = _read_json(entry / "job.json")
+                    status = load_status(entry)
+                    if not isinstance(job, dict) or not isinstance(status, dict):
+                        raise ValueError("job.json and status.json must be JSON objects.")
+                    if status.get("state") == "running":
+                        status["state"] = "queued"
+                        status["message"] = f"Restarting interrupted {status.get('step', 'job')} step."
+                        save_status(entry, status)
+            except (OSError, ValueError, TypeError, AttributeError) as exc:
+                print(f"Skipping broken job {entry.name}: {exc}", flush=True)
 
     def start(self) -> None:
         self.recover_running()
@@ -906,7 +833,9 @@ class WorkerQueue:
             try:
                 job = _read_json(entry / "job.json")
                 status = load_status(entry)
-            except (OSError, json.JSONDecodeError):
+                if not isinstance(job, dict) or not isinstance(status, dict):
+                    continue
+            except (OSError, ValueError):
                 continue
             if status.get("state") == "queued":
                 cands.append((str(job.get("created") or ""), str(status.get("updated") or ""), entry.name, entry))
@@ -926,10 +855,11 @@ class WorkerQueue:
             try:
                 run_job_pipeline(job_dir, stop_flag=self._stop)
             except Exception as exc:
-                status = load_status(job_dir)
-                status["state"] = "failed"
-                status["message"] = _plain_sentence(str(exc), "Job failed unexpectedly.")
-                save_status(job_dir, status)
+                with STATUS_LOCK:
+                    status = load_status(job_dir)
+                    status["state"] = "failed"
+                    status["message"] = _plain_sentence(str(exc), "Job failed unexpectedly.")
+                    save_status(job_dir, status)
 
 
 def _check_couch_login(auth_header: str | None) -> tuple[bool, int]:
@@ -966,6 +896,8 @@ def _list_bucket_files(bucket_dir: Path) -> list[str]:
 def _job_summary(job_dir: Path) -> dict[str, Any]:
     job = _read_json(job_dir / "job.json")
     status = load_status(job_dir)
+    if not isinstance(job, dict) or not isinstance(status, dict):
+        raise ValueError("job.json and status.json must be JSON objects.")
     return {
         "id": job_dir.name,
         "title": job.get("title", ""),
@@ -1045,24 +977,24 @@ class RoomStudioHandler(http.server.BaseHTTPRequestHandler):
         # Suppress default stderr logging; we emit sanitized one-line logs without headers.
         return
 
+    _ERROR_CODES = (
+        (BadRequestError, 400),
+        (NotFoundError, 404),
+        (ConflictError, 409),
+        (LengthRequiredError, 411),
+        (PayloadTooLargeError, 413),
+    )
+
     def _cors_headers(self) -> None:
         self.send_header("Vary", "Origin")
         if self.headers.get("Origin") == ALLOWED_ORIGIN:
             self.send_header("Access-Control-Allow-Origin", ALLOWED_ORIGIN)
-            self.send_header("Access-Control-Allow-Methods", "GET, POST, PUT, OPTIONS")
+            self.send_header("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
             self.send_header("Access-Control-Allow-Headers", "Authorization, Content-Type")
             self.send_header("Access-Control-Max-Age", "600")
 
     def _send_json(self, code: int, payload: Any, started: float) -> None:
-        body = json.dumps(payload).encode("utf-8")
-        self.send_response(code)
-        self._cors_headers()
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
-        ms = int((time.monotonic() - started) * 1000)
-        print(f"{self.command} {self.path.split('?', 1)[0]} {code} {ms}ms", flush=True)
+        self._send_bytes(code, "application/json", json.dumps(payload).encode("utf-8"), started)
 
     def _send_bytes(self, code: int, content_type: str, data: bytes, started: float) -> None:
         self.send_response(code)
@@ -1086,56 +1018,35 @@ class RoomStudioHandler(http.server.BaseHTTPRequestHandler):
         self._send_json(err_code, {"error": msg}, started)
         return False
 
-    def _read_body(self, max_bytes: int, too_big_msg: str) -> bytes:
+    def _read_body(self, max_bytes: int, too_big_msg: str, *, required: bool = True) -> bytes:
         cl_raw = self.headers.get("Content-Length")
-        if cl_raw is not None:
-            try:
-                cl = int(cl_raw)
-            except ValueError as exc:
-                raise BadRequestError("Invalid Content-Length header.") from exc
-            if cl < 0:
-                raise BadRequestError("Invalid Content-Length header.")
-            if cl > max_bytes:
-                self.close_connection = True
-                raise PayloadTooLargeError(too_big_msg)
-            data = self.rfile.read(cl)
-            if len(data) != cl:
-                raise BadRequestError("Incomplete request body.")
-            return data
-
-        if (self.headers.get("Transfer-Encoding") or "").lower() == "chunked":
-            chunks: list[bytes] = []
-            total = 0
-            while True:
-                line = self.rfile.readline(64)
-                if not line:
-                    raise BadRequestError("Incomplete chunked body.")
-                size_hex = line.split(b";", 1)[0].strip()
-                try:
-                    n = int(size_hex, 16)
-                except ValueError as exc:
-                    raise BadRequestError("Malformed chunked encoding.") from exc
-                if n == 0:
-                    self.rfile.readline(64)
-                    break
-                total += n
-                if total > max_bytes:
-                    raise PayloadTooLargeError(too_big_msg)
-                chunks.append(self.rfile.read(n))
-                self.rfile.readline(4)
-            return b"".join(chunks)
-
-        return b""
+        if cl_raw is None:
+            if required:
+                raise LengthRequiredError("Content-Length header is required.")
+            return b""
+        try:
+            cl = int(cl_raw)
+        except ValueError as exc:
+            raise BadRequestError("Invalid Content-Length header.") from exc
+        if cl < 0:
+            raise BadRequestError("Invalid Content-Length header.")
+        if cl > max_bytes:
+            self.close_connection = True
+            raise PayloadTooLargeError(too_big_msg)
+        data = self.rfile.read(cl)
+        if len(data) != cl:
+            raise BadRequestError("Incomplete request body.")
+        return data
 
     def _read_json_body(self, *, allow_empty: bool = False) -> Any:
-        raw = self._read_body(MAX_JSON_BYTES, "Request body is too large.")
+        raw = self._read_body(MAX_JSON_BYTES, "Request body is too large.", required=not allow_empty)
         if not raw.strip():
             if allow_empty:
                 return {}
             raise BadRequestError("Request body must be valid JSON.")
         try:
-            return json.loads(raw.decode("utf-8"))
-        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            return json.loads(raw.decode("utf-8"), parse_constant=_reject_json_constant)
+        except (UnicodeDecodeError, ValueError) as exc:
             raise BadRequestError("Request body must be valid JSON.") from exc
 
     def _parse_segments(self) -> list[str]:
@@ -1162,199 +1073,191 @@ class RoomStudioHandler(http.server.BaseHTTPRequestHandler):
         ms = int((time.monotonic() - started) * 1000)
         print(f"OPTIONS {self._raw_path()} {code} {ms}ms", flush=True)
 
-    def do_GET(self) -> None:
+    def _dispatch(self, handler) -> None:
         started = time.monotonic()
-        if self._raw_path() == "/health":
-            self._send_json(200, {"ok": True}, started)
-            return
         if not self._require_auth(started):
             return
         try:
-            raw_path = self._raw_path()
-            # Handle /jobs/<id>/files/<bucket>/<rest...> preserving slashes in <rest>
-            if raw_path.startswith("/jobs/"):
-                after_jobs = raw_path[len("/jobs/"):]
-                parts = after_jobs.split("/", 3)
-                if len(parts) == 4 and parts[1] == "files":
-                    raw_id, _, bucket, raw_rest = parts
-                    if ENCODED_DOT_OR_SLASH_RE.search(raw_id) or ENCODED_DOT_OR_SLASH_RE.search(bucket):
-                        raise BadRequestError("Invalid file path.")
-                    job_id = urllib.parse.unquote(raw_id)
-                    job_dir = resolve_job_dir(job_id)
-                    if bucket in ("site", "doc") and load_status(job_dir).get("state") != "ready":
-                        raise NotFoundError("Preview is not ready.")
-                    target = _safe_bucket_file(job_dir, bucket, raw_rest)
-                    ctype = EXTRA_MIME_TYPES.get(target.suffix.lower()) or mimetypes.guess_type(target.name)[0] or "application/octet-stream"
-                    self._send_bytes(200, ctype, target.read_bytes(), started)
-                    return
-
-            segs = self._parse_segments()
-            if segs == ["jobs"]:
-                root = jobs_root()
-                items: list[dict[str, Any]] = []
-                if root.is_dir():
-                    for entry in root.iterdir():
-                        if entry.is_dir() and JOB_ID_RE.match(entry.name) and (entry / "job.json").is_file():
-                            items.append(_job_summary(entry))
-                items.sort(key=lambda j: (j["created"], j["id"]))
-                self._send_json(200, {"jobs": items}, started)
-                return
-
-            if len(segs) == 2 and segs[0] == "jobs":
-                job_dir = resolve_job_dir(segs[1])
-                self._send_json(200, _job_detail(job_dir), started)
-                return
-
-            self._send_json(404, {"error": "Not found."}, started)
-        except BadRequestError as exc:
-            self._send_json(400, {"error": str(exc)}, started)
-        except NotFoundError as exc:
-            self._send_json(404, {"error": str(exc)}, started)
+            handler(started)
+        except tuple(cls for cls, _ in self._ERROR_CODES) as exc:
+            code = next(c for cls, c in self._ERROR_CODES if isinstance(exc, cls))
+            self._send_json(code, {"error": str(exc)}, started)
         except Exception:
             self._send_json(500, {"error": "Internal server error."}, started)
 
-    def do_POST(self) -> None:
-        started = time.monotonic()
-        if not self._require_auth(started):
+    def do_GET(self) -> None:
+        if self._raw_path() == "/health":
+            self._send_json(200, {"ok": True}, time.monotonic())
             return
-        try:
-            segs = self._parse_segments()
-            if segs == ["jobs"]:
-                payload = self._read_json_body()
-                job_id, job, status = create_job(payload)
-                self._send_json(201, {"id": job_id, "job": job, "status": status}, started)
+        self._dispatch(self._handle_get)
+
+    def do_POST(self) -> None:
+        self._dispatch(self._handle_post)
+
+    def do_PUT(self) -> None:
+        self._dispatch(self._handle_put)
+
+    def do_DELETE(self) -> None:
+        self._dispatch(self._handle_delete)
+
+    def _handle_get(self, started: float) -> None:
+        raw_path = self._raw_path()
+        # Handle /jobs/<id>/files/<bucket>/<rest...> preserving slashes in <rest>
+        if raw_path.startswith("/jobs/"):
+            after_jobs = raw_path[len("/jobs/"):]
+            parts = after_jobs.split("/", 3)
+            if len(parts) == 4 and parts[1] == "files":
+                raw_id, _, bucket, raw_rest = parts
+                if ENCODED_DOT_OR_SLASH_RE.search(raw_id) or ENCODED_DOT_OR_SLASH_RE.search(bucket):
+                    raise BadRequestError("Invalid file path.")
+                job_id = urllib.parse.unquote(raw_id)
+                job_dir = resolve_job_dir(job_id)
+                if bucket in ("site", "doc") and load_status(job_dir).get("state") != "ready":
+                    raise NotFoundError("Preview is not ready.")
+                target = _safe_bucket_file(job_dir, bucket, raw_rest)
+                ctype = EXTRA_MIME_TYPES.get(target.suffix.lower()) or mimetypes.guess_type(target.name)[0] or "application/octet-stream"
+                self._send_bytes(200, ctype, target.read_bytes(), started)
                 return
 
-            if len(segs) == 3 and segs[0] == "jobs" and segs[2] == "start":
-                job_dir = resolve_job_dir(segs[1])
-                status = load_status(job_dir)
-                if status.get("state") == "running":
-                    raise ConflictError("Job is already running.")
-                photos = _list_photos(job_dir)
-                if len(photos) < 4:
+        segs = self._parse_segments()
+        if segs == ["jobs"]:
+            root = jobs_root()
+            items: list[dict[str, Any]] = []
+            if root.is_dir():
+                for entry in root.iterdir():
+                    if entry.is_dir() and JOB_ID_RE.match(entry.name) and (entry / "job.json").is_file():
+                        try:
+                            items.append(_job_summary(entry))
+                        except (OSError, ValueError, TypeError, AttributeError) as exc:
+                            print(f"Skipping broken job {entry.name}: {exc}", flush=True)
+            items.sort(key=lambda j: (j["created"], j["id"]))
+            self._send_json(200, {"jobs": items}, started)
+            return
+
+        if len(segs) == 2 and segs[0] == "jobs":
+            job_dir = resolve_job_dir(segs[1])
+            self._send_json(200, _job_detail(job_dir), started)
+            return
+
+        self._send_json(404, {"error": "Not found."}, started)
+
+    def _handle_post(self, started: float) -> None:
+        segs = self._parse_segments()
+        if segs == ["jobs"]:
+            payload = self._read_json_body()
+            job_id, job, status = create_job(payload)
+            self._send_json(201, {"id": job_id, "job": job, "status": status}, started)
+            return
+
+        if len(segs) == 3 and segs[0] == "jobs" and segs[2] == "start":
+            job_dir = resolve_job_dir(segs[1])
+            with STATUS_LOCK:
+                status = _require_idle(job_dir)
+                if len(_list_photos(job_dir)) < 4:
                     raise BadRequestError("Upload at least 4 photos before starting.")
-                job = _read_json(job_dir / "job.json")
-                if not job.get("taped_lengths"):
+                if not (_read_json(job_dir / "job.json")).get("taped_lengths"):
                     raise BadRequestError("Provide at least one taped length before starting.")
-                status["step"] = "observe"
-                status["state"] = "queued"
-                status["confirmed"] = False
-                status["message"] = "Queued for observation."
+                status.update(step="observe", state="queued", confirmed=False, message="Queued for observation.")
                 save_status(job_dir, status)
-                self.server.queue.wake()  # type: ignore[attr-defined]
-                self._send_json(200, {"status": status}, started)
-                return
+            self.server.queue.wake()  # type: ignore[attr-defined]
+            self._send_json(200, {"status": status}, started)
+            return
 
-            if len(segs) == 3 and segs[0] == "jobs" and segs[2] == "confirm":
-                job_dir = resolve_job_dir(segs[1])
+        if len(segs) == 3 and segs[0] == "jobs" and segs[2] == "confirm":
+            job_dir = resolve_job_dir(segs[1])
+            with STATUS_LOCK:
+                st = load_status(job_dir)
+                if st.get("state") != "waiting" or st.get("step") != "confirm":
+                    raise ConflictError("Job is not waiting for measurement confirmation.")
+            payload = self._read_json_body(allow_empty=True)
+            with STATUS_LOCK:
                 status = load_status(job_dir)
                 if status.get("state") != "waiting" or status.get("step") != "confirm":
                     raise ConflictError("Job is not waiting for measurement confirmation.")
-                payload = self._read_json_body(allow_empty=True)
                 room, changed = apply_confirm(job_dir, payload)
                 now = _utc_now()
-                status.setdefault("history", []).append(
-                    {
-                        "step": "confirm",
-                        "started": now,
-                        "ended": now,
-                        "ok": True,
-                        "message": "Updated measurements; re-solving." if changed else "Measurements confirmed.",
-                    }
+                status.setdefault("history", []).append({
+                    "step": "confirm", "started": now, "ended": now, "ok": True,
+                    "message": "Updated measurements; re-solving." if changed else "Measurements confirmed.",
+                })
+                status.update(
+                    confirmed=True,
+                    step="solve" if changed else "design",
+                    state="queued",
+                    message="Re-solving room with updated measurements." if changed else "Measurements confirmed; designing options.",
                 )
-                status["confirmed"] = True
-                if changed:
-                    status["step"] = "solve"
-                    status["state"] = "queued"
-                    status["message"] = "Re-solving room with updated measurements."
-                else:
-                    status["step"] = "design"
-                    status["state"] = "queued"
-                    status["message"] = "Measurements confirmed; designing options."
                 save_status(job_dir, status)
-                self.server.queue.wake()  # type: ignore[attr-defined]
-                self._send_json(200, {"status": status, "room": room, "re_solve": changed}, started)
-                return
+            self.server.queue.wake()  # type: ignore[attr-defined]
+            self._send_json(200, {"status": status, "room": room, "re_solve": changed}, started)
+            return
 
-            if len(segs) == 3 and segs[0] == "jobs" and segs[2] == "retry":
-                job_dir = resolve_job_dir(segs[1])
-                status = load_status(job_dir)
-                state = status.get("state")
-                step = status.get("step")
-                if state == "running":
-                    raise ConflictError("Job is currently running.")
+        if len(segs) == 3 and segs[0] == "jobs" and segs[2] == "retry":
+            job_dir = resolve_job_dir(segs[1])
+            with STATUS_LOCK:
+                status = _require_idle(job_dir)
+                state, step = status.get("state"), status.get("step")
                 if state == "ready":
                     raise BadRequestError("Job is already ready.")
                 if step == "intake":
                     raise BadRequestError("Start the job first.")
                 if step == "confirm" and state == "waiting":
                     raise BadRequestError("Confirm the measurements instead of retrying.")
-                status["state"] = "queued"
-                status["message"] = f"Retrying {step}."
+                status.update(state="queued", message=f"Retrying {step}.")
                 save_status(job_dir, status)
-                self.server.queue.wake()  # type: ignore[attr-defined]
-                self._send_json(200, {"status": status}, started)
-                return
-
-            self._send_json(404, {"error": "Not found."}, started)
-        except BadRequestError as exc:
-            self._send_json(400, {"error": str(exc)}, started)
-        except NotFoundError as exc:
-            self._send_json(404, {"error": str(exc)}, started)
-        except ConflictError as exc:
-            self._send_json(409, {"error": str(exc)}, started)
-        except PayloadTooLargeError as exc:
-            self._send_json(413, {"error": str(exc)}, started)
-        except Exception:
-            self._send_json(500, {"error": "Internal server error."}, started)
-
-    def do_PUT(self) -> None:
-        started = time.monotonic()
-        if not self._require_auth(started):
+            self.server.queue.wake()  # type: ignore[attr-defined]
+            self._send_json(200, {"status": status}, started)
             return
-        try:
-            segs = self._parse_segments()
-            if len(segs) == 4 and segs[0] == "jobs" and segs[2] == "photos":
-                job_dir = resolve_job_dir(segs[1])
-                raw = self._read_body(MAX_PHOTO_BYTES, "The photo is too big (over 25 MB).")
-                info = save_uploaded_photo(job_dir, segs[3], raw)
-                self._send_json(200, info, started)
-                return
 
-            if len(segs) == 3 and segs[0] == "jobs" and segs[2] == "design":
-                job_dir = resolve_job_dir(segs[1])
-                status = load_status(job_dir)
-                if status.get("state") == "running":
-                    raise ConflictError("Job is currently running.")
+        self._send_json(404, {"error": "Not found."}, started)
+
+    def _handle_put(self, started: float) -> None:
+        segs = self._parse_segments()
+        if len(segs) == 2 and segs[0] == "jobs":
+            job_dir = resolve_job_dir(segs[1])
+            _require_idle(job_dir)
+            job, status = update_job(job_dir, self._read_json_body())
+            self._send_json(200, {"id": job_dir.name, "job": job, "status": status}, started)
+            return
+
+        if len(segs) == 4 and segs[0] == "jobs" and segs[2] == "photos":
+            job_dir = resolve_job_dir(segs[1])
+            _require_idle(job_dir)
+            raw = self._read_body(MAX_PHOTO_BYTES, "The photo is too big (over 25 MB).")
+            with STATUS_LOCK:
+                _require_idle(job_dir)
+                info = save_uploaded_photo(job_dir, segs[3], raw)
+            self._send_json(200, info, started)
+            return
+
+        if len(segs) == 3 and segs[0] == "jobs" and segs[2] == "design":
+            job_dir = resolve_job_dir(segs[1])
+            _require_idle(job_dir)
+            design = self._read_json_body()
+            with STATUS_LOCK:
+                status = _require_idle(job_dir)
                 room_path = job_dir / "room.json"
                 if not room_path.is_file():
                     raise BadRequestError("Room measurements are not ready yet.")
-                design = self._read_json_body()
-                room = _read_json(room_path)
                 try:
-                    validate_design(design, room)
+                    validate_design(design, _read_json(room_path))
                 except SchemaValidationError as exc:
                     raise BadRequestError(_plain_sentence(str(exc), "Invalid design.")) from exc
                 _write_json_atomic(job_dir / "design.json", design)
-                status["step"] = "prices"
-                status["state"] = "queued"
-                status["message"] = "Design saved; updating prices and rendering."
+                status.update(step="prices", state="queued", message="Design saved; updating prices and rendering.")
                 save_status(job_dir, status)
-                self.server.queue.wake()  # type: ignore[attr-defined]
-                self._send_json(200, {"status": status, "design": design}, started)
-                return
+            self.server.queue.wake()  # type: ignore[attr-defined]
+            self._send_json(200, {"status": status, "design": design}, started)
+            return
 
-            self._send_json(404, {"error": "Not found."}, started)
-        except BadRequestError as exc:
-            self._send_json(400, {"error": str(exc)}, started)
-        except NotFoundError as exc:
-            self._send_json(404, {"error": str(exc)}, started)
-        except ConflictError as exc:
-            self._send_json(409, {"error": str(exc)}, started)
-        except PayloadTooLargeError as exc:
-            self._send_json(413, {"error": str(exc)}, started)
-        except Exception:
-            self._send_json(500, {"error": "Internal server error."}, started)
+        self._send_json(404, {"error": "Not found."}, started)
+
+    def _handle_delete(self, started: float) -> None:
+        segs = self._parse_segments()
+        if len(segs) == 4 and segs[0] == "jobs" and segs[2] == "photos":
+            job_dir = resolve_job_dir(segs[1])
+            self._send_json(200, delete_job_photo(job_dir, segs[3]), started)
+            return
+        self._send_json(404, {"error": "Not found."}, started)
 
 
 class RoomStudioServer(http.server.ThreadingHTTPServer):
@@ -1405,8 +1308,16 @@ def main(argv: list[str] | None = None) -> int:
         if args.cmd == "step":
             st = execute_single_step(job_dir, args.step_name, standalone=True)
         else:
+            with STATUS_LOCK:
+                st0 = load_status(job_dir)
+                if (
+                    st0.get("state") in ("waiting", "failed")
+                    and st0.get("step") in STEP_HANDLERS
+                ):
+                    st0["state"] = "queued"
+                    save_status(job_dir, st0)
             st = run_job_pipeline(job_dir)
-    except (BadRequestError, NotFoundError) as exc:
+    except (BadRequestError, NotFoundError, ConflictError) as exc:
         print(str(exc), file=sys.stderr)
         return 1
 

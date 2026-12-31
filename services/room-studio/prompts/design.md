@@ -13,7 +13,7 @@ You are designing remodel options for a room whose measured geometry (`room.json
   - `"text"`: 1-2 sentence client-facing description.
   - Optional `"group"`: options sharing a `"group"` exclude each other; omit `"group"` for add-ons.
   - Optional `"needs"`: boolean expression over option ids using `and`, `or`, `not`, `()` (acyclic).
-  - Optional `"near"`: list of other option ids that can be chosen together with this option and sit close enough for shared lighting/occlusion.
+  - Optional `"near"`: list of other option ids that can be chosen together with this option and are close enough to light, shade, or reflect on each other (both options name each other). A light option (`[light]`) names every large option it shines on (counters, islands, cabinets).
   - Optional `"remove"`: list of existing `room.things` ids removed when this option is active.
   - Optional `"parts"`: list of parts placed in the room using ONLY parts from the Available Parts list below:
     `{"part": "<part_name>", "wall": "<wall_id>", "at": <in>, "z": <in>, "off": <in, optional>, "size": [W, D, H], ...extra_params}`.

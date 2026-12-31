@@ -4,7 +4,7 @@ After=network.target
 
 [Service]
 Type=simple
-WorkingDirectory=/root/work/room-studio-parts/services/room-studio
+WorkingDirectory=/opt/room-studio/services/room-studio
 Environment=ROOM_STUDIO_JOBS=/root/work/rooms
 Environment=COUCH_URL=http://127.0.0.1:5984
 Environment=HOST=127.0.0.1

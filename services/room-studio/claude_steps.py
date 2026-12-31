@@ -5,10 +5,12 @@ import argparse
 import json
 import os
 import re
-import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 from pathlib import Path
 from typing import Any
 
@@ -23,7 +25,7 @@ PROMPTS_DIR = ENGINE_DIR / "prompts"
 MAX_PHOTO_SIDE = 2000
 MAX_ATTEMPTS = 3
 IMAGE_SUFFIXES = frozenset({".jpg", ".jpeg", ".png"})
-DEFAULT_TIMEOUT_SEC = 20 * 60
+DEFAULT_TIMEOUT_SEC = 20 * 60 - 30
 
 
 class ClaudeStepError(RuntimeError):
@@ -270,7 +272,14 @@ def _validate_design_payload(payload: dict[str, Any], room: dict[str, Any]) -> d
     return payload
 
 
-def _invoke_claude(prompt: str, cwd: Path, timeout_sec: int = DEFAULT_TIMEOUT_SEC) -> tuple[int, str, str]:
+def _kill_proc_group(proc: subprocess.Popen[str]) -> None:
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+
+
+def _invoke_claude(prompt: str, cwd: Path, timeout_sec: float = DEFAULT_TIMEOUT_SEC) -> tuple[int, str, str]:
     claude_bin = os.environ.get("CLAUDE_BIN", "claude")
     model = os.environ.get("CLAUDE_MODEL") or "opus"
     env = os.environ.copy()
@@ -293,30 +302,50 @@ def _invoke_claude(prompt: str, cwd: Path, timeout_sec: int = DEFAULT_TIMEOUT_SE
         "Read",
     ]
     try:
-        proc = subprocess.run(
+        proc = subprocess.Popen(
             cmd,
-            input=prompt,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
             cwd=str(cwd),
             env=env,
-            capture_output=True,
             text=True,
-            timeout=timeout_sec,
-            check=False,
+            start_new_session=True,
         )
     except FileNotFoundError as exc:
         raise ClaudeStepError(f"Claude CLI not found: {claude_bin}.") from exc
-    except subprocess.TimeoutExpired as exc:
-        raise ClaudeStepError("Claude timed out before finishing.") from exc
-    return proc.returncode, proc.stdout, proc.stderr
+
+    prev_handlers: dict[int, Any] = {}
+    if threading.current_thread() is threading.main_thread():
+        def _on_signal(signum: int, _frame: Any) -> None:
+            _kill_proc_group(proc)
+            raise SystemExit(128 + signum)
+
+        for sig in (signal.SIGTERM, signal.SIGINT):
+            prev_handlers[sig] = signal.signal(sig, _on_signal)
+
+    try:
+        try:
+            stdout, stderr = proc.communicate(input=prompt, timeout=timeout_sec)
+        except subprocess.TimeoutExpired as exc:
+            _kill_proc_group(proc)
+            proc.communicate()
+            raise ClaudeStepError("Claude timed out before finishing.") from exc
+    finally:
+        for sig, handler in prev_handlers.items():
+            signal.signal(sig, handler)
+        if proc.poll() is None:
+            _kill_proc_group(proc)
+            proc.wait()
+    return proc.returncode, stdout, stderr
 
 
-def _write_json_atomic(path: Path, data: Any) -> None:
+def _write_bytes_atomic(path: Path, data: bytes) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent))
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(data, f, indent=2)
-            f.write("\n")
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
             f.flush()
             os.fsync(f.fileno())
         os.replace(tmp_name, path)
@@ -326,6 +355,10 @@ def _write_json_atomic(path: Path, data: Any) -> None:
         except OSError:
             pass
         raise
+
+
+def _write_json_atomic(path: Path, data: Any) -> None:
+    _write_bytes_atomic(path, (json.dumps(data, indent=2) + "\n").encode("utf-8"))
 
 
 def _one_sentence_error(err: BaseException | str, fallback: str) -> str:
@@ -345,16 +378,20 @@ def _run_with_retries(
     job_dir: Path,
     tmp_dir: Path,
     validator,
-    timeout_sec: int = DEFAULT_TIMEOUT_SEC,
+    timeout_sec: float = DEFAULT_TIMEOUT_SEC,
 ) -> Any:
     logs_dir = job_dir / "logs"
     logs_dir.mkdir(parents=True, exist_ok=True)
     step_log = logs_dir / f"{step}.log"
 
+    deadline = time.monotonic() + timeout_sec
     prompt = base_prompt
     last_err = "Invalid output."
     for attempt in range(1, MAX_ATTEMPTS + 1):
-        rc, stdout, stderr = _invoke_claude(prompt, tmp_dir, timeout_sec=timeout_sec)
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise ClaudeStepError("Claude timed out before finishing.")
+        rc, stdout, stderr = _invoke_claude(prompt, tmp_dir, timeout_sec=remaining)
         raw_path = logs_dir / f"{step}_attempt_{attempt}.txt"
         raw_content = stdout
         if stderr:
@@ -400,7 +437,7 @@ def _run_with_retries(
     raise ClaudeStepError(f"Claude failed {step} after {MAX_ATTEMPTS} attempts: {last_err}")
 
 
-def run_observe(job_dir: Path, timeout_sec: int = DEFAULT_TIMEOUT_SEC) -> tuple[Path, Path]:
+def run_observe(job_dir: Path, timeout_sec: float = DEFAULT_TIMEOUT_SEC) -> tuple[Path, Path]:
     """Run Claude observe step and write ``seed_room.json`` and ``observations.json``."""
     job_path = job_dir / "job.json"
     if not job_path.is_file():
@@ -446,7 +483,7 @@ def run_observe(job_dir: Path, timeout_sec: int = DEFAULT_TIMEOUT_SEC) -> tuple[
     return seed_path, obs_path
 
 
-def run_design(job_dir: Path, timeout_sec: int = DEFAULT_TIMEOUT_SEC) -> Path:
+def run_design(job_dir: Path, timeout_sec: float = DEFAULT_TIMEOUT_SEC) -> Path:
     """Run Claude design step and write ``design.json``."""
     job_path = job_dir / "job.json"
     room_path = job_dir / "room.json"
@@ -497,11 +534,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("step", choices=("observe", "design"), help="Step to run")
     parser.add_argument("job_dir", type=Path, help="Path to job directory")
     args = parser.parse_args(argv)
+    timeout_sec = float(os.environ.get("CLAUDE_TIMEOUT_SEC") or DEFAULT_TIMEOUT_SEC)
     try:
         if args.step == "observe":
-            run_observe(args.job_dir)
+            run_observe(args.job_dir, timeout_sec=timeout_sec)
         else:
-            run_design(args.job_dir)
+            run_design(args.job_dir, timeout_sec=timeout_sec)
     except ClaudeStepError as exc:
         print(str(exc), file=sys.stderr)
         return 1

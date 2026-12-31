@@ -8,6 +8,7 @@ import io
 import json
 import os
 import shutil
+import signal
 import socket
 import stat
 import sys
@@ -366,7 +367,7 @@ def test_whole_flow_confirm_reserves_and_design_edit(env_setup):
         code, _, cbody = _http(
             f"{base}/jobs/{job_id}/confirm",
             method="POST",
-            json_body={"openings": {"door": {"width": 30.0}}, "walls": {"right": 84.0}},
+            json_body={"numbers": {"opening.door.width": 30.0, "wall.right": 84.0}},
         )
         assert code == 200
         cdata = json.loads(cbody)
@@ -422,7 +423,7 @@ def test_confirm_refusal_waits_again(env_setup):
         assert detail["status"]["step"] == "confirm"
 
         # Typo 69 on front wall (opposite back=96) -> solver refuses, waits again at confirm
-        c, _, _ = _http(f"{base}/jobs/{job_id}/confirm", method="POST", json_body={"walls": {"front": 69.0}})
+        c, _, _ = _http(f"{base}/jobs/{job_id}/confirm", method="POST", json_body={"numbers": {"wall.front": 69.0}})
         assert c == 200
         detail2 = _wait_for_state(base, job_id, {"waiting", "failed"})
         assert detail2["status"]["state"] == "waiting"
@@ -430,7 +431,7 @@ def test_confirm_refusal_waits_again(env_setup):
         assert "close" in detail2["status"]["message"].lower()
 
         # Fix typo -> 96 -> succeeds and proceeds to ready
-        c2, _, _ = _http(f"{base}/jobs/{job_id}/confirm", method="POST", json_body={"walls": {"front": 96.0}})
+        c2, _, _ = _http(f"{base}/jobs/{job_id}/confirm", method="POST", json_body={"numbers": {"wall.front": 96.0}})
         assert c2 == 200
         detail3 = _wait_for_state(base, job_id, {"ready", "failed"})
         assert detail3["status"]["state"] == "ready"
@@ -634,7 +635,7 @@ def test_auth_cors_path_tricks_and_upload_validation(env_setup):
             f"/jobs/{job_id}/files/proof/%2e%2e%2fjob.json",
             f"/jobs/{job_id}/files/proof/%2e%2e/job.json",
             f"/jobs/{job_id}/files/proof//etc/passwd",
-            f"/jobs/%2e%2e/files/proof/p1.jpg",
+            "/jobs/%2e%2e/files/proof/p1.jpg",
         ):
             sock = socket.create_connection(("127.0.0.1", srv.server_address[1]), timeout=5)
             req_bytes = f"GET {trick} HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: {GOOD_AUTH}\r\nConnection: close\r\n\r\n".encode("ascii")
@@ -705,3 +706,368 @@ print(json.dumps({{"room": seed, "observations": obs}}))
     assert ph["marks"][0]["px"] == [1500.0, 2000.0]
     assert ph["marks"][1]["px"] == [1500.0, 800.0]
     assert ph["marks"][2]["pts"] == [[300.0, 2000.0], [2700.0, 3600.0]]
+
+
+def _pid_alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+
+
+def test_timeout_kills_grandchild_and_claude_budget(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    # 1) worker._run_subproc kills sleeping grandchild on timeout
+    pid_file = tmp_path / "subproc_grandchild.pid"
+    parent_script = tmp_path / "spawn_subproc.py"
+    _write_exec(
+        parent_script,
+        f"""#!{sys.executable}
+import subprocess, sys, time
+from pathlib import Path
+child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+Path({str(pid_file)!r}).write_text(str(child.pid))
+time.sleep(60)
+""",
+    )
+    try:
+        with pytest.raises(worker.StepFailure, match="timed out"):
+            worker._run_subproc(
+                [sys.executable, str(parent_script)],
+                cwd=tmp_path,
+                log_path=tmp_path / "subproc.log",
+                step="solve",
+                timeout_sec=0.3,
+            )
+        assert pid_file.is_file()
+        gpid = int(pid_file.read_text().strip())
+        assert not _pid_alive(gpid), "grandchild should be dead after _run_subproc timeout"
+    finally:
+        if pid_file.is_file():
+            try:
+                os.kill(int(pid_file.read_text().strip()), signal.SIGKILL)
+            except (ProcessLookupError, ValueError):
+                pass
+
+    # 2) claude_steps._invoke_claude kills sleeping grandchild when worker timeout hits claude_steps.py
+    claude_pid_file = tmp_path / "claude_grandchild.pid"
+    jdir = tmp_path / "jobs" / "job-timeout"
+    _make_bare_job(tmp_path / "jobs", "job-timeout")
+    fake_claude = tmp_path / "slow_claude.py"
+    _write_exec(
+        fake_claude,
+        f"""#!{sys.executable}
+import subprocess, sys, time
+from pathlib import Path
+child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+Path({str(claude_pid_file)!r}).write_text(str(child.pid))
+time.sleep(60)
+""",
+    )
+    monkeypatch.setenv("CLAUDE_BIN", str(fake_claude))
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.setitem(worker.STEP_TIMEOUTS, "observe", 0.5)
+    try:
+        st = worker.execute_single_step(jdir, "observe", standalone=True)
+        assert st["state"] == "failed"
+        assert "timed out" in st["message"].lower()
+        assert claude_pid_file.is_file()
+        cpid = int(claude_pid_file.read_text().strip())
+        assert not _pid_alive(cpid), "claude grandchild should be dead after worker timeout"
+    finally:
+        if claude_pid_file.is_file():
+            try:
+                os.kill(int(claude_pid_file.read_text().strip()), signal.SIGKILL)
+            except (ProcessLookupError, ValueError):
+                pass
+
+    # 3) claude_steps gives each attempt only remaining time of total budget
+    budget_claude = tmp_path / "budget_claude.py"
+    _write_exec(
+        budget_claude,
+        f"""#!{sys.executable}
+import sys, time
+from pathlib import Path
+cnt_file = Path({str(tmp_path / 'attempt_cnt.txt')!r})
+n = int(cnt_file.read_text()) + 1 if cnt_file.exists() else 1
+cnt_file.write_text(str(n))
+if n == 1:
+    time.sleep(0.35)
+    print("not-json")
+    sys.exit(0)
+time.sleep(5.0)
+""",
+    )
+    monkeypatch.setenv("CLAUDE_BIN", str(budget_claude))
+    t0 = time.monotonic()
+    with pytest.raises(claude_steps.ClaudeStepError, match="timed out"):
+        claude_steps.run_observe(jdir, timeout_sec=0.55)
+    elapsed = time.monotonic() - t0
+    assert elapsed < 1.5, f"expected total timeout ~0.55s, took {elapsed:.2f}s"
+
+
+def test_put_design_between_steps_and_409_while_running(env_setup, monkeypatch: pytest.MonkeyPatch):
+    tmp_path, jobs_dir, _ = env_setup
+    started_flag = tmp_path / "rates_started"
+    release_flag = tmp_path / "rates_release"
+    slow_bin = tmp_path / "slow_bin"
+    slow_bin.mkdir(parents=True, exist_ok=True)
+    for exe in (tmp_path / "fake_bin").iterdir():
+        shutil.copy2(exe, slow_bin / exe.name)
+    _write_exec(
+        slow_bin / "kamo-rates",
+        f"""#!{sys.executable}
+import time
+from pathlib import Path
+Path({str(started_flag)!r}).write_text("1")
+if not Path({str(release_flag)!r}).exists():
+    deadline = time.monotonic() + 10.0
+    while not Path({str(release_flag)!r}).exists() and time.monotonic() < deadline:
+        time.sleep(0.02)
+print('''Type of work, per hour | Carmel area | Monticello | What it covers
+Basic | $65 | $65 | Prep
+Skilled | $85 | $75 | Carpentry
+Specialty | $100 | $90 | Electrical
+Drive, cost per trip | $228 | $350 | Miles
+Added to a job | Amount | How it works
+Smallest visit | $125.00 | Minimum
+Buying materials (material fee) | 15% | Fee
+Sales tax on materials | 7% | Tax''')
+""",
+    )
+    monkeypatch.setenv("PATH", f"{slow_bin}:{os.environ.get('PATH', '')}")
+
+    _, jdir = _make_bare_job(jobs_dir, "job-race")
+    shutil.copy2(EXAMPLE_DIR / "room.json", jdir / "room.json")
+    design = json.loads((EXAMPLE_DIR / "design.json").read_text(encoding="utf-8"))
+    (jdir / "design.json").write_text(json.dumps(design), encoding="utf-8")
+    worker.save_status(jdir, {"step": "prices", "state": "queued", "message": "Queued.", "history": []})
+
+    base, srv, q = _start_worker_server()
+    try:
+        # Wait until prices is running
+        deadline = time.monotonic() + 10.0
+        while not started_flag.is_file() and time.monotonic() < deadline:
+            time.sleep(0.02)
+        assert started_flag.is_file()
+
+        # While running: start, confirm, retry, PUT design, PUT photos, PUT job, DELETE photo -> 409
+        edited = copy.deepcopy(design)
+        edited["title"] = "Edited while running"
+        assert _http(f"{base}/jobs/job-race/start", method="POST", json_body={})[0] == 409
+        assert _http(f"{base}/jobs/job-race/confirm", method="POST", json_body={})[0] == 409
+        assert _http(f"{base}/jobs/job-race/retry", method="POST", json_body={})[0] == 409
+        assert _http(f"{base}/jobs/job-race/design", method="PUT", json_body=edited)[0] == 409
+        assert _http(f"{base}/jobs/job-race/photos/1", method="PUT", raw_body=_make_jpeg_bytes((200, 200)))[0] == 409
+        assert _http(f"{base}/jobs/job-race", method="PUT", json_body={"title": "X", "area": "Carmel"})[0] == 409
+        assert _http(f"{base}/jobs/job-race/photos/photo_01.jpg", method="DELETE")[0] == 409
+
+        # Hook execute_single_step so PUT /design fires right between prices finishing and render claiming
+        real_exec = worker.execute_single_step
+        did_put = {"done": False}
+        edited2 = copy.deepcopy(design)
+        edited2["title"] = "Edited between steps"
+
+        def wrapped_exec(job_dir: Path, step: str, *, standalone: bool = False):
+            if step == "render" and not did_put["done"]:
+                did_put["done"] = True
+                code, _, _ = _http(f"{base}/jobs/job-race/design", method="PUT", json_body=edited2)
+                assert code == 200
+            return real_exec(job_dir, step, standalone=standalone)
+
+        monkeypatch.setattr(worker, "execute_single_step", wrapped_exec)
+        release_flag.write_text("1")
+
+        detail = _wait_for_state(base, "job-race", {"ready", "failed"})
+        assert detail["status"]["state"] == "ready"
+        assert did_put["done"] is True
+        assert detail["design"]["title"] == "Edited between steps"
+        # Prices must have run a second time after PUT /design
+        prices_runs = [h for h in detail["status"]["history"] if h["step"] == "prices"]
+        assert len(prices_runs) == 2
+    finally:
+        release_flag.write_text("1")
+        q.stop()
+        srv.shutdown()
+        srv.server_close()
+
+
+def test_rejects_nan_infinity_and_missing_content_length(env_setup):
+    base, srv, q = _start_worker_server()
+    try:
+        job_id = _create_and_upload(base)
+        # Missing Content-Length on calls that need a body -> 411
+        for method, path in (
+            ("POST", "/jobs"),
+            ("PUT", f"/jobs/{job_id}"),
+            ("PUT", f"/jobs/{job_id}/photos/1"),
+            ("PUT", f"/jobs/{job_id}/design"),
+        ):
+            sock = socket.create_connection(("127.0.0.1", srv.server_address[1]), timeout=5)
+            sock.sendall(
+                f"{method} {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: {GOOD_AUTH}\r\nConnection: close\r\n\r\n".encode("ascii")
+            )
+            resp = sock.recv(4096)
+            sock.close()
+            assert b"411" in resp.splitlines()[0], f"Expected 411 for {method} {path}, got {resp!r}"
+
+        # NaN / Infinity / -Infinity rejected with 400 on every JSON endpoint
+        for bad_raw in (
+            b'{"title": "T", "area": "Carmel", "taped_lengths": [{"what": "w", "inches": NaN}]}',
+            b'{"title": "T", "area": "Carmel", "taped_lengths": [{"what": "w", "inches": Infinity}]}',
+            b'{"title": "T", "area": "Carmel", "taped_lengths": [{"what": "w", "inches": -Infinity}]}',
+        ):
+            c1, _, _ = _http(f"{base}/jobs", method="POST", raw_body=bad_raw, headers={"Content-Type": "application/json"})
+            assert c1 == 400
+            c2, _, _ = _http(f"{base}/jobs/{job_id}", method="PUT", raw_body=bad_raw, headers={"Content-Type": "application/json"})
+            assert c2 == 400
+    finally:
+        q.stop()
+        srv.shutdown()
+        srv.server_close()
+
+
+def test_broken_job_folder_skipped_and_printed(env_setup, capsys: pytest.CaptureFixture[str]):
+    _, jobs_dir, _ = env_setup
+    _make_bare_job(jobs_dir, "good-job-1")
+    bad1 = jobs_dir / "bad-job-json"
+    bad1.mkdir()
+    (bad1 / "job.json").write_text("{corrupt", encoding="utf-8")
+    bad2 = jobs_dir / "bad-status-json"
+    bad2.mkdir()
+    (bad2 / "job.json").write_text(json.dumps({"title": "Bad", "area": "Carmel", "created": "2026-12-30T00:00:00Z"}), encoding="utf-8")
+    (bad2 / "status.json").write_text("{corrupt", encoding="utf-8")
+
+    base, srv, q = _start_worker_server()
+    try:
+        out_start = capsys.readouterr().out
+        assert "bad-job-json" in out_start or "bad-status-json" in out_start
+        assert "bad-status-json" in out_start
+
+        code, _, body = _http(f"{base}/jobs")
+        assert code == 200
+        ids = [j["id"] for j in json.loads(body)["jobs"]]
+        assert ids == ["good-job-1"]
+        out_get = capsys.readouterr().out
+        assert "bad-job-json" in out_get
+        assert "bad-status-json" in out_get
+    finally:
+        q.stop()
+        srv.shutdown()
+        srv.server_close()
+
+
+def test_put_job_and_delete_photo_and_cors(env_setup):
+    _, jobs_dir, _ = env_setup
+    base, srv, q = _start_worker_server()
+    try:
+        c_opt, h_opt, _ = _http(f"{base}/jobs", method="OPTIONS", auth=None, headers={"Origin": "https://dozer1986.github.io"})
+        assert c_opt == 204
+        assert "DELETE" in h_opt.get("access-control-allow-methods", "")
+
+        # POST /jobs ignores legacy 'taped' field
+        c_legacy, _, b_legacy = _http(
+            f"{base}/jobs",
+            method="POST",
+            json_body={"title": "Legacy key", "area": "Carmel", "taped": [{"what": "ceiling", "inches": 96}]},
+        )
+        assert c_legacy == 201
+        legacy_id = json.loads(b_legacy)["id"]
+        assert json.loads(b_legacy)["job"]["taped_lengths"] == []
+        created_orig = json.loads(b_legacy)["job"]["created"]
+
+        img = _make_jpeg_bytes((1125, 1500), focal_mm=26)
+        for i in range(1, 5):
+            assert _http(f"{base}/jobs/{legacy_id}/photos/{i}", method="PUT", raw_body=img)[0] == 200
+
+        # Cannot start without taped_lengths
+        assert _http(f"{base}/jobs/{legacy_id}/start", method="POST", json_body={})[0] == 400
+
+        # DELETE listed photo works; non-listed returns 404
+        c_del, _, b_del = _http(f"{base}/jobs/{legacy_id}/photos/photo_04.jpg", method="DELETE")
+        assert c_del == 200 and json.loads(b_del)["count"] == 3
+        assert not (jobs_dir / legacy_id / "photos" / "photo_04.jpg").exists()
+        assert _http(f"{base}/jobs/{legacy_id}/photos/photo_04.jpg", method="DELETE")[0] == 404
+        assert _http(f"{base}/jobs/{legacy_id}/photos/job.json", method="DELETE")[0] == 404
+
+        # Re-upload 4th photo, fix taped_lengths via PUT /jobs/<id> keeping created, then start
+        assert _http(f"{base}/jobs/{legacy_id}/photos/4", method="PUT", raw_body=img)[0] == 200
+        assert _http(f"{base}/jobs/{legacy_id}", method="PUT", json_body={"title": "", "area": "Carmel"})[0] == 400
+        c_put, _, b_put = _http(
+            f"{base}/jobs/{legacy_id}",
+            method="PUT",
+            json_body={
+                "title": "Updated title",
+                "area": "Carmel",
+                "taped_lengths": [{"what": "ceiling", "inches": 96}, {"what": "back wall", "inches": 96}],
+            },
+        )
+        assert c_put == 200
+        put_job = json.loads(b_put)["job"]
+        assert put_job["title"] == "Updated title"
+        assert put_job["created"] == created_orig
+        assert _http(f"{base}/jobs/{legacy_id}/start", method="POST", json_body={})[0] == 200
+        detail = _wait_for_state(base, legacy_id, {"waiting", "failed"})
+        assert detail["status"]["state"] == "waiting"
+        assert detail["status"]["step"] == "confirm"
+    finally:
+        q.stop()
+        srv.shutdown()
+        srv.server_close()
+
+
+def test_apply_confirm_single_shape_and_no_half_apply(env_setup):
+    _, jobs_dir, _ = env_setup
+    _, jdir = _make_bare_job(jobs_dir, "job-confirm-shape")
+    room = json.loads((EXAMPLE_DIR / "room.json").read_text(encoding="utf-8"))
+    (jdir / "room.json").write_text(json.dumps(room), encoding="utf-8")
+    worker.save_status(jdir, {"step": "confirm", "state": "waiting", "message": "Confirm.", "history": []})
+
+    base, srv, q = _start_worker_server()
+    try:
+        # Old shapes and extra keys rejected with 400
+        for bad in (
+            {"walls": {"front": 96}},
+            {"openings": {"door": {"width": 30}}},
+            {"things": {"sink": {"at": 10}}},
+            {"ceiling": 96},
+            {"corrections": {"ceiling": 96}},
+            {"numbers": {"ceiling": 96}, "extra": 1},
+            {"numbers": {"wall.front.length": 96}},
+            {"numbers": {"thing.sink.size": [24, 21, 34]}},
+        ):
+            c, _, _ = _http(f"{base}/jobs/job-confirm-shape/confirm", method="POST", json_body=bad)
+            assert c == 400, f"Expected 400 for {bad!r}, got {c}"
+
+        # Error in one number does not half-apply earlier numbers
+        orig_ceil = json.loads((jdir / "room.json").read_text())["ceiling"]["value"]
+        c_half, _, _ = _http(
+            f"{base}/jobs/job-confirm-shape/confirm",
+            method="POST",
+            json_body={"numbers": {"ceiling": 111.0, "wall.no_such_wall": 50.0}},
+        )
+        assert c_half == 400
+        assert json.loads((jdir / "room.json").read_text())["ceiling"]["value"] == orig_ceil
+
+        # NaN in confirm body rejected with 400
+        c_nan, _, _ = _http(
+            f"{base}/jobs/job-confirm-shape/confirm",
+            method="POST",
+            raw_body=b'{"numbers": {"ceiling": NaN}}',
+            headers={"Content-Type": "application/json"},
+        )
+        assert c_nan == 400
+
+        # Valid single-shape confirm updates room.json
+        c_ok, _, b_ok = _http(
+            f"{base}/jobs/job-confirm-shape/confirm",
+            method="POST",
+            json_body={"numbers": {"ceiling": 100.0, "wall.front": 96.0, "opening.door.width": 30.0, "thing.sink.w": 24.0}},
+        )
+        assert c_ok == 200
+        updated_room = json.loads(b_ok)["room"]
+        assert updated_room["ceiling"] == {"value": 100.0, "source": "taped"}
+    finally:
+        q.stop()
+        srv.shutdown()
+        srv.server_close()

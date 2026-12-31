@@ -1,33 +1,36 @@
-# Room Studio Engine (Phase 1)
+# Room Studio Engine
 
-Data-driven room geometry, Blender rendering, and WebP layer composer.
+Data-driven room geometry, Blender rendering, WebP layer composer, pricing, interactive page, PDF proposal, and browser checks.
 
 ## Run tests
 
 ```bash
 cd services/room-studio
-uv run --with pytest,numpy,pillow,opencv-python-headless pytest
+PYTHONPATH=. uv run --with pytest,numpy,pillow,opencv-python-headless pytest tests/
 ```
 
-## Run on the example room
+## Run on a job folder
 
-1. Copy the engine and example inputs into a job folder (outside the repo):
+1. Fetch rates into `prices.json` (or copy `example/prices.json` for a dry run):
 
 ```bash
-mkdir -p /root/work/rooms/example
-cp -r services/room-studio/*.py services/room-studio/partslib services/room-studio/example/*.json /root/work/rooms/example/
+python3 price.py /root/work/rooms/example2 fetch <area>
 ```
 
-2. Render all views and 360 stops via `render` (skips renders whose input hash matches):
+2. Render views/stops and cut WebP layers (`gen/`, `site/img/`, `site/boxes.json`):
 
 ```bash
-cd /root/work/rooms/example
+cd /root/work/rooms/example2
 SPP=64 render render.py --full-looks
-```
-
-3. Cut EXRs into WebP layers and `site/boxes.json`, then verify `compose()` against full renders:
-
-```bash
 uv run layers.py
 uv run check_layers.py
+```
+
+3. Build the self-contained page (`site/index.html`) and PDF (`doc/proposal.pdf`), then run all checks (`check.json`):
+
+```bash
+cd services/room-studio
+uv run --with numpy,pillow,opencv-python-headless python build_page.py /root/work/rooms/example2
+uv run --with playwright,numpy,pillow,opencv-python-headless python build_pdf.py /root/work/rooms/example2
+uv run --with playwright,numpy,pillow,opencv-python-headless python check_page.py /root/work/rooms/example2
 ```

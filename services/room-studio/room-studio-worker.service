@@ -1,0 +1,18 @@
+[Unit]
+Description=Room Studio Worker
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/room-studio/services/room-studio
+Environment=ROOM_STUDIO_JOBS=/root/work/rooms
+Environment=COUCH_URL=http://127.0.0.1:5984
+Environment=HOST=127.0.0.1
+Environment=PORT=8470
+Environment=PATH=/root/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/usr/local/bin/uv run --python 3.11 --with pillow,numpy,scipy,opencv-python-headless,playwright python worker.py serve
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

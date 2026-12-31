@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { getStoredSyncCredentials } from './db';
-import { readerUrl, requestRoomDesign, requestRoomQuestions } from './reader';
+import { readerFetch, readerUrl, requestRoomDesign, requestRoomQuestions } from './reader';
 
 vi.mock('./db', () => ({ getStoredSyncCredentials: vi.fn() }));
 
@@ -29,6 +29,20 @@ afterEach(() => vi.unstubAllGlobals());
 describe('room reader client', () => {
   it('uses the reader host and the requested room endpoint', () => {
     expect(readerUrl('https://kamo.example:5984/kamotec-time', '/room/questions')).toBe('https://kamo.example:8446/room/questions');
+    expect(readerUrl('https://kamo.example:5984/kamotec-time', '/jobs', 8470)).toBe('https://kamo.example:8470/jobs');
+  });
+
+  it('passes custom port and HTTP method through readerFetch', async () => {
+    vi.mocked(getStoredSyncCredentials).mockReturnValue({ url: 'https://kamo.example:5984/db', username: 'kamotec', password: 'secret' });
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ ok: true }), { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await readerFetch('/jobs/job-1', undefined, undefined, 'Room Studio', 8470, 'GET');
+
+    expect(fetchMock).toHaveBeenCalledWith('https://kamo.example:8470/jobs/job-1', {
+      method: 'GET',
+      headers: { Authorization: `Basic ${btoa('kamotec:secret')}` },
+    });
   });
 
   it('uses the sync login for questions and returns the question list', async () => {

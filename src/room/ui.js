@@ -5,6 +5,7 @@ import { ROOM_CATALOG, catalogItem } from './catalog';
 import { checkPlan, normalizeDesignPlan, placeCatalogItem, planWallSegments, rotatePlacement, snapInches } from './design';
 import { prepareFile } from '../tracker/reader';
 import { appendDecision, designPlacements, svgImageSrc } from './claude';
+import { mountStudio, syncStudioRoom, unmountStudio } from './studio';
 
 let store, rooms = [], jobs = [], quotes = [], tab = 'existing', saving = 0, stale = false;
 let queue = Promise.resolve();
@@ -803,13 +804,45 @@ function renderRoomList() {
     : '<option>No rooms yet</option>';
 }
 
+let mountedStudioRoom = '';
+
+function saveStudioJob(roomId, studioJob) {
+  const target = rooms.find((item) => item._id === roomId);
+  if (target) {
+    if (studioJob) target.studioJob = studioJob;
+    else delete target.studioJob;
+  }
+  return store.save(roomId, (fresh) => {
+    if (!fresh) return undefined;
+    const next = { ...fresh };
+    if (studioJob) next.studioJob = studioJob;
+    else delete next.studioJob;
+    return next;
+  });
+}
+
 function render() {
   if (!room() && rooms.length) setCurrent(rooms[0]._id);
   renderRoomList();
   document.querySelectorAll('.tabs button').forEach((button) => button.classList.toggle('on', button.dataset.tab === tab));
   document.querySelectorAll('.need-room').forEach((button) => { button.disabled = !room(); });
   const current = room();
-  document.getElementById('app').innerHTML = current
+  const app = document.getElementById('app');
+  if (tab === 'studio' && current) {
+    const root = document.getElementById('studio-root');
+    if (root && mountedStudioRoom === current._id) {
+      syncStudioRoom(current, jobs);
+      return;
+    }
+    unmountStudio();
+    mountedStudioRoom = current._id;
+    app.innerHTML = '<div id="studio-root"></div>';
+    mountStudio(document.getElementById('studio-root'), current, jobs, saveStudioJob);
+    return;
+  }
+  unmountStudio();
+  mountedStudioRoom = '';
+  app.innerHTML = current
     ? { existing: existingScreen, inspiration: inspirationScreen, requirements: requirementsScreen, design: designScreen }[tab](current)
     : '<section><h2>No rooms yet</h2><p>Tap New room to start one.</p></section>';
   if (tab === 'inspiration') void loadThumbnails();

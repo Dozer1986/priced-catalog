@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "title": "Your laundry room",
+  "options": [
+    {"id": "upper", "group": "over the sink", "name": "Cabinet over the sink", "text": "One 24 inch cabinet with two doors.", "parts": [{"part": "wall_cabinet", "wall": "back", "at": 2, "z": 54, "size": [24, 12, 30], "doors": 2, "color": "#a8a29c"}], "hours": 3, "materials": 300},
+    {"id": "open_shelf", "group": "over the sink", "name": "Two open shelves", "text": "Natural wood on black brackets.", "parts": [{"part": "shelf", "wall": "back", "at": 2, "z": 56, "size": [24, 10, 1.5]}, {"part": "shelf", "wall": "back", "at": 2, "z": 70, "size": [24, 10, 1.5]}], "hours": 1.5, "materials": 90},
+    {"id": "counter", "name": "Folding counter", "text": "A wood counter on steel brackets, with a round corner.", "parts": [{"part": "counter", "wall": "left", "at": 4, "z": 34.5, "size": [48, 18, 1.5], "round": 6, "brackets": true}], "hours": 3, "materials": 320},
+    {"id": "baskets", "name": "Three baskets under the counter", "text": "They roll out.", "needs": "counter", "near": ["counter"], "parts": [{"part": "hamper", "wall": "left", "at": 7, "z": 0, "size": [13, 16, 22]}, {"part": "hamper", "wall": "left", "at": 22, "z": 0, "size": [13, 16, 22]}, {"part": "hamper", "wall": "left", "at": 37, "z": 0, "size": [13, 16, 22]}], "hours": 0, "materials": 120},
+    {"id": "tile", "group": "sink wall", "name": "White tile", "text": "From the counter height to the cabinets.", "finish": {"kind": "tile", "wall": "back", "from": 34, "to": 54, "tile": [8, 2.5], "color": "#f1efea"}, "hours": 4, "materials": 280, "drying_days": 1},
+    {"id": "shiplap", "group": "sink wall", "name": "White shiplap", "text": "Floor to ceiling, with trim around it.", "finish": {"kind": "shiplap", "wall": "back", "from": 0, "to": 96, "board": 7, "color": "#f2f0ea", "trim": true}, "hours": 4, "materials": 290, "private": [{"name": "small parts", "materials": 5}]},
+    {"id": "lights", "name": "Lights under the cabinet", "text": "Warm and dimmable.", "needs": "upper", "near": ["upper"], "parts": [{"part": "led_strip", "wall": "back", "at": 3, "z": 53.8, "size": [22, 0.5, 0.2]}], "hours": 2, "materials": 90},
+    {"id": "cabinet", "name": "Cabinet instead of the sink", "text": "A closed cabinet with two doors.", "remove": ["sink"], "parts": [{"part": "base_cabinet", "wall": "back", "at": 2, "z": 0, "size": [24, 24, 34.5], "color": "#a8a29c"}], "hours": 3, "materials": 350},
+    {"id": "long_tile", "name": "Tile on the long wall", "text": "A band of white tile.", "finish": {"kind": "tile", "wall": "left", "from": 36, "to": 54, "tile": [8, 2.5], "color": "#f1efea"}, "hours": 4, "materials": 210, "drying_days": 1},
+    {"id": "rod", "name": "Hanging rod", "text": "For shirts.", "parts": [{"part": "hanging_rod", "wall": "left", "at": 16, "z": 72, "size": [36, 12, 2]}], "hours": 1, "materials": 40}
+  ],
+  "looks": [
+    {"name": "Your ideas", "options": ["upper", "counter", "baskets", "shiplap", "lights"]},
+    {"name": "Just the shelves", "options": ["open_shelf"]},
+    {"name": "No sink", "options": ["open_shelf", "cabinet", "shiplap", "long_tile", "rod"]}
+  ],
+  "views": [
+    {"id": "sink", "name": "Sink Wall", "eye": [60, 74, 62], "look_at": [40, 0, 44], "fov": 78, "size": [1786, 1448]},
+    {"id": "counter", "name": "Long Wall", "eye": [84, 60, 62], "look_at": [0, 40, 40], "fov": 78, "size": [1786, 1448]}
+  ],
+  "stops": [{"id": "middle", "name": "Middle of the room", "eye": [56, 46, 62]}],
+  "walk": null
+}

@@ -121,14 +121,14 @@ def build_pdf(job_dir: Path, look_arg: str | None = None) -> Path:
     selected_set = set(q["selected"])
     unselected = [o["name"] for o in design.get("options", []) if o["id"] not in selected_set]
     not_included = [
-        "Moving personal items, laundry, or appliances out of the work area before work begins.",
+        "Moving personal items or appliances out of the work area before work begins.",
         "Repairs to hidden framing, drywall, plumbing, or wiring discovered after removal.",
         "City or county permit fees, if required by local code.",
     ]
     if unselected:
         not_included.insert(0, "Other design options not selected in this look: " + ", ".join(unselected) + ".")
 
-    meta_items = [f"<div><dt>Look</dt><dd>{html.escape(look['name'])}</dd></div>"]
+    meta_items = []
     if client:
         meta_items.append(f"<div><dt>Prepared for</dt><dd>{html.escape(client)}</dd></div>")
     meta_items.append(f"<div><dt>Date</dt><dd>{today_str}</dd></div>")

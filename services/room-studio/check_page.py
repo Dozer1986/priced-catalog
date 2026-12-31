@@ -46,9 +46,10 @@ def _expected_layers(
 
     for fid in boxes.get("FIN", []):
         if fid in on:
-            key = f"fin_{fid}-lit" if (lit and f"fin_{fid}-lit" in layers_meta) else f"fin_{fid}"
-            if key in layers_meta:
-                want.add(key)
+            for name in (f"bounce_{fid}", f"fin_{fid}"):
+                key = f"{name}-lit" if lit else name
+                if key in layers_meta:
+                    want.add(key)
             for lid in sorted(on & light_ids):
                 gk = f"U_{lid}_on_{fid}"
                 if gk in layers_meta:
@@ -613,16 +614,16 @@ def run_checks(job_dir: Path) -> dict[str, Any]:
                 shot_bgr = cv2.imdecode(np.frombuffer(png_bytes, np.uint8), cv2.IMREAD_COLOR)
                 shot_rgb = shot_bgr[:vh, :vw, ::-1].astype(np.int16)
                 ref_rgb = compose(vid, lk["options"], job_dir).astype(np.int16)
-                med = float(np.median(np.abs(shot_rgb - ref_rgb)))
+                med, p95 = np.percentile(np.abs(shot_rgb - ref_rgb), [50, 95])
                 worst_med = max(worst_med, med)
-                if med >= 3.0:
+                if med >= 3.0 or p95 >= 4.0:
                     comp_ok = False
-                    comp_detail = f"look={li} ({lk['name']}) view={vid}: median abs diff {med:.2f} >= 3.0"
+                    comp_detail = f"look={li} ({lk['name']}) view={vid}: median {med:.2f} (limit 3), 95th percentile {p95:.2f} (limit 4)"
                     break
             if not comp_ok:
                 break
         if comp_ok:
-            comp_detail = f"All {len(design.get('looks', [])) * len(view_ids)} look/view screenshots matched compose() (worst median={worst_med:.2f} < 3)"
+            comp_detail = f"All {len(design.get('looks', [])) * len(view_ids)} look/view screenshots matched compose() (worst median={worst_med:.2f})"
         add_check("looks_vs_compose", comp_ok, comp_detail)
 
         # Verify 360 look-around canvas renders if stops exist

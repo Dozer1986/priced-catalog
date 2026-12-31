@@ -204,6 +204,7 @@ const around=(()=>{
     const lit=!today&&LIGHTS.some(l=>active.has(l));
     const put=async(lname,how='source-over',scale=1)=>{
       if(!P[lname])return;
+      if(my!==reqId)return;
       const im=await load(P[lname].src);if(my!==reqId)return;
       const [x0,y0,x1,y1]=P[lname].box;
       if(scale<1){
@@ -223,14 +224,14 @@ const around=(()=>{
         if(my!==reqId)return;
       }
     };
+    const fins=FIN.filter(f=>active.has(f)),end=lit?'-lit':'';
+    for(const f of fins)await put(`bounce_${f}${end}`);
     await addGlow('');
-    for(const fid of FIN){
-      const key=lit?`fin_${fid}-lit`:`fin_${fid}`;
-      if(active.has(fid)&&layers[key]){
-        await put(key);if(my!==reqId)return;
-        await addGlow(`_on_${fid}`);
-      }
+    for(const f of fins){
+      await put(`fin_${f}${end}`);
+      await addGlow(`_on_${f}`);
     }
+    if(my!==reqId)return;
     for(const key of ORDER[stop.id]||[]){
       let baseLname,showIt;
       if(FRONT[key]){const[f,b]=FRONT[key];showIt=active.has(f)&&active.has(b);baseLname=key}

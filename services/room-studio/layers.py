@@ -254,25 +254,23 @@ def build_layers(job_dir: Path, view_filter: set[str] | None = None) -> dict[str
             _save_webp(out_dir / "room-lit.webp", show(room_lin * DIM), None, q)
             layers_meta["room-lit"] = [0, 0, w, h]
 
-        # Finishes (and dimmed -lit finish; capture indirect bounce/reflections on room fixtures)
-        fin_alpha: dict[str, np.ndarray] = {}
+        # Finishes, and in a layer of its own the light each one throws on the rest of the room (bounce_*).
+        # All bounces are drawn before any finish, so none paints the bare wall over another finish.
+        fin_masks: dict[str, np.ndarray] = {}
         for fid in plan.fins:
-            m = reader.mask(f"fin_{fid}")
+            m = fin_masks[fid] = reader.mask(f"fin_{fid}")
             fin_lin = reader.raw(f"fin_{fid}", "L")
             fin_rgb = show(fin_lin)
             bounce = np.clip((np.abs(fin_rgb - room_rgb).max(-1) - 4.0) / 6.0, 0.0, 1.0)
-            for other in plan.fins:  # its bounce must not paint the bare wall over another finish
-                if other != fid and can_be_together(plan.design, fid, other):
-                    bounce = bounce * (1.0 - reader.mask(f"fin_{other}"))
-            m_eff = fin_alpha[fid] = np.maximum(m, bounce)
-            b = bbox(m_eff)
-            if b[2] - b[0] >= 4 and m_eff.sum() >= 30:
-                x0, y0, x1, y1 = b
-                _save_webp(out_dir / f"fin_{fid}.webp", fin_rgb[y0:y1, x0:x1], m_eff[y0:y1, x0:x1], q)
-                layers_meta[f"fin_{fid}"] = list(b)
-                if plan.lights:
-                    _save_webp(out_dir / f"fin_{fid}-lit.webp", show(fin_lin * DIM)[y0:y1, x0:x1], m_eff[y0:y1, x0:x1], q)
-                    layers_meta[f"fin_{fid}-lit"] = list(b)
+            for name, alpha in ((f"bounce_{fid}", bounce * (m < 0.99)), (f"fin_{fid}", m)):
+                b = bbox(alpha)
+                if b[2] - b[0] >= 4 and alpha.sum() >= 30:
+                    x0, y0, x1, y1 = b
+                    _save_webp(out_dir / f"{name}.webp", fin_rgb[y0:y1, x0:x1], alpha[y0:y1, x0:x1], q)
+                    layers_meta[name] = list(b)
+                    if plan.lights:
+                        _save_webp(out_dir / f"{name}-lit.webp", show(fin_lin * DIM)[y0:y1, x0:x1], alpha[y0:y1, x0:x1], q)
+                        layers_meta[f"{name}-lit"] = list(b)
 
         # Light strips: a glow for the bare room, and one for each finish, which covers the first one
         for lid in plan.lights:
@@ -282,7 +280,7 @@ def build_layers(job_dir: Path, view_filter: set[str] | None = None) -> dict[str
             for fid in plan.fins:
                 if f"fin_{fid}" in layers_meta and can_be_together(plan.design, fid, lid):
                     tint = _finish_tint(reader, fid)
-                    glows[f"U_{lid}_on_{fid}"] = _glow(b_lin * tint, a_lin * tint) * fin_alpha[fid][..., None]
+                    glows[f"U_{lid}_on_{fid}"] = _glow(b_lin * tint, a_lin * tint) * fin_masks[fid][..., None]
             for name, glow in glows.items():
                 b = bbox(glow.max(-1), 4.0)
                 if b[2] - b[0] >= 4:
@@ -403,15 +401,21 @@ def compose(view: str, ids: Iterable[str], job_dir: Path | str = ".") -> np.ndar
                 g, _ = _load_webp(img_dir / f"{key}.webp")
                 im[y0:y1, x0:x1] = 255.0 - (255.0 - im[y0:y1, x0:x1]) * (1.0 - g / 255.0)
 
-    # 1. Light strips on the bare room, then each finish with the light on it
-    add_glow("")
-    for fid in boxes["FIN"]:
-        key = f"fin_{fid}-lit" if lit else f"fin_{fid}"
-        if fid in on and key in layers_meta:
+    def add_finish(kind: str, fid: str) -> None:
+        key = f"{kind}_{fid}-lit" if lit else f"{kind}_{fid}"
+        if key in layers_meta:
             x0, y0, x1, y1 = layers_meta[key]
             c, a = _load_webp(img_dir / f"{key}.webp")
             im[y0:y1, x0:x1] = im[y0:y1, x0:x1] * (1.0 - a) + c * a
-            add_glow(f"_on_{fid}")
+
+    # 1. What the finishes throw on the room, the light strips, then each finish with the light on it
+    fins = [f for f in boxes["FIN"] if f in on]
+    for fid in fins:
+        add_finish("bounce", fid)
+    add_glow("")
+    for fid in fins:
+        add_finish("fin", fid)
+        add_glow(f"_on_{fid}")
 
     # 2. Objects & front-part layers in paint order
     front_map = boxes.get("FRONT", {})

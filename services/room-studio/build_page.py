@@ -418,7 +418,17 @@ def build_page(job_dir: Path) -> Path:
             cls = "ly base-room on" + (" dim-on-lit" if light_ids else "")
             layers_html.append(layer_tag(vid, "room", vw_px, vh_px, cls, "room"))
 
-        # 2. Lights on bare room
+        def add_finish(kind: str, fid: str) -> None:
+            name = f"{kind}_{fid}"
+            if name in lmeta:
+                has_lit = f"{name}-lit" in lmeta
+                layers_html.append(layer_tag(vid, name, vw_px, vh_px, f"ly k-fin_{fid}" + (" day" if has_lit else ""), name))
+                if has_lit:
+                    layers_html.append(layer_tag(vid, f"{name}-lit", vw_px, vh_px, f"ly k-fin_{fid} lit", f"{name}-lit"))
+
+        # 2. What the finishes throw on the room, then the lights on the bare room
+        for fid in fin_ids:
+            add_finish("bounce", fid)
         for lid in sorted(light_ids):
             lname = f"U_{lid}"
             if lname in lmeta:
@@ -426,12 +436,7 @@ def build_page(job_dir: Path) -> Path:
 
         # 3. Finishes + lights on each finish (DOM order matches compose())
         for fid in fin_ids:
-            has_lit = f"fin_{fid}-lit" in lmeta and bool(light_ids)
-            if f"fin_{fid}" in lmeta:
-                cls = f"ly k-fin_{fid}" + (" day" if has_lit else (" dim-on-lit" if light_ids else ""))
-                layers_html.append(layer_tag(vid, f"fin_{fid}", vw_px, vh_px, cls, f"fin_{fid}"))
-            if has_lit:
-                layers_html.append(layer_tag(vid, f"fin_{fid}-lit", vw_px, vh_px, f"ly k-fin_{fid} lit", f"fin_{fid}-lit"))
+            add_finish("fin", fid)
             for lid in sorted(light_ids):
                 gname = f"U_{lid}_on_{fid}"
                 if gname in lmeta:

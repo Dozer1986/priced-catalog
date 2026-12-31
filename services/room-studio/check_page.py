@@ -404,6 +404,8 @@ def run_checks(job_dir: Path) -> dict[str, Any]:
                         when: document.querySelector('.when').textContent.trim(),
                         note: visNote,
                         rowPrices,
+                        partVis: getComputedStyle(document.querySelector('.part-row')).display !== 'none',
+                        minVis: getComputedStyle(document.querySelector('.min-row')).display !== 'none',
                         views,
                     };
                 }""",
@@ -421,6 +423,14 @@ def run_checks(job_dir: Path) -> dict[str, Any]:
             if snap["note"] != expected_note:
                 js_ok = False
                 js_detail = f"Trial {trial} ({dom_ids}): note={snap['note']!r} != {expected_note!r}"
+                break
+            if snap["partVis"] != (q["part_days"] > 0):
+                js_ok = False
+                js_detail = f"Trial {trial} ({dom_ids}): part-row visible={snap['partVis']} != {q['part_days'] > 0}"
+                break
+            if snap["minVis"] != (q["min_adjustment"] > 0):
+                js_ok = False
+                js_detail = f"Trial {trial} ({dom_ids}): min-row visible={snap['minVis']} != {q['min_adjustment'] > 0}"
                 break
 
             row_sum = sum(0 if p == "Included" else int(p.replace("$", "").replace(",", "")) for p in snap["rowPrices"])
@@ -496,6 +506,8 @@ def run_checks(job_dir: Path) -> dict[str, Any]:
                         counters: csBody.counterReset,
                         whenAfter,
                         note: visNote,
+                        partVis: getComputedStyle(document.querySelector('.part-row')).display !== 'none',
+                        minVis: getComputedStyle(document.querySelector('.min-row')).display !== 'none',
                         views,
                     };
                 }""",
@@ -512,6 +524,14 @@ def run_checks(job_dir: Path) -> dict[str, Any]:
             if snap["note"] != expected_note:
                 nojs_ok = False
                 nojs_detail = f"No-JS trial {trial}: note {snap['note']!r} != {expected_note!r}"
+                break
+            if snap["partVis"] != (q["part_days"] > 0):
+                nojs_ok = False
+                nojs_detail = f"No-JS trial {trial} ({dom_ids}): part-row visible={snap['partVis']} != {q['part_days'] > 0}"
+                break
+            if snap["minVis"] != (q["min_adjustment"] > 0):
+                nojs_ok = False
+                nojs_detail = f"No-JS trial {trial} ({dom_ids}): min-row visible={snap['minVis']} != {q['min_adjustment'] > 0}"
                 break
             if q["days"] == 1 and "about 1 working day" not in snap["whenAfter"]:
                 nojs_ok = False

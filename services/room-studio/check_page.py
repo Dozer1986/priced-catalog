@@ -120,7 +120,7 @@ def _check_pdf(job_dir: Path, design: dict[str, Any], prices: dict[str, Any]) ->
     look_opts = looks[0]["options"] if looks else []
     q = quote(design, prices, look_opts)
 
-    allowed_dollars = {q["total"], q["travel"], q["min_adjustment"], *(it["price"] for it in q["items"])}
+    allowed_dollars = {q["total"], q["part_days"], q["min_adjustment"], *(it["price"] for it in q["items"])}
     found_dollars = [int(x.replace(",", "")) for x in re.findall(r"\$([\d,]+)", pdf_txt)]
     if q["total"] not in found_dollars:
         return False, f"PDF total ${q['total']:,} not found in PDF text (found {found_dollars})"
@@ -389,7 +389,7 @@ def run_checks(job_dir: Path) -> dict[str, Any]:
                 """viewIds => {
                     const visNote = [...document.querySelectorAll('.price-note span')]
                         .find(s => getComputedStyle(s).display !== 'none')?.textContent.trim() || '';
-                    const rowPrices = [...document.querySelectorAll('.list-row, .travel-row, .min-row')]
+                    const rowPrices = [...document.querySelectorAll('.list-row, .part-row, .min-row')]
                         .filter(r => getComputedStyle(r).display !== 'none')
                         .map(r => r.querySelector('b').textContent.trim());
                     const views = {};
@@ -491,7 +491,7 @@ def run_checks(job_dir: Path) -> dict[str, Any]:
                     return {
                         tot: parseInt(csRoot.getPropertyValue('--tot'), 10),
                         days: parseInt(csRoot.getPropertyValue('--days'), 10),
-                        travel: parseInt(csRoot.getPropertyValue('--travel'), 10),
+                        part: parseInt(csRoot.getPropertyValue('--part'), 10),
                         gap: parseInt(csRoot.getPropertyValue('--gap'), 10),
                         counters: csBody.counterReset,
                         whenAfter,
@@ -501,7 +501,7 @@ def run_checks(job_dir: Path) -> dict[str, Any]:
                 }""",
                 view_ids,
             )
-            if snap["tot"] != q["total"] or snap["days"] != q["days"] or snap["travel"] != q["travel"] or snap["gap"] != q["min_adjustment"]:
+            if snap["tot"] != q["total"] or snap["days"] != q["days"] or snap["part"] != q["part_days"] or snap["gap"] != q["min_adjustment"]:
                 nojs_ok = False
                 nojs_detail = f"No-JS trial {trial} ({dom_ids}): css={snap} != quote={q}"
                 break

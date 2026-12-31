@@ -156,11 +156,11 @@ def _line_raw_cost(line: dict[str, Any], prices: dict[str, Any]) -> Decimal:
 
 
 def option_price(opt: dict[str, Any], prices: dict[str, Any]) -> int:
-    """Whole-dollar price (round half up) for one option, including private lines."""
+    """Whole-dollar price (round half up) for one option, including private lines and travel for its own days."""
     raw = _line_raw_cost(opt, prices)
     for priv in opt.get("private") or ():
         raw += _line_raw_cost(priv, prices)
-    return round_half_up(raw)
+    return round_half_up(raw + _option_days_dec(opt) * Decimal(str(prices["drive"])))
 
 
 def _option_hours_dec(opt: dict[str, Any]) -> Decimal:
@@ -266,7 +266,7 @@ def is_final_price(room: dict[str, Any], design: dict[str, Any], ids: Iterable[s
 
 
 def quote(design: dict[str, Any], prices: dict[str, Any], ids: Iterable[str]) -> dict[str, Any]:
-    """Compute option prices, working days, travel, and total for selected ``ids``."""
+    """Compute option prices (travel folded in), working days, and total for selected ``ids``."""
     active = selected(design, ids)
     if not active:
         return {
@@ -276,7 +276,7 @@ def quote(design: dict[str, Any], prices: dict[str, Any], ids: Iterable[str]) ->
             "work_days": 0,
             "days": 0,
             "subtotal": 0,
-            "travel": 0,
+            "part_days": 0,
             "min_adjustment": 0,
             "total": 0,
         }
@@ -303,9 +303,10 @@ def quote(design: dict[str, Any], prices: dict[str, Any], ids: Iterable[str]) ->
 
     work_days = int(total_work_days.to_integral_value(rounding=ROUND_CEILING))
     days = work_days + max_dry
-    travel = round_half_up(Decimal(days) * Decimal(str(prices["drive"])))
+    # Trips no single option's price covers: the last part day, and drying days
+    part_days = round_half_up((Decimal(days) - total_work_days) * Decimal(str(prices["drive"])))
     subtotal = sum(item["price"] for item in items)
-    raw_total = subtotal + travel
+    raw_total = subtotal + part_days
     min_visit = round_half_up(Decimal(str(prices["smallest_visit"])))
     total = max(min_visit, raw_total)
     return {
@@ -315,7 +316,7 @@ def quote(design: dict[str, Any], prices: dict[str, Any], ids: Iterable[str]) ->
         "work_days": work_days,
         "days": days,
         "subtotal": subtotal,
-        "travel": travel,
+        "part_days": part_days,
         "min_adjustment": total - raw_total,
         "total": total,
     }
@@ -341,7 +342,7 @@ def main(argv: list[str] | None = None) -> int:
     design = json.loads((job_dir / "design.json").read_text(encoding="utf-8"))
     if args.rest:
         q = quote(design, prices, args.rest)
-        print(f"Total: ${q['total']:,}  ({q['days']} days, travel ${q['travel']:,})")
+        print(f"Total: ${q['total']:,}  ({q['days']} days)")
         for item in q["items"]:
             print(f"  {item['name']}: ${item['price']:,}")
         return 0

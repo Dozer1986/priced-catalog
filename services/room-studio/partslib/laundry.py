@@ -224,11 +224,11 @@ def build_base_cabinet(size, M=None, group=None, doors: int = 2, color: str | No
         shaker_door(M, 0.2, W - 0.2, D - T, D, z_split + 0.1, H - 0.2, cab_mat, pal["black"], "center_top", group),
     ]
     if doors == 1:
-        objs.append(shaker_door(M, 0.2, W - 0.2, D - T, D, toe_h + 0.2, z_split - 0.1, cab_mat, pal["black"], "r", group))
+        objs.append(shaker_door(M, 0.2, W - 0.2, D - T, D, toe_h + 0.2, z_split - 0.1, cab_mat, pal["black"], "top_r", group))
     else:
         dw = (W - 0.52) / 2.0
-        objs.append(shaker_door(M, 0.2, 0.2 + dw, D - T, D, toe_h + 0.2, z_split - 0.1, cab_mat, pal["black"], "r", group))
-        objs.append(shaker_door(M, 0.32 + dw, W - 0.2, D - T, D, toe_h + 0.2, z_split - 0.1, cab_mat, pal["black"], "l", group))
+        objs.append(shaker_door(M, 0.2, 0.2 + dw, D - T, D, toe_h + 0.2, z_split - 0.1, cab_mat, pal["black"], "top_r", group))
+        objs.append(shaker_door(M, 0.32 + dw, W - 0.2, D - T, D, toe_h + 0.2, z_split - 0.1, cab_mat, pal["black"], "top_l", group))
     return objs
 
 

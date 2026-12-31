@@ -1,0 +1,40 @@
+{
+  "version": 1,
+  "kind": "room",
+  "name": "Sample bar and lounge",
+  "ceiling": {"value": 96, "source": "taped"},
+  "walls": [
+    {"id": "back", "name": "Bar Wall", "length": {"value": 168, "source": "taped"}, "turn": 90},
+    {"id": "right", "name": "Window Wall", "length": {"value": 144, "source": "fitted"}, "turn": 90},
+    {"id": "front", "name": "Entry Wall", "length": {"value": 168, "source": "fitted"}, "turn": 90},
+    {"id": "left", "name": "Lounge Wall", "length": {"value": 144, "source": "fitted"}, "turn": 90}
+  ],
+  "openings": [
+    {"id": "door", "kind": "door", "wall": "front", "at": 124, "width": 32, "height": 80, "z": 0, "hinge": "start", "swing": "in", "source": "fitted"},
+    {"id": "window", "kind": "window", "wall": "right", "at": 36, "width": 44, "height": 42, "z": 36, "source": "fitted"}
+  ],
+  "surfaces": {
+    "walls": {"finish": "paint", "color": "#d4cab8"},
+    "ceiling": {"finish": "paint", "color": "#edeae2"},
+    "floor": {"finish": "carpet", "color": "#726d65"},
+    "base": {"finish": "base", "color": "#f0eee8", "height": 3.5}
+  },
+  "things": [
+    {"id": "sofa1", "part": "sofa", "wall": "left", "at": 30, "off": 2, "z": 0, "size": [84, 36, 33], "source": "fitted"},
+    {"id": "side1", "part": "side_table", "wall": "left", "at": 6, "off": 4, "z": 0, "size": [20, 20, 22], "source": "fitted"},
+    {"id": "rug1", "part": "rug", "wall": "left", "at": 24, "off": 18, "z": 0, "size": [96, 72, 0.35], "source": "guessed"},
+    {"id": "art1", "part": "picture_frame", "wall": "left", "at": 60, "z": 48, "size": [24, 1.5, 30], "source": "guessed"},
+    {"id": "chair1", "part": "lounge_chair", "wall": "right", "at": 88, "off": 4, "z": 0, "size": [32, 34, 32], "source": "fitted"},
+    {"id": "desk1", "part": "desk", "wall": "front", "at": 52, "off": 0, "z": 0, "size": [60, 28, 30], "source": "fitted"},
+    {"id": "ochair1", "part": "office_chair", "wall": "front", "at": 70, "off": 28, "z": 0, "size": [25, 25, 40], "source": "fitted"},
+    {"id": "file1", "part": "file_cabinet", "wall": "front", "at": 30, "off": 0, "z": 0, "size": [18, 22, 29], "drawers": 2, "source": "guessed"},
+    {"id": "fridge1", "part": "under_counter_fridge", "wall": "back", "at": 90, "off": 0, "z": 0, "size": [24, 23.5, 34], "source": "fitted"},
+    {"id": "books1", "part": "bookcase", "wall": "back", "at": 118, "off": 0, "z": 0, "size": [36, 12, 72], "source": "fitted"},
+    {"id": "tv1", "part": "tv", "wall": "right", "at": 88, "z": 44, "size": [48, 2.5, 28], "source": "guessed"}
+  ],
+  "lights": [
+    {"id": "can1", "part": "ceiling_can", "x": 52, "y": 72, "source": "guessed"},
+    {"id": "can2", "part": "ceiling_can", "x": 116, "y": 72, "source": "guessed"}
+  ],
+  "photos": []
+}

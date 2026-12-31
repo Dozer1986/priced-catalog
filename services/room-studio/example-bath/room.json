@@ -1,0 +1,32 @@
+{
+  "version": 1,
+  "kind": "room",
+  "name": "Sample bathroom",
+  "ceiling": {"value": 96, "source": "taped"},
+  "walls": [
+    {"id": "back", "name": "Shower Wall", "length": {"value": 108, "source": "taped"}, "turn": 90},
+    {"id": "right", "name": "Window Wall", "length": {"value": 96, "source": "fitted"}, "turn": 90},
+    {"id": "front", "name": "Door Wall", "length": {"value": 108, "source": "fitted"}, "turn": 90},
+    {"id": "left", "name": "Vanity Wall", "length": {"value": 96, "source": "fitted"}, "turn": 90}
+  ],
+  "openings": [
+    {"id": "door", "kind": "door", "wall": "front", "at": 70, "width": 30, "height": 80, "z": 0, "hinge": "start", "swing": "in", "source": "fitted"},
+    {"id": "window", "kind": "window", "wall": "right", "at": 36, "width": 28, "height": 34, "z": 48, "source": "fitted"}
+  ],
+  "surfaces": {
+    "walls": {"finish": "paint", "color": "#cfd4d2"},
+    "ceiling": {"finish": "paint", "color": "#f0eee9"},
+    "floor": {"finish": "floor_tile", "color": "#d8d4cc"},
+    "base": {"finish": "base", "color": "#f0eee8", "height": 3.5}
+  },
+  "things": [
+    {"id": "shower1", "part": "shower", "wall": "back", "at": 0, "z": 0, "size": [48, 36, 84], "source": "fitted"},
+    {"id": "toilet1", "part": "toilet", "wall": "back", "at": 56, "z": 0, "size": [18, 28.5, 30], "source": "fitted"},
+    {"id": "towel1", "part": "towel_bar", "wall": "right", "at": 68, "z": 46, "size": [24, 3.2, 2.5], "source": "guessed"}
+  ],
+  "lights": [
+    {"id": "can1", "part": "ceiling_can", "x": 36, "y": 48, "source": "guessed"},
+    {"id": "can2", "part": "ceiling_can", "x": 76, "y": 48, "source": "guessed"}
+  ],
+  "photos": []
+}

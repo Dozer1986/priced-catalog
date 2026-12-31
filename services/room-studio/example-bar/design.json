@@ -1,0 +1,82 @@
+{
+  "version": 1,
+  "title": "Bar and lounge concept",
+  "options": [
+    {
+      "id": "bar_closed",
+      "group": "bar",
+      "name": "Bar cabinet (doors closed)",
+      "text": "Wide bar cabinet with upper lit shelves and glass doors.",
+      "parts": [
+        {"part": "bar_cabinet", "wall": "back", "at": 26, "z": 0, "size": [60, 20, 82], "open": false}
+      ],
+      "hours": 4,
+      "materials": 950
+    },
+    {
+      "id": "bar_open",
+      "group": "bar",
+      "name": "Bar cabinet (doors open)",
+      "text": "Wide bar cabinet with pocket doors slid back into the sides.",
+      "parts": [
+        {"part": "bar_cabinet", "wall": "back", "at": 26, "z": 0, "size": [60, 20, 82], "open": true}
+      ],
+      "hours": 4,
+      "materials": 950
+    },
+    {
+      "id": "high_top",
+      "name": "High-top table and stools",
+      "text": "Bar-height table with two stools.",
+      "parts": [
+        {"part": "high_top_table", "wall": "back", "at": 64, "off": 40, "z": 0, "size": [42, 24, 42]},
+        {"part": "stool_back", "wall": "back", "at": 66, "off": 66, "z": 0, "size": [17, 18, 41]},
+        {"part": "stool_back", "wall": "back", "at": 87, "off": 66, "z": 0, "size": [17, 18, 41]}
+      ],
+      "hours": 2,
+      "materials": 620
+    },
+    {
+      "id": "pendant_light",
+      "name": "Bar pendant light",
+      "text": "Warm hanging pendant over the high-top table.",
+      "needs": "high_top",
+      "near": ["high_top"],
+      "parts": [
+        {"part": "pendant", "wall": "back", "at": 78, "off": 45, "z": 64, "size": [14, 14, 32]}
+      ],
+      "hours": 2,
+      "materials": 180
+    },
+    {
+      "id": "wood_wall",
+      "name": "Dark wood paneling",
+      "text": "Vertical dark wood panels with trim on the bar wall.",
+      "finish": {"kind": "wood_panel", "wall": "back", "from": 0, "to": 96, "panel": 12, "color": "#3e2b1d", "trim": true},
+      "hours": 6,
+      "materials": 540
+    },
+    {
+      "id": "lamp",
+      "name": "Floor lamp",
+      "text": "Warm fabric-shade floor lamp by the sofa.",
+      "parts": [
+        {"part": "floor_lamp", "wall": "left", "at": 118, "off": 6, "z": 0, "size": [16, 16, 62]}
+      ],
+      "hours": 0.5,
+      "materials": 160
+    }
+  ],
+  "looks": [
+    {"name": "Evening bar", "options": ["bar_closed", "high_top", "pendant_light", "wood_wall", "lamp"]},
+    {"name": "Open bar", "options": ["bar_open", "high_top"]}
+  ],
+  "views": [
+    {"id": "bar_view", "name": "Bar Wall", "eye": [148, 124, 58], "look_at": [56, 20, 42], "fov": 78, "size": [1400, 1050]},
+    {"id": "lounge_view", "name": "Lounge Wall", "eye": [148, 26, 58], "look_at": [36, 92, 38], "fov": 78, "size": [1400, 1050]}
+  ],
+  "stops": [
+    {"id": "center", "name": "Middle of the room", "eye": [114, 96, 60]}
+  ],
+  "walk": null
+}

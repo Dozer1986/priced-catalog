@@ -1,0 +1,38 @@
+{
+  "version": 1,
+  "kind": "room",
+  "name": "Sample kitchen",
+  "ceiling": {"value": 96, "source": "taped"},
+  "walls": [
+    {"id": "back", "name": "Range Wall", "length": {"value": 168, "source": "taped"}, "turn": 90},
+    {"id": "right", "name": "Pantry Wall", "length": {"value": 144, "source": "fitted"}, "turn": 90},
+    {"id": "front", "name": "Entry Wall", "length": {"value": 168, "source": "fitted"}, "turn": 90},
+    {"id": "left", "name": "Sink Wall", "length": {"value": 144, "source": "fitted"}, "turn": 90}
+  ],
+  "openings": [
+    {"id": "door", "kind": "door", "wall": "front", "at": 126, "width": 32, "height": 80, "z": 0, "hinge": "start", "swing": "in", "source": "fitted"},
+    {"id": "window", "kind": "window", "wall": "left", "at": 69, "width": 42, "height": 38, "z": 42, "source": "fitted"}
+  ],
+  "surfaces": {
+    "walls": {"finish": "paint", "color": "#d6d2c8"},
+    "ceiling": {"finish": "paint", "color": "#f2efe8"},
+    "floor": {"finish": "plank", "color": "#8f6d4a"},
+    "base": {"finish": "base", "color": "#f2f0ea", "height": 3.5}
+  },
+  "things": [
+    {"id": "corner1", "part": "corner_base", "wall": "back", "at": 0, "z": 0, "size": [36, 36, 34.5], "source": "fitted"},
+    {"id": "drawer1", "part": "drawer_base", "wall": "back", "at": 36, "z": 0, "size": [24, 24, 34.5], "source": "fitted"},
+    {"id": "range1", "part": "range", "wall": "back", "at": 60, "z": 0, "size": [30, 27, 36], "source": "fitted"},
+    {"id": "drawer2", "part": "drawer_base", "wall": "back", "at": 90, "z": 0, "size": [24, 24, 34.5], "source": "fitted"},
+    {"id": "fridge1", "part": "fridge", "wall": "back", "at": 114, "z": 0, "size": [36, 30, 70], "source": "fitted"},
+    {"id": "pantry1", "part": "tall_cabinet", "wall": "right", "at": 34, "z": 0, "size": [24, 24, 84], "source": "fitted"},
+    {"id": "sink1", "part": "sink_base", "wall": "left", "at": 72, "z": 0, "size": [36, 24, 36], "source": "fitted"},
+    {"id": "dw1", "part": "dishwasher", "wall": "left", "at": 48, "z": 0, "size": [24, 24, 34], "source": "fitted"}
+  ],
+  "lights": [
+    {"id": "can1", "part": "ceiling_can", "x": 52, "y": 54, "source": "guessed"},
+    {"id": "can2", "part": "ceiling_can", "x": 116, "y": 54, "source": "guessed"},
+    {"id": "can3", "part": "ceiling_can", "x": 84, "y": 108, "source": "guessed"}
+  ],
+  "photos": []
+}

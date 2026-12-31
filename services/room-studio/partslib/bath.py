@@ -12,6 +12,7 @@ from partslib._helpers import (
     pal_and_frame,
     shade_mat,
     sink_countertop,
+    u_handle,
 )
 
 
@@ -37,10 +38,15 @@ def build_vanity(size, M=None, group=None, doors: int = 2, color: str | None = N
     top_t = 1.25
     cab_z1 = H - top_t
     T = 0.75
+    cav_z = cab_z1 - 6.0
 
     objs = [
         box(0.4, W - 0.4, 0.0, max(0.5, D - 3.0), 0.0, toe_h, pal["toe"], 0.0, M, group),
-        box(0.0, W, 0.0, max(0.5, D - T - 0.3), toe_h, cab_z1, cab_mat, 0.04, M, group),
+        # Lower carcass + left/right cheeks + back wall (open top center so sink bowl drops in cleanly)
+        box(0.0, W, 0.0, max(0.5, D - T - 0.3), toe_h, cav_z, cab_mat, 0.04, M, group),
+        box(0.0, 2.0, 0.0, max(0.5, D - T - 0.3), cav_z, cab_z1, cab_mat, 0.04, M, group),
+        box(W - 2.0, W, 0.0, max(0.5, D - T - 0.3), cav_z, cab_z1, cab_mat, 0.04, M, group),
+        box(2.0, W - 2.0, 0.0, 0.75, cav_z, cab_z1, cab_mat, 0.02, M, group),
     ]
     if doors == 1:
         objs.append(shaker_door(M, 0.25, W - 0.25, D - T - 0.3, D - 0.3, toe_h + 0.2, cab_z1 - 0.2, cab_mat, pal["black"], "r", group))
@@ -137,7 +143,7 @@ def build_shower(size, M=None, group=None, color: str | None = None, **_params):
         # Door hinges & tubular pull handle
         box(W - 2.4, W - 1.35, D - 1.65, D - 0.85, pan_h + 8.0, pan_h + 11.0, hw_mat, 0.04, M, group),
         box(W - 2.4, W - 1.35, D - 1.65, D - 0.85, glass_z1 - 12.0, glass_z1 - 9.0, hw_mat, 0.04, M, group),
-        tube([(door_split + 2.4, D - 1.0, 36.0), (door_split + 2.4, D + 0.8, 36.0), (door_split + 2.4, D + 0.8, 46.0), (door_split + 2.4, D - 1.0, 46.0)], 0.35, hw_mat, M=M, group=group),
+        *u_handle(door_split + 2.4, door_split + 2.4, D - 1.0, 1.8, 36.0, 46.0, 0.34, hw_mat, M, group),
         # Back-wall mixing valve & rainfall showerhead
         disc((W * 0.5, 0.1, 44.0), 3.0, 0.4, hw_mat, "Y", 0.08, M=M, group=group),
         tube([(W * 0.5, 0.5, 44.0), (W * 0.5, 2.2, 44.0), (W * 0.5, 2.2, 40.5)], 0.45, hw_mat, M=M, group=group),

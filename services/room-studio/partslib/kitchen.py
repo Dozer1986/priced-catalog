@@ -9,12 +9,13 @@ from partslib._helpers import (
     color_mat,
     pal_and_frame,
     sink_countertop,
+    u_handle,
 )
 
 
 @register_part("range", (30.0, 27.0, 36.0), (True, True, True), extra_params=("color",))
 def build_range(size, M=None, group=None, color: str | None = None, **_params):
-    from ._geo import box, disc, tube
+    from ._geo import box, disc
 
     pal, M = pal_and_frame(M)
     W, D, H = size
@@ -34,8 +35,8 @@ def build_range(size, M=None, group=None, color: str | None = None, **_params):
         box(3.4, W - 3.4, D - 0.25, D - 0.08, 9.5, H - ctrl_h - 4.2, pal["glass"], 0.06, M, group),
         box(0.4, W - 0.4, D - 1.2, D - 0.2, toe_h + 0.2, 5.8, body_mat, 0.1, M, group),
         # Oven & drawer handles
-        tube([(2.5, D - 0.2, H - ctrl_h - 2.4), (2.5, D + 1.1, H - ctrl_h - 2.4), (W - 2.5, D + 1.1, H - ctrl_h - 2.4), (W - 2.5, D - 0.2, H - ctrl_h - 2.4)], 0.34, pal["chrome"], M=M, group=group),
-        tube([(4.0, D - 0.2, 4.6), (4.0, D + 0.85, 4.6), (W - 4.0, D + 0.85, 4.6), (W - 4.0, D - 0.2, 4.6)], 0.26, pal["chrome"], M=M, group=group),
+        *u_handle(2.5, W - 2.5, D - 0.2, 1.3, H - ctrl_h - 2.4, H - ctrl_h - 2.4, 0.34, pal["chrome"], M, group),
+        *u_handle(4.0, W - 4.0, D - 0.2, 1.05, 4.6, 4.6, 0.26, pal["chrome"], M, group),
         # Digital clock display
         box(W / 2.0 - 2.4, W / 2.0 + 2.4, D - 0.35, D - 0.2, H - ctrl_h + 0.8, H - ctrl_h + 2.1, pal["blue"], 0.02, M, group),
     ]
@@ -52,7 +53,7 @@ def build_range(size, M=None, group=None, color: str | None = None, **_params):
 
 @register_part("fridge", (36.0, 30.0, 70.0), (True, True, True), extra_params=("color",))
 def build_fridge(size, M=None, group=None, color: str | None = None, **_params):
-    from ._geo import box, tube
+    from ._geo import box
 
     pal, M = pal_and_frame(M)
     W, D, H = size
@@ -66,22 +67,22 @@ def build_fridge(size, M=None, group=None, color: str | None = None, **_params):
         box(0.0, W, 0.0, dv0, toe_h, H, body_mat, 0.14, M, group),
         # Bottom freezer drawer + horizontal handle
         box(0.25, W - 0.25, dv0, dv1, toe_h + 0.2, frz_z1, body_mat, 0.18, M, group),
-        tube([(3.5, dv1, frz_z1 - 2.0), (3.5, dv1 + 1.2, frz_z1 - 2.0), (W - 3.5, dv1 + 1.2, frz_z1 - 2.0), (W - 3.5, dv1, frz_z1 - 2.0)], 0.34, pal["chrome"], M=M, group=group),
+        *u_handle(3.5, W - 3.5, dv1, 1.2, frz_z1 - 2.0, frz_z1 - 2.0, 0.34, pal["chrome"], M, group),
         # Left & right French doors
         box(0.25, mid - 0.15, dv0, dv1, frz_z1 + 0.4, H - 0.2, body_mat, 0.18, M, group),
         box(mid + 0.15, W - 0.25, dv0, dv1, frz_z1 + 0.4, H - 0.2, body_mat, 0.18, M, group),
         # Ice/water dispenser recess on left door
         box(mid * 0.35, mid * 0.72, dv1 - 0.7, dv1 + 0.02, frz_z1 + 14.0, frz_z1 + 24.5, pal["dark"], 0.06, M, group),
         # Vertical French-door handles
-        tube([(mid - 1.9, dv1, frz_z1 + 5.0), (mid - 1.9, dv1 + 1.3, frz_z1 + 5.0), (mid - 1.9, dv1 + 1.3, H - 6.0), (mid - 1.9, dv1, H - 6.0)], 0.36, pal["chrome"], M=M, group=group),
-        tube([(mid + 1.9, dv1, frz_z1 + 5.0), (mid + 1.9, dv1 + 1.3, frz_z1 + 5.0), (mid + 1.9, dv1 + 1.3, H - 6.0), (mid + 1.9, dv1, H - 6.0)], 0.36, pal["chrome"], M=M, group=group),
+        *u_handle(mid - 1.9, mid - 1.9, dv1, 1.3, frz_z1 + 5.0, H - 6.0, 0.36, pal["chrome"], M, group),
+        *u_handle(mid + 1.9, mid + 1.9, dv1, 1.3, frz_z1 + 5.0, H - 6.0, 0.36, pal["chrome"], M, group),
     ]
     return objs
 
 
 @register_part("dishwasher", (24.0, 24.0, 34.0), (True, True, True), extra_params=("color",))
 def build_dishwasher(size, M=None, group=None, color: str | None = None, **_params):
-    from ._geo import box, tube
+    from ._geo import box
 
     pal, M = pal_and_frame(M)
     W, D, H = size
@@ -93,7 +94,7 @@ def build_dishwasher(size, M=None, group=None, color: str | None = None, **_para
         box(0.25, W - 0.25, D - 1.1, D - 0.15, toe_h + 0.2, H - 0.2, body_mat, 0.14, M, group),
         box(W * 0.25, W * 0.75, D - 0.2, D - 0.05, H - 1.6, H - 0.8, pal["dark"], 0.02, M, group),
         box(W * 0.5 - 1.2, W * 0.5 + 1.2, D - 0.08, D + 0.02, H - 1.35, H - 1.05, pal["blue"], 0.0, M, group),
-        tube([(2.5, D - 0.15, H - 4.0), (2.5, D + 1.0, H - 4.0), (W - 2.5, D + 1.0, H - 4.0), (W - 2.5, D - 0.15, H - 4.0)], 0.30, pal["chrome"], M=M, group=group),
+        *u_handle(2.5, W - 2.5, D - 0.15, 1.15, H - 4.0, H - 4.0, 0.30, pal["chrome"], M, group),
     ]
 
 
@@ -156,10 +157,14 @@ def build_sink_base(size, M=None, group=None, doors: int = 2, color: str | None 
     false_h = min(6.0, cab_z1 * 0.2)
     z_split = cab_z1 - false_h
     T = 0.75
+    cav_z = cab_z1 - 7.8
 
     objs = [
         box(0.4, W - 0.4, 0.0, max(0.5, D - 3.0), 0.0, toe_h, pal["toe"], 0.0, M, group),
-        box(0.0, W, 0.0, max(0.5, D - T - 0.5), toe_h, cab_z1, cab_mat, 0.04, M, group),
+        box(0.0, W, 0.0, max(0.5, D - T - 0.5), toe_h, cav_z, cab_mat, 0.04, M, group),
+        box(0.0, 2.0, 0.0, max(0.5, D - T - 0.5), cav_z, cab_z1, cab_mat, 0.04, M, group),
+        box(W - 2.0, W, 0.0, max(0.5, D - T - 0.5), cav_z, cab_z1, cab_mat, 0.04, M, group),
+        box(2.0, W - 2.0, 0.0, 0.75, cav_z, cab_z1, cab_mat, 0.02, M, group),
         shaker_door(M, 0.25, W - 0.25, D - T - 0.5, D - 0.5, z_split + 0.1, cab_z1 - 0.15, cab_mat, pal["black"], "none", group),
     ]
     if doors == 1:

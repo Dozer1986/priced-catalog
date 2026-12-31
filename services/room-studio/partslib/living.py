@@ -13,6 +13,7 @@ from partslib._helpers import (
     emissive_mat,
     pal_and_frame,
     shade_mat,
+    u_handle,
     wall_matrix,
 )
 
@@ -217,7 +218,7 @@ def build_under_counter_fridge(size, M=None, group=None, color: str | None = Non
         box(fw, W - fw, dv0, dv1, dz0, dz0 + fw, trim_mat, 0.08, M, group),
         box(fw, W - fw, dv0, dv1, dz1 - fw, dz1, trim_mat, 0.08, M, group),
         box(fw, W - fw, dv0 + 0.35, dv1 - 0.35, dz0 + fw, dz1 - fw, glass_m, 0.0, M, group),
-        tube([(W - 1.1, dv1, dz0 + 3.0), (W - 1.1, D + 1.1, dz0 + 3.0), (W - 1.1, D + 1.1, dz1 - 3.0), (W - 1.1, dv1, dz1 - 3.0)], 0.38, trim_mat, M=M, group=group),
+        *u_handle(W - 1.1, W - 1.1, dv1, 1.2, dz0 + 3.0, dz1 - 3.0, 0.36, trim_mat, M, group),
     ])
     return objs
 

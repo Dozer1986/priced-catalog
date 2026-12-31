@@ -169,23 +169,63 @@ def cabinet_drawer_front(M, u0: float, u1: float, v0: float, v1: float,
     return objs
 
 
+def u_handle(u0: float, u1: float, v_face: float, out: float, z0: float, z1: float,
+             r: float, m, M, group: list | None = None):
+    """Crisp straight U-shaped bar handle (vertical when u0==u1, horizontal when z0==z1)."""
+    from partslib._geo import disc, tube
+
+    v_bar = v_face + out
+    objs = [
+        tube([(u0, v_face, z0), (u0, v_bar, z0)], r, m, M=M, group=group),
+        tube([(u1, v_face, z1), (u1, v_bar, z1)], r, m, M=M, group=group),
+        tube([(u0, v_bar, z0), (u1, v_bar, z1)], r, m, M=M, group=group),
+    ]
+    for u, z in ((u0, z0), (u1, z1)):
+        objs.append(disc((u, v_bar, z - r), r, 2 * r, m, "Z", r * 0.3, n=16, M=M, group=group))
+    return objs
+
+
 def sink_countertop(M, W: float, D: float, z0: float, z1: float,
                     bowl_w: float, bowl_d: float, bowl_depth: float,
                     top_mat, bowl_mat, drain_mat, faucet_mat,
                     group: list | None = None, *, pullout: bool = False):
-    """Build a 4-piece bevelled counter deck around a recessed sink bowl with drain and faucet."""
-    from partslib._geo import box, disc, get_palette, tub
+    """Build a seamless counter deck around a recessed sink bowl with drain and faucet."""
+    import bmesh
+    import bpy
+    from partslib._geo import disc, get_palette, link, tub
 
     bw = min(bowl_w, W - 4.0)
     bd = min(bowl_d, D - 6.0)
     bu0, bu1 = (W - bw) / 2.0, (W + bw) / 2.0
     bv0 = max(3.6, (D - bd) * 0.58)
     bv1 = bv0 + bd
+
+    # Seamless countertop slab with rectangular sink cutout (no bevel seams across the deck)
+    bm = bmesh.new()
+    outer_b = [bm.verts.new(p) for p in ((0, 0, z0), (W, 0, z0), (W, D, z0), (0, D, z0))]
+    outer_t = [bm.verts.new(p) for p in ((0, 0, z1), (W, 0, z1), (W, D, z1), (0, D, z1))]
+    inner_b = [bm.verts.new(p) for p in ((bu0, bv0, z0), (bu1, bv0, z0), (bu1, bv1, z0), (bu0, bv1, z0))]
+    inner_t = [bm.verts.new(p) for p in ((bu0, bv0, z1), (bu1, bv0, z1), (bu1, bv1, z1), (bu0, bv1, z1))]
+    for i in range(4):
+        j = (i + 1) % 4
+        bm.faces.new((outer_b[i], outer_b[j], outer_t[j], outer_t[i]))
+        bm.faces.new((inner_t[i], inner_t[j], inner_b[j], inner_b[i]))
+        bm.faces.new((outer_t[i], outer_t[j], inner_t[j], inner_t[i]))
+        bm.faces.new((inner_b[i], inner_b[j], outer_b[j], outer_b[i]))
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
+    me = bpy.data.meshes.new("rs_sink_deck")
+    bm.to_mesh(me)
+    bm.free()
+    deck = bpy.data.objects.new("rs_sink_deck", me)
+    link(deck, group)
+    me.materials.append(top_mat)
+    deck.matrix_world = M
+    bev = deck.modifiers.new("b", "BEVEL")
+    bev.width = 0.08
+    bev.segments = 2
+
     objs = [
-        box(0.0, bu0, 0.0, D, z0, z1, top_mat, 0.08, M, group),
-        box(bu1, W, 0.0, D, z0, z1, top_mat, 0.08, M, group),
-        box(bu0, bu1, 0.0, bv0, z0, z1, top_mat, 0.08, M, group),
-        box(bu0, bu1, bv1, D, z0, z1, top_mat, 0.08, M, group),
+        deck,
         tub(bu0 - 0.4, bu1 + 0.4, bv0 - 0.4, bv1 + 0.4, z1 - bowl_depth, z1 - 0.05,
             bowl_mat, lip=0.9, deck=0.0, taper=1.2, M=M, group=group),
         disc((W / 2.0, 0.5 * (bv0 + bv1), z1 - bowl_depth + 0.62), 1.1, 0.08, drain_mat, "Z", 0.02, M=M, group=group),

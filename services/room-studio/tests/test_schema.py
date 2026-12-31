@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import copy
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -203,3 +204,16 @@ def test_near_must_fit_together():
     with pytest.raises(ValidationError) as exc:
         validate_design(design, room)
     assert any(".near" in e for e in exc.value.errors)
+
+
+def test_free_standing_thing():
+    room, design = _load_example()
+    table = {"part": "base_cabinet", "wall": "front", "at": 40, "z": 0, "off": 20, "size": [24, 20, 34.5]}
+    design["options"].append({"id": "table", "name": "Table", "parts": [table]})
+    design["views"][0]["eye"], design["views"][1]["eye"], design["stops"] = [84, 74, 62], [84, 60, 62], []
+    validate_design(design, room)
+    for bad, word in (({"off": 45}, "overlapping|overlaps"), ({"off": 80}, "sticks out"), ({"off": -1}, ".off")):
+        design["options"][-1]["parts"] = [{**table, **bad}]
+        with pytest.raises(ValidationError) as exc:
+            validate_design(design, room)
+        assert any(re.search(word, e) for e in exc.value.errors), bad

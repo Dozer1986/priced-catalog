@@ -351,6 +351,11 @@ def _validate_part_placement(
         errors.append(f"{field}.z: must be a number")
         return None
 
+    off = item.get("off", 0)  # from the wall to the thing's back: a table or a stool stands free
+    if not _is_num(off) or off < 0:
+        errors.append(f"{field}.off: must be a non-negative number")
+        return None
+
     size_raw = item.get("size", spec.default_size)
     if not isinstance(size_raw, (list, tuple)) or len(size_raw) != 3 or not all(_is_num(x) and x > 0 for x in size_raw):
         errors.append(f"{field}.size: must be [W, D, H] of positive numbers")
@@ -376,11 +381,17 @@ def _validate_part_placement(
             f"{field}: does not fit vertically (z={z}..{z + h}, ceiling={ceiling})"
         )
 
+    in_u, in_v = min(2 * FIT_TOL, w / 2), min(2 * FIT_TOL, d / 2)
+    poly = [g.start for g in walls_by_id.values()]
+    if not all(point_in_polygon(*wall.to_world(u, v)[:2], poly)
+               for u in (at + in_u, at + w - in_u) for v in (off + in_v, off + d - in_v)):
+        errors.append(f"{field}: sticks out of the room")
+
     for oid, o_u0, o_u1, o_z0, o_z1 in openings_by_wall.get(wid, []):
-        if _rects_overlap_2d(at, at + w, z, z + h, o_u0, o_u1, o_z0, o_z1):
+        if off < CLEARANCE_IN and _rects_overlap_2d(at, at + w, z, z + h, o_u0, o_u1, o_z0, o_z1):
             errors.append(f"{field}: overlaps opening {oid!r} on wall {wid!r}")
 
-    return wid, pname, (float(at), float(at + w), 0.0, d, float(z), float(z + h)), spec.solid and not spec.surface_mount
+    return wid, pname, (float(at), float(at + w), float(off), float(off + d), float(z), float(z + h)), spec.solid and not spec.surface_mount
 
 
 def _validate_room_surfaces(surfaces: Any, ceiling: float, errors: list[str]) -> None:
@@ -739,7 +750,8 @@ def validate_design(design: Any, room: dict[str, Any]) -> None:
     for th in room.get("things", []):
         spec = PARTS[th["part"]]
         w, d, h = th.get("size", spec.default_size)
-        box = (float(th["at"]), float(th["at"]) + float(w), 0.0, float(d), float(th["z"]), float(th["z"]) + float(h))
+        at, off, z = float(th["at"]), float(th.get("off", 0)), float(th["z"])
+        box = (at, at + float(w), off, off + float(d), z, z + float(h))
         room_things[th["id"]] = (th["wall"], box, spec.solid and not spec.surface_mount)
 
     errors: list[str] = []

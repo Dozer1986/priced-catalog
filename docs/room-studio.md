@@ -33,7 +33,7 @@ offices/bars/living. Later: surface-only jobs (a backsplash), so a job has a `ki
 ## Coordinates
 Inches. Origin: floor at the start of wall 0. Walls run counter-clockwise seen from above, corner to corner, so the room is on
 the left of each wall. A thing on a wall has `wall`, `at` (from the wall's start to the thing's near end), `z` (its underside above
-the floor); its depth goes into the room. Right-handed, z up. (The first job's model was left-handed with mirrored cameras: do not copy that.)
+the floor); its depth goes into the room. A free-standing thing also has `off`: from the wall to its back. Right-handed, z up. (The first job's model was left-handed with mirrored cameras: do not copy that.)
 
 ## Files
 `services/room-studio/example/` holds a made-up room and design; `schema.py` validates both.
@@ -41,7 +41,7 @@ the floor); its depth goes into the room. Right-handed, z up. (The first job's m
 `design.json` options:
 - `group`: options with the same group exclude each other; no group = an add-on.
 - `needs`: an expression over option ids with `and`, `or`, `not`, `()`. The page, the price and the check all read this one expression.
-- `parts`: things from the parts library. `finish`: a wall or floor finish. `remove`: existing things that go.
+- `parts`: things from the parts library. `finish`: a wall or floor finish. `remove`: existing things that go (the engine gives each its own layer, `keep_<id>`, that is on until an option removes it).
 - `hours`, `materials`, `private` never reach the page or the PDF.
 
 ## Layers

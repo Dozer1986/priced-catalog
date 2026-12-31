@@ -286,7 +286,7 @@ def build_scene(room: dict[str, Any], design: dict[str, Any] | None = None) -> d
         spec = PARTS[th["part"]]
         w = walls_by_id[th["wall"]]
         size = tuple(float(x) for x in th.get("size", spec.default_size))
-        M = wall_matrix(w, float(th["at"]), 0.0, float(th["z"]))
+        M = wall_matrix(w, float(th["at"]), float(th.get("off", 0)), float(th["z"]))
         grp = groups.setdefault(f"thing:{tid}", [])
         extra = {k: th[k] for k in spec.extra_params if k in th}
         spec.build(size, M=M, group=grp, at=float(th["at"]), wall_length=w.length, **extra)
@@ -323,7 +323,7 @@ def build_scene(room: dict[str, Any], design: dict[str, Any] | None = None) -> d
                     spec = PARTS[p["part"]]
                     w = walls_by_id[p["wall"]]
                     size = tuple(float(x) for x in p.get("size", spec.default_size))
-                    M = wall_matrix(w, float(p["at"]), 0.0, float(p["z"]))
+                    M = wall_matrix(w, float(p["at"]), float(p.get("off", 0)), float(p["z"]))
                     extra = {k: p[k] for k in spec.extra_params if k in p}
                     if spec.light:
                         spec.build(size, M=M, group=grp, light_group=lgrp, at=float(p["at"]), wall_length=w.length, **extra)

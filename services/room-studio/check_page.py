@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import argparse
-import glob
 import json
 import random
 import re
@@ -14,14 +13,10 @@ import cv2
 import numpy as np
 from playwright.sync_api import sync_playwright
 
+from build_pdf import chromium_exe
 from layers import compose
 from price import is_final_price, load_prices, option_price, quote
 from schema import selected, split_removable
-
-
-def _chromium_exe() -> str | None:
-    hits = sorted(glob.glob("/root/.cache/ms-playwright/chromium-*/chrome-linux*/chrome"))
-    return hits[-1] if hits else None
 
 
 def _expected_layers(
@@ -323,7 +318,7 @@ def run_checks(job_dir: Path) -> dict[str, Any]:
     view_ids = [v["id"] for v in design.get("views", [])]
 
     console_errors: list[str] = []
-    exe = _chromium_exe()
+    exe = chromium_exe()
 
     with sync_playwright() as pw:
         browser = pw.chromium.launch(

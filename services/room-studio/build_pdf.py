@@ -49,7 +49,7 @@ def _resolve_look(design: dict[str, Any], look_arg: str | None) -> dict[str, Any
     raise ValueError(f"Unknown look {look_arg!r}; available: {[l['name'] for l in looks]}")
 
 
-def _chromium_exe() -> str | None:
+def chromium_exe() -> str | None:
     hits = sorted(glob.glob("/root/.cache/ms-playwright/chromium-*/chrome-linux*/chrome"))
     return hits[-1] if hits else None
 
@@ -288,7 +288,7 @@ table.scope tr.total-row td {{
     out_pdf = job_dir / "doc" / "proposal.pdf"
     out_pdf.parent.mkdir(parents=True, exist_ok=True)
     with sync_playwright() as pw:
-        exe = _chromium_exe()
+        exe = chromium_exe()
         browser = pw.chromium.launch(executable_path=exe) if exe else pw.chromium.launch()
         page = browser.new_page()
         page.set_content(doc_html, wait_until="load")

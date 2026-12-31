@@ -72,28 +72,27 @@ def shade_mat(name: str = "rs_shade", color: tuple[float, float, float] = (0.82,
     return m
 
 
+def _add_light(kind: str, name: str, loc, energy: float, radius: float, color, M, group: list | None):
+    import bpy
+    from mathutils import Matrix
+
+    from partslib._geo import link
+
+    ld = bpy.data.lights.new(name, kind)
+    ld.shadow_soft_size, ld.energy, ld.color = radius, energy, color
+    obj = bpy.data.objects.new(name, ld)
+    link(obj, group)
+    obj.matrix_world = (M or Matrix()) @ Matrix.Translation(loc)
+    obj.visible_camera = False
+    obj.visible_glossy = False
+    return obj
+
+
 def add_point_light(name: str, loc: tuple[float, float, float], *,
                     energy: float = 14000.0, radius: float = 3.0,
                     color: tuple[float, float, float] = (1.0, 0.86, 0.66),
                     M=None, group: list | None = None):
-    import bpy
-    from partslib._geo import link
-
-    ld = bpy.data.lights.new(name, "POINT")
-    ld.shadow_soft_size = radius
-    ld.energy = energy
-    ld.color = color
-    obj = bpy.data.objects.new(name, ld)
-    link(obj, group)
-    if M is not None:
-        from mathutils import Vector
-
-        obj.location = M @ Vector(loc)
-    else:
-        obj.location = loc
-    obj.visible_camera = False
-    obj.visible_glossy = False
-    return obj
+    return _add_light("POINT", name, loc, energy, radius, color, M, group)
 
 
 def add_spot_light(name: str, loc: tuple[float, float, float], *,
@@ -101,25 +100,9 @@ def add_spot_light(name: str, loc: tuple[float, float, float], *,
                    spot_deg: float = 100.0, blend: float = 0.5,
                    color: tuple[float, float, float] = (1.0, 0.89, 0.75),
                    M=None, group: list | None = None):
-    import bpy
-    from partslib._geo import link
-
-    ld = bpy.data.lights.new(name, "SPOT")
-    ld.shadow_soft_size = radius
-    ld.energy = energy
-    ld.spot_size = math.radians(spot_deg)
-    ld.spot_blend = blend
-    ld.color = color
-    obj = bpy.data.objects.new(name, ld)
-    link(obj, group)
-    if M is not None:
-        from mathutils import Matrix
-
-        obj.matrix_world = M @ Matrix.Translation(loc)
-    else:
-        obj.location = loc
-    obj.visible_camera = False
-    obj.visible_glossy = False
+    obj = _add_light("SPOT", name, loc, energy, radius, color, M, group)
+    obj.data.spot_size = math.radians(spot_deg)
+    obj.data.spot_blend = blend
     return obj
 
 

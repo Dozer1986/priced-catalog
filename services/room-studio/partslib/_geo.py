@@ -373,7 +373,9 @@ def words(text: str, size: float, m, M: Matrix, group: list | None = None):
 
 def shaker_door(M: Matrix, u0: float, u1: float, v0: float, v1: float, z0: float, z1: float,
                 door_mat, knob_mat, knob_side: str = "l", group: list | None = None):
-    """Shaker door in local (u, v, z) frame; v0..v1 is thickness, facing +v."""
+    """Shaker door in local (u, v, z) frame; v0..v1 is thickness, facing +v.
+
+    knob_side: "l"/"r" = bottom corner (wall cabinets), "top_l"/"top_r" = top corner (floor cabinets), "center_top", "none"."""
     w = u1 - u0
     S, Rl, rec = min(1.7, w * 0.2), 1.6, 0.3
     q = [
@@ -404,9 +406,9 @@ def shaker_door(M: Matrix, u0: float, u1: float, v0: float, v1: float, z0: float
     b.width = 0.07
     b.segments = 2
     box(u0 + S, u1 - S, v0, v1 - rec, z0 + Rl, z1 - Rl, door_mat, 0.0, M, group)
-    if knob_side in ("l", "r"):
-        k = u0 + S / 2 if knob_side == "l" else u1 - S / 2
-        kz = z0 + 1.25
+    if knob_side in ("l", "r", "top_l", "top_r"):
+        k = u0 + S / 2 if knob_side.endswith("l") else u1 - S / 2
+        kz = z1 - 1.25 if knob_side.startswith("top_") else z0 + 1.25
         box(k - 0.25, k + 0.25, v1, v1 + 0.6, kz - 0.25, kz + 0.25, knob_mat, 0.0, M, group)
         box(k - 0.42, k + 0.42, v1 + 0.6, v1 + 1.0, kz - 0.55, kz + 0.55, knob_mat, 0.1, M, group)
     elif knob_side == "center_top":

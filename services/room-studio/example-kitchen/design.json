@@ -17,9 +17,10 @@
       "name": "Quartz countertops",
       "text": "White quartz counters with backsplash lip.",
       "parts": [
-        {"part": "counter_run", "wall": "back", "at": 36, "z": 34.5, "size": [24, 25, 1.5], "back": true},
+        {"part": "counter_run", "wall": "back", "at": 0, "z": 34.5, "size": [60, 25, 1.5], "back": true},
         {"part": "counter_run", "wall": "back", "at": 90, "z": 34.5, "size": [24, 25, 1.5], "back": true},
-        {"part": "counter_run", "wall": "left", "at": 30, "z": 34.5, "size": [24, 25, 1.5], "back": true}
+        {"part": "counter_run", "wall": "left", "at": 48, "z": 34.5, "size": [24, 25, 1.5], "back": true},
+        {"part": "counter_run", "wall": "left", "at": 108, "z": 34.5, "size": [11, 25, 1.5], "back": true}
       ],
       "hours": 4,
       "materials": 860

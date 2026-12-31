@@ -88,7 +88,7 @@ def build_stool_back(size, M=None, group=None, color: str | None = None, **_para
 
 @register_part("bar_cabinet", (60.0, 20.0, 82.0), (True, True, True), extra_params=("open", "color"))
 def build_bar_cabinet(size, M=None, group=None, open: bool = False, color: str | None = None, **_params):
-    from ._geo import box, disc, shaker_door, tube
+    from ._geo import box, disc, mat, shaker_door, tube
 
     pal, M = pal_and_frame(M)
     W, D, H = size
@@ -110,7 +110,7 @@ def build_bar_cabinet(size, M=None, group=None, open: bool = False, color: str |
     dw = (W - 2 * gap - (n_doors - 1) * 0.15) / n_doors
     for i in range(n_doors):
         u0 = gap + i * (dw + 0.15)
-        objs.append(shaker_door(M, u0, u0 + dw, D - 1.0, D - 0.15, toe_h + 0.2, deck_z0 - 0.2, cab_mat, pal["rim"], "r" if i % 2 == 0 else "l", group))
+        objs.append(shaker_door(M, u0, u0 + dw, D - 1.0, D - 0.15, toe_h + 0.2, deck_z0 - 0.2, cab_mat, pal["rim"], "top_r" if i % 2 == 0 else "top_l", group))
 
     # Upper hutch with lit shelves & pocket doors
     up_d = min(D - 1.5, 14.5)
@@ -130,7 +130,7 @@ def build_bar_cabinet(size, M=None, group=None, open: bool = False, color: str |
     inner_u0, inner_u1 = side_t + 1.0, W - side_t - 1.0
     n_shelves = 2 if H - deck_z1 < 44 else 3
     step_z = (up_z1 - deck_z1) / (n_shelves + 1)
-    bottle_mats = (pal["amber"], pal["dark"], pal["blue"], pal["label"])
+    bottle_mats = (pal["amber"], pal["dark"], mat("rs_bottle_green", (0.02, 0.07, 0.04), 0.08), pal["label"])
     for si in range(1, n_shelves + 1):
         sz = deck_z1 + si * step_z
         objs.append(box(inner_u0, inner_u1, 0.5, up_d - 1.3, sz - 0.75, sz, pal["oak"], 0.06, M, group))
@@ -169,7 +169,7 @@ def build_bar_cabinet(size, M=None, group=None, open: bool = False, color: str |
 
 @register_part("under_counter_fridge", (24.0, 23.5, 34.0), (True, True, True), extra_params=("color",))
 def build_under_counter_fridge(size, M=None, group=None, color: str | None = None, **_params):
-    from ._geo import box, disc, tube
+    from ._geo import box, disc
 
     pal, M = pal_and_frame(M)
     W, D, H = size

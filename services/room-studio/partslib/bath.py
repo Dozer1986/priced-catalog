@@ -49,11 +49,11 @@ def build_vanity(size, M=None, group=None, doors: int = 2, color: str | None = N
         box(2.0, W - 2.0, 0.0, 0.75, cav_z, cab_z1, cab_mat, 0.02, M, group),
     ]
     if doors == 1:
-        objs.append(shaker_door(M, 0.25, W - 0.25, D - T - 0.3, D - 0.3, toe_h + 0.2, cab_z1 - 0.2, cab_mat, pal["black"], "r", group))
+        objs.append(shaker_door(M, 0.25, W - 0.25, D - T - 0.3, D - 0.3, toe_h + 0.2, cab_z1 - 0.2, cab_mat, pal["black"], "top_r", group))
     else:
         dw = (W - 0.65) / 2.0
-        objs.append(shaker_door(M, 0.25, 0.25 + dw, D - T - 0.3, D - 0.3, toe_h + 0.2, cab_z1 - 0.2, cab_mat, pal["black"], "r", group))
-        objs.append(shaker_door(M, 0.40 + dw, W - 0.25, D - T - 0.3, D - 0.3, toe_h + 0.2, cab_z1 - 0.2, cab_mat, pal["black"], "l", group))
+        objs.append(shaker_door(M, 0.25, 0.25 + dw, D - T - 0.3, D - 0.3, toe_h + 0.2, cab_z1 - 0.2, cab_mat, pal["black"], "top_r", group))
+        objs.append(shaker_door(M, 0.40 + dw, W - 0.25, D - T - 0.3, D - 0.3, toe_h + 0.2, cab_z1 - 0.2, cab_mat, pal["black"], "top_l", group))
 
     objs.extend(sink_countertop(
         M, W, D, cab_z1, H,
@@ -66,7 +66,7 @@ def build_vanity(size, M=None, group=None, doors: int = 2, color: str | None = N
 
 @register_part("toilet", (18.0, 28.5, 30.0), (True, True, True), extra_params=("color",))
 def build_toilet(size, M=None, group=None, color: str | None = None, **_params):
-    from ._geo import box, disc, soft, tub, tube
+    from ._geo import box, disc, soft, tube
 
     pal, M = pal_and_frame(M)
     W, D, H = size
@@ -81,8 +81,8 @@ def build_toilet(size, M=None, group=None, color: str | None = None, **_params):
         # Sculpted pedestal base
         soft((cu, bowl_v0 + bowl_len * 0.44, seat_z * 0.45), (W * 0.56, bowl_len * 0.72, seat_z * 0.9), porc, 0.02, -0.15, 3.0, 0.0, M=M, group=group),
         # Bowl rim and closed seat/lid
-        tub(cu - W * 0.42, cu + W * 0.42, bowl_v0, D, seat_z - 4.0, seat_z, porc, lip=1.4, deck=0.0, taper=1.6, M=M, group=group),
-        soft((cu, bowl_v0 + bowl_len * 0.5, seat_z + 0.55), (W * 0.78, bowl_len * 0.94, 1.3), porc, 0.0, 0.0, 3.0, 0.0, M=M, group=group),
+        soft((cu, bowl_v0 + bowl_len * 0.5, seat_z - 3.0), (W * 0.80, bowl_len * 0.96, 6.0), porc, 0.0, 0.28, 2.4, 0.0, open_top=True, M=M, group=group),
+        soft((cu, bowl_v0 + bowl_len * 0.5, seat_z + 0.35), (W * 0.84, bowl_len * 0.99, 1.7), porc, 0.0, 0.0, 2.4, 0.0, M=M, group=group),
         # Tank & bevelled lid
         box(1.0, W - 1.0, 0.8, tank_d, seat_z - 1.0, H - 1.0, porc, 0.45, M, group),
         box(0.5, W - 0.5, 0.4, tank_d + 0.4, H - 1.1, H, porc, 0.25, M, group),

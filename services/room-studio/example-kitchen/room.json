@@ -11,7 +11,7 @@
   ],
   "openings": [
     {"id": "door", "kind": "door", "wall": "front", "at": 126, "width": 32, "height": 80, "z": 0, "hinge": "start", "swing": "in", "source": "fitted"},
-    {"id": "window", "kind": "window", "wall": "left", "at": 48, "width": 42, "height": 38, "z": 42, "source": "fitted"}
+    {"id": "window", "kind": "window", "wall": "left", "at": 69, "width": 42, "height": 38, "z": 42, "source": "fitted"}
   ],
   "surfaces": {
     "walls": {"finish": "paint", "color": "#d6d2c8"},
@@ -26,8 +26,8 @@
     {"id": "drawer2", "part": "drawer_base", "wall": "back", "at": 90, "z": 0, "size": [24, 24, 34.5], "source": "fitted"},
     {"id": "fridge1", "part": "fridge", "wall": "back", "at": 114, "z": 0, "size": [36, 30, 70], "source": "fitted"},
     {"id": "pantry1", "part": "tall_cabinet", "wall": "right", "at": 34, "z": 0, "size": [24, 24, 84], "source": "fitted"},
-    {"id": "sink1", "part": "sink_base", "wall": "left", "at": 54, "z": 0, "size": [36, 24, 36], "source": "fitted"},
-    {"id": "dw1", "part": "dishwasher", "wall": "left", "at": 30, "z": 0, "size": [24, 24, 34], "source": "fitted"}
+    {"id": "sink1", "part": "sink_base", "wall": "left", "at": 72, "z": 0, "size": [36, 24, 36], "source": "fitted"},
+    {"id": "dw1", "part": "dishwasher", "wall": "left", "at": 48, "z": 0, "size": [24, 24, 34], "source": "fitted"}
   ],
   "lights": [
     {"id": "can1", "part": "ceiling_can", "x": 52, "y": 54, "source": "guessed"},

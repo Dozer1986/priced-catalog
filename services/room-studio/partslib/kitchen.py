@@ -168,11 +168,11 @@ def build_sink_base(size, M=None, group=None, doors: int = 2, color: str | None 
         shaker_door(M, 0.25, W - 0.25, D - T - 0.5, D - 0.5, z_split + 0.1, cab_z1 - 0.15, cab_mat, pal["black"], "none", group),
     ]
     if doors == 1:
-        objs.append(shaker_door(M, 0.25, W - 0.25, D - T - 0.5, D - 0.5, toe_h + 0.2, z_split - 0.15, cab_mat, pal["black"], "r", group))
+        objs.append(shaker_door(M, 0.25, W - 0.25, D - T - 0.5, D - 0.5, toe_h + 0.2, z_split - 0.15, cab_mat, pal["black"], "top_r", group))
     else:
         dw = (W - 0.65) / 2.0
-        objs.append(shaker_door(M, 0.25, 0.25 + dw, D - T - 0.5, D - 0.5, toe_h + 0.2, z_split - 0.15, cab_mat, pal["black"], "r", group))
-        objs.append(shaker_door(M, 0.40 + dw, W - 0.25, D - T - 0.5, D - 0.5, toe_h + 0.2, z_split - 0.15, cab_mat, pal["black"], "l", group))
+        objs.append(shaker_door(M, 0.25, 0.25 + dw, D - T - 0.5, D - 0.5, toe_h + 0.2, z_split - 0.15, cab_mat, pal["black"], "top_r", group))
+        objs.append(shaker_door(M, 0.40 + dw, W - 0.25, D - T - 0.5, D - 0.5, toe_h + 0.2, z_split - 0.15, cab_mat, pal["black"], "top_l", group))
 
     objs.extend(sink_countertop(
         M, W, D, cab_z1, H,
@@ -226,13 +226,13 @@ def build_tall_cabinet(size, M=None, group=None, doors: int = 2, color: str | No
         box(0.4, W - 0.4, 0.0, max(0.5, D - 3.0), 0.0, toe_h, pal["toe"], 0.0, M, group),
         box(0.0, W, 0.0, max(0.5, D - T), toe_h, H, cab_mat, 0.04, M, group),
     ]
-    for z0, z1 in ((toe_h + 0.2, z_mid - 0.15), (z_mid + 0.15, H - 0.2)):
+    for z0, z1, knob in ((toe_h + 0.2, z_mid - 0.15, "top_"), (z_mid + 0.15, H - 0.2, "")):
         if doors == 1:
-            objs.append(shaker_door(M, 0.2, W - 0.2, D - T, D, z0, z1, cab_mat, pal["black"], "r", group))
+            objs.append(shaker_door(M, 0.2, W - 0.2, D - T, D, z0, z1, cab_mat, pal["black"], knob + "r", group))
         else:
             dw = (W - 0.55) / 2.0
-            objs.append(shaker_door(M, 0.2, 0.2 + dw, D - T, D, z0, z1, cab_mat, pal["black"], "r", group))
-            objs.append(shaker_door(M, 0.35 + dw, W - 0.2, D - T, D, z0, z1, cab_mat, pal["black"], "l", group))
+            objs.append(shaker_door(M, 0.2, 0.2 + dw, D - T, D, z0, z1, cab_mat, pal["black"], knob + "r", group))
+            objs.append(shaker_door(M, 0.35 + dw, W - 0.2, D - T, D, z0, z1, cab_mat, pal["black"], knob + "l", group))
     return objs
 
 
@@ -268,8 +268,8 @@ def build_corner_base(size, M=None, group=None, hand: str = "l", color: str | No
         prism(toe_pts, 0.0, toe_h, pal["toe"], 0.0, M, group),
         prism(cab_pts, toe_h, H, cab_mat, 0.03, M, group),
         stile,
-        shaker_door(M, front_u0, front_u1, leg_d - T, leg_d, toe_h + 0.2, H - 0.2, cab_mat, pal["black"], "l", group),
-        shaker_door(wing_m, wing_u0, wing_u1, 0.0, T, toe_h + 0.2, H - 0.2, cab_mat, pal["black"], "r", group),
+        shaker_door(M, front_u0, front_u1, leg_d - T, leg_d, toe_h + 0.2, H - 0.2, cab_mat, pal["black"], "top_l", group),
+        shaker_door(wing_m, wing_u0, wing_u1, 0.0, T, toe_h + 0.2, H - 0.2, cab_mat, pal["black"], "top_r", group),
     ]
 
 
@@ -324,7 +324,7 @@ def build_island(size, M=None, group=None, color: str | None = None, **_params):
         bu0 = 1.0 + i * bay_w + 0.1
         bu1 = 1.0 + (i + 1) * bay_w - 0.1
         objs.extend(cabinet_drawer_front(work_m, bu0, bu1, 0.0, T, z_split + 0.1, cab_z1 - 0.2, cab_mat, pal["rim"], group))
-        objs.append(shaker_door(work_m, bu0, bu1, 0.0, T, toe_h + 0.2, z_split - 0.1, cab_mat, pal["rim"], "r" if i % 2 == 0 else "l", group))
+        objs.append(shaker_door(work_m, bu0, bu1, 0.0, T, toe_h + 0.2, z_split - 0.1, cab_mat, pal["rim"], "top_r" if i % 2 == 0 else "top_l", group))
 
     # Overhang corbels under seating edge
     for cu in (6.0, W / 2.0, W - 6.0):

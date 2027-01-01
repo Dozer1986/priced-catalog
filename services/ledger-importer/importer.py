@@ -566,8 +566,8 @@ def run(args):
 def main(argv=None):
     env = os.environ.get
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    p.add_argument("--ledger", default=env("LEDGER", "/opt/docker/syncthing/data/Documents/KAMOTec/KAMOTec Expenses.ods"))
-    p.add_argument("--rates", default=env("RATES", "/opt/docker/syncthing/data/Documents/KAMOTec/KAMO Services Rates.ods"))
+    p.add_argument("--ledger", default=env("LEDGER", "/opt/docker/syncthing/data/Documents/Work/KAMOTec/KAMOTec Expenses.ods"))
+    p.add_argument("--rates", default=env("RATES", "/opt/docker/syncthing/data/Documents/Work/KAMOTec/KAMO Services Rates.ods"))
     p.add_argument("--couch-url", default=env("COUCH_URL", "http://127.0.0.1:5984"))
     p.add_argument("--db", default=env("COUCH_DB", "kamotec-time"))
     p.add_argument("--env-file", default=env("COUCH_ENV_FILE", "/opt/beihl-ai/obsidian-livesync/.env"))

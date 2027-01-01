@@ -2,9 +2,20 @@ import { readFileSync, existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
-import { chromium } from 'playwright';
 import { normalize, build, price } from '../model.js';
 
+const eq = (p, q) => p[0] === q[0] && p[1] === q[1] && p[2] === q[2];
+const inches = n => Math.round(n * 4) / 4 + '″';
+export function spot(s, a) {
+  const wall = s.plane === 'wall';
+  const loc = eq(s.u, [1, 0, 0]) && eq(s.v, wall ? [0, 0, 1] : [0, 1, 0])
+    ? inches(a.u) + ' from left, ' + (wall ? inches(s.origin[2] + a.v) + ' up from floor' : inches(s.origin[1] + a.v) + ' from back')
+    : (([x, y, z]) => inches(x) + ' from the left wall, ' + inches(y) + ' from the back wall, ' + inches(z) + ' up from floor')(
+      [0, 1, 2].map(i => s.origin[i] + a.u * s.u[i] + a.v * s.v[i]));
+  return s.label + ', ' + loc + (a.rot ? ', turned ' + a.rot + '°' : '');
+}
+
+if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
 const names = ['room','prices','state','photos','who','out'];
 const { values: args } = parseArgs({ options: Object.fromEntries(names.map(n => [n, {type:'string'}])) });
 if (!names.every(n => args[n])) throw Error('Supply --room --prices --state --photos --who --out');
@@ -50,10 +61,6 @@ for (const option of room.options) {
   section(option.area).rows.push([option.label,label]);
 }
 const surfaces = new Map(room.surfaces(scene.pick).map(s => [s.id,s]));
-const inches = n => Math.round(n * 4) / 4 + '″';
-const spot = (s, a) => s.label + ', ' + inches(a.u) + ' from left, ' +
-  (s.plane === 'wall' ? inches(s.origin[2] + a.v) + ' up from floor' : inches(s.origin[1] + a.v) + ' from back') +
-  (a.rot ? ', turned ' + a.rot + '°' : '');
 for (const item of room.items(scene.pick)) {
   const a = scene.at[item.id];
   if (!a) continue;
@@ -66,6 +73,7 @@ const wishes = pins.map(p => row(['Pin '+p.n+' · '+p.text, dollars.format(amoun
 const total = pins.reduce((sum,p) => sum+amounts[p.n], invoice.total);
 const photos = args.photos.split(',').map(path => '<img src="data:image/jpeg;base64,'+readFileSync(path).toString('base64')+'">');
 
+const { chromium } = await import('playwright');
 const browser = await chromium.launch();
 try {
   const page = await browser.newPage();
@@ -97,4 +105,5 @@ try {
   await page.pdf({ path:args.out, format:'Letter', printBackground:true });
 } finally {
   await browser.close();
+}
 }

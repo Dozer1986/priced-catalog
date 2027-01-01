@@ -50,6 +50,7 @@ export default {
   items:(pick)=>[item...],                            // small things the client may drag
   surfaces:(pick)=>[surface...],                      // where items may stand or hang
   lines:(pick, at)=>[{id,area,label,qty?}],           // price ids; amounts come from prices.json
+  pictures?:[view id...],                             // the angles for requested pictures, best first, taken as they are; changed areas come after the first
   notes?:(pick)=>[text],                              // price terms, shown under the price list and on the signing sheet
   checks:(pick, at)=>[{thing,text}],                  // job rules that are broken, in plain words
 }

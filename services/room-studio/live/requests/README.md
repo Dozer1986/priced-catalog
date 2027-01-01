@@ -30,7 +30,7 @@ The Worker serves the page and the three household routes above. It checks signe
 
 Use Python 3.11 or later on Linux, Node with --permission, the live project's Playwright and Chromium, and the existing render command. Keep the trusted room module and its imports separate from the job cache. Run one poller per queue. The timer and owner commands share a file lock.
 
-Set ROOM_CONFIG to a private JSON file readable only by the service user. Use absolute paths. The url is the HTTPS origin. client_id and client_secret belong to the Access service token. imports lists any other trusted files room.mjs needs to read. notify is a command and fixed arguments. The fetcher appends one argument with the id and reason.
+Set ROOM_CONFIG to a private JSON file readable only by the service user. Use absolute paths. The url is the HTTPS origin. client_id and client_secret belong to the Access service token. imports lists any other trusted files room.mjs needs to read. notify is a command and fixed arguments. The fetcher appends one argument: the id and why a request is held, or the id, number and words of each new wish that needs a price.
 
 ```json
 {

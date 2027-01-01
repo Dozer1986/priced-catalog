@@ -39,7 +39,8 @@ state arrives from links, so treat it as untrusted. `encode` gives a URL-safe te
 export default {
   id, title, size:{wall, depth}, ceil:(x)=>height, views:{front:{from:[x,y,z],to:[x,y,z],fov}, ...},
   options:[{id, area, group?, label, help?, type:'choice'|'count'|'width'|'toggle', choices?:[{id,label,help?}], min?,max?,step?, default,
-            when?:(pick)=>boolean}],                 // hidden and ignored when false
+            when?:(pick)=>boolean,                   // hidden and ignored when false
+            viewOnly?:true}],                        // only changes what the page shows: left off the signing sheet
   looks:[{id,label,pick:{...}}],                      // starting points
   // an option may have with:(value)=>({otherOption:value}): what changes along with that choice, so the newest choice wins
   fix:(pick)=>({pick, notes:[{option,text}]}),       // settles picks that cannot go together; notes say in plain words what changed
@@ -49,6 +50,7 @@ export default {
   items:(pick)=>[item...],                            // small things the client may drag
   surfaces:(pick)=>[surface...],                      // where items may stand or hang
   lines:(pick, at)=>[{id,area,label,qty?}],           // price ids; amounts come from prices.json
+  notes?:(pick)=>[text],                              // price terms, shown under the price list and on the signing sheet
   checks:(pick, at)=>[{thing,text}],                  // job rules that are broken, in plain words
 }
 ```

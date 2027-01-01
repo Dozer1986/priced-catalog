@@ -442,6 +442,7 @@ async function checkRoom(browser, cfg, opts, report) {
         await page.waitForTimeout(500);
         const st = await stateFromPage(page);
         const pr = model.price(room, prices, st);
+        assert.deepEqual(await page.locator('#lineList .price-note').allTextContents(), room.notes?.(model.settle(room, (await stateFromPage(page)).pick)) || [], 'price terms under the list');
         const groups = await page.$$eval('#lineList .line-group', (gs) => gs.map((g) => ({ area: g.dataset.area, sum: Number(g.querySelector('.line-sub').dataset.sum) })));
         const sum = groups.reduce((a, g) => a + g.sum, 0);
         assert.equal(sum, pr.total, `subtotals ${sum} do not add up to ${pr.total}`);

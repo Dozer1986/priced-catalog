@@ -32,7 +32,7 @@ async function identity(request, env) {
     const issuer = 'https://' + env.TEAM;
     const now = Date.now() / 1000;
     if (cached?.issuer !== issuer || cached.until <= now) {
-      const res = await fetch(issuer + '/cdn-cgi/access/certs', { redirect: 'error' });
+      const res = await fetch(issuer + '/cdn-cgi/access/certs', { redirect: 'manual' });
       if (!res.ok) return;
       const { keys } = await res.json();
       cached = { issuer, keys, until: now + 300 };

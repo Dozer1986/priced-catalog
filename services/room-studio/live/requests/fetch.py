@@ -66,12 +66,12 @@ for (const t of scene.things) {
   if (previous && JSON.stringify(old.get(t.id)) !== JSON.stringify(t)) changed.add(t.id);
   old.delete(t.id);
 }
-const views = Object.values(room.views).filter(v => !v.when || v.when(scene.pick));
+const views = (room.pictures || Object.keys(room.views)).map(id => room.views[id]).filter(v => !v.when || v.when(scene.pick));
 const [front, ...others] = views;
 // A tall thing near the eye can cut off the wall even when the center ray is clear.
 const overview = {...front, from:[...front.from]};
 const [x,y,z] = front.from;
-if (front.to[1] < y && y <= room.size.depth) {
+if (!room.pictures && front.to[1] < y && y <= room.size.depth) {
   const slope = Math.tan(front.fov*Math.PI/360);
   for (const {group,box:[lo,hi]} of scene.things) {
     const axis = x + (front.to[0]-x)*(y-lo[1])/(y-front.to[1]);
@@ -91,7 +91,7 @@ for (const a of room.areas || []) {
   const [x,y] = a.at;
   focus.push(room.views['area-'+a.id] || {from:[x,y,Math.min(a.eye || room.walk?.eye || 62, room.ceil(x)-6)],to:a.look,fov:a.fov || 55});
 }
-const cameras = [overview, ...focus, ...others];
+const cameras = [...new Set([room.pictures ? front : overview, ...focus, ...others])];
 while (cameras.length < 3) {
   const side = cameras.length === 1 ? -1 : 1;
   cameras.push({...front, from:front.from.map((n,i)=>i ? n : n+side*room.size.wall/5)});
@@ -207,7 +207,9 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 def api(config, path="", data=None):
-    headers = {"CF-Access-Client-Id": config["client_id"], "CF-Access-Client-Secret": config["client_secret"]}
+    # Cloudflare's browser check refuses urllib's own name (error 1010).
+    headers = {"User-Agent": "room-requests/1", "CF-Access-Client-Id": config["client_id"],
+               "CF-Access-Client-Secret": config["client_secret"]}
     method = "GET"
     if isinstance(data, bytes):
         method = "PUT"
@@ -376,6 +378,14 @@ def manage(config, jobs, history, command, args):
     save(jobs / key / "log.json", log)
 
 
+def notify(config, job, text):
+    if config.get("notify"):
+        try:
+            run([*config["notify"], text], job, 20)
+        except (OSError, subprocess.SubprocessError):
+            print(f"{job.name} notification failed", file=sys.stderr)
+
+
 def process(config, row, jobs, history):
     key = row["id"]
     if not re.fullmatch("[a-zA-Z0-9-]{1,64}", key):
@@ -421,6 +431,8 @@ def process(config, row, jobs, history):
         log["finished"] = time.time()
         log["extra"] = state.get("extra")
         save(record, log)
+        for pin in wishes:
+            notify(config, job, f"{key} needs a price for {pin['n']}: {pin['text']}")
         upload(config, path, job, record, log)
     except Network:
         raise
@@ -429,11 +441,8 @@ def process(config, row, jobs, history):
         log["hold"] = reason
         log.pop("approved", None)
         save(record, log)
-        if config.get("notify") and not log.get("defer"):
-            try:
-                run([*config["notify"], f"{key} {reason}"], job, 20)
-            except (OSError, subprocess.SubprocessError):
-                print(f"{key} notification failed", file=sys.stderr)
+        if not log.get("defer"):
+            notify(config, job, f"{key} {reason}")
         update("waiting", WAIT)
 
 

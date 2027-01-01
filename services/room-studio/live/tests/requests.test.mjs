@@ -120,3 +120,19 @@ test('Access protects the asset, household and machine routes', async t=>{
   assert.equal((await call(user,'/photo/'+r.photos[0])).status,404);
   env.DB.db.close();
 });
+
+test('Access certs fetch uses manual redirects and rejects 3xx responses', async t => {
+  const seen = [];
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    seen.push({ url, init });
+    return new Response(null, { status: 302, headers: { Location: 'https://other.invalid/certs' } });
+  });
+  const localEnv = { ...env, TEAM: 'redirect-test.cloudflareaccess.com', DB: database() };
+  const token = await jwt(person);
+  const res = await worker.fetch(new Request(origin + '/', { headers: { Origin: origin, 'Cf-Access-Jwt-Assertion': token } }), localEnv);
+  assert.equal(res.status, 401);
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0].url, 'https://redirect-test.cloudflareaccess.com/cdn-cgi/access/certs');
+  assert.equal(seen[0].init?.redirect, 'manual');
+  localEnv.DB.db.close();
+});

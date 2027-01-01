@@ -274,4 +274,3 @@ with (root/'notices').open('a') as file: print(sys.argv[1],file=file)
         self.assertEqual(extra["add"][0]["id"], "shelf")
         self.assertEqual(extra["add"][0]["prims"][0]["m"], "paint:#335577")
         self.assertNotIn("hide", extra)
-

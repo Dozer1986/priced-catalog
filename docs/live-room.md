@@ -38,7 +38,7 @@ state arrives from links, so treat it as untrusted. `encode` gives a URL-safe te
 ```js
 export default {
   id, title, size:{wall, depth}, ceil:(x)=>height, views:{front:{from:[x,y,z],to:[x,y,z],fov}, ...},
-  options:[{id, section, label, help?, type:'choice'|'count'|'width'|'toggle', choices?:[{id,label,help?}], min?,max?,step?, default,
+  options:[{id, area, group?, label, help?, type:'choice'|'count'|'width'|'toggle', choices?:[{id,label,help?}], min?,max?,step?, default,
             when?:(pick)=>boolean}],                 // hidden and ignored when false
   looks:[{id,label,pick:{...}}],                      // starting points
   // an option may have with:(value)=>({otherOption:value}): what changes along with that choice, so the newest choice wins
@@ -48,12 +48,12 @@ export default {
   things:(pick)=>[thing...],                          // the new work
   items:(pick)=>[item...],                            // small things the client may drag
   surfaces:(pick)=>[surface...],                      // where items may stand or hang
-  lines:(pick, at)=>[{id,label,qty?}],                // price ids; amounts come from prices.json
+  lines:(pick, at)=>[{id,area,label,qty?}],           // price ids; amounts come from prices.json
   checks:(pick, at)=>[{thing,text}],                  // job rules that are broken, in plain words
 }
 ```
 Surface: `{id,label,plane:'floor'|'top'|'wall'|'inside', origin:[x,y,z], u:[1,0,0], v:[0,1,0], w, h, headroom?:(u,v)=>inches}`. Item:
-`{id,label,size:[w,d,h],on:[surface ids], home:{on,u,v,rot}, rots?:[0,90,...], needs?:{power?:true,data?:true}, build:()=>[prim...]}` with
+`{id,area,label,size:[w,d,h],on:[surface ids], home:{on,u,v,rot}, rots?:[0,90,...], needs?:{power?:true,data?:true}, build:()=>[prim...]}` with
 its prims around its own origin (center of its footprint; back against the wall for wall items).
 
 ## Scene list (output of `build`)

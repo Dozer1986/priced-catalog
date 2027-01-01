@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
-import { build, price, normalize, encode, decode, settle, place } from '../model.js';
+import { build, price, normalize, encode, decode, settle, place, nextPin } from '../model.js';
 import { aabb, boxes } from '../shapes.js';
 
 const file = process.env.ROOM_FILE || new URL('../example/room.mjs', import.meta.url).pathname;
@@ -148,7 +148,12 @@ test('normalize, encode and decode', () => {
   const junk = normalize(room, { v: 9, pick: { nonsense: 1, [room.options[0].id]: { x: 1 } }, at: { nothing: { on: 'x', u: 1, v: 1 }, __proto__: 5 }, pins: Array(50).fill({ n: 1, p: [1, 2, 3], text: 'x'.repeat(900) }) });
   assert.deepEqual(junk.pick, {});
   assert.equal(junk.pins.length, 20);
+  assert.equal(new Set(junk.pins.map((p) => p.n)).size, 20);
   assert.ok(junk.pins.every((p) => p.text.length === 500));
+  const gapPins = normalize(room, { pins: [{ n: 2, p: [1, 2, 3], text: 'a' }, { n: 2, p: [4, 5, 6], text: 'b' }] }).pins;
+  assert.deepEqual(gapPins.map((p) => p.n), [2, 1]);
+  assert.equal(nextPin([{ n: 2 }], 2), 1);
+  assert.equal(nextPin([{ n: 999 }], 1000), 1);
   const nasty = [null, undefined, 5, [], {}, 'x', '', '%%%', '====', 'AAAA', 'a'.repeat(100000), '#d=', '#d=!!', 'eyJwaWNrIjoxfQ', 'W10', 'bnVsbA', 'e30',
     'eyJfX3Byb3RvX18iOnsieCI6MX19', '/w', 'eyJ2IjoxLCJwaWNrIjp7ImJhc2UiOiIkeyJ9', encode({ pick: { base: 'x'.repeat(5000) } }), btoa('{"pins":"no"}'), '\u0000\ud800'];
   for (const t of nasty) {

@@ -251,3 +251,27 @@ with (root/'notices').open('a') as file: print(sys.argv[1],file=file)
         self.assertFalse((self.base/"notices").exists())
         self.assertFalse((self.base/"prompts").exists())
 
+    def test_reopened_patch_merges_paint_and_added_things(self):
+        self.fake("recolor floor and shelf, remove extra lamp")
+        self.server.row["state"]["extra"] = {
+            "paint": {"floor": {"carpet": "paint:#116622"}},
+            "add": [
+                {"id": "shelf", "label": "Shelf", "prims": [{"t": "box", "a": [1, 1, 1], "b": [2, 2, 2], "m": "oak"}]},
+                {"id": "extra-lamp", "label": "Extra lamp", "prims": [{"t": "box", "a": [3, 1, 1], "b": [4, 2, 2], "m": "brass"}]},
+            ],
+        }
+        (self.base / "claude").write_text(
+            "#!/usr/bin/env python3\nimport json, sys\n"
+            "patch = {'paint': {'floor': {'paint': 'paint:#224488'}, 'shelf': {'oak': 'paint:#335577'}}, 'hide': ['extra-lamp']}\n"
+            "print(json.dumps(dict(result=json.dumps(patch), usage={'input_tokens': 10, 'output_tokens': 12})))\n"
+        )
+        (self.base / "claude").chmod(0o700)
+        self.poll()
+        self.assertEqual(self.server.row["status"], "ready")
+        extra = self.server.row["extra"]
+        self.assertEqual(extra["paint"], {"floor": {"carpet": "paint:#224488"}})
+        self.assertEqual(len(extra["add"]), 1)
+        self.assertEqual(extra["add"][0]["id"], "shelf")
+        self.assertEqual(extra["add"][0]["prims"][0]["m"], "paint:#335577")
+        self.assertNotIn("hide", extra)
+

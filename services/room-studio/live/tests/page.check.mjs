@@ -388,7 +388,7 @@ async function checkRoom(browser, cfg, opts, report) {
         await page.evaluate((h) => { location.hash = h; }, `#d=${model.encode(st)}`);
         await page.waitForTimeout(700);
         for (const opt of list) {
-          const areaId = opt.area || opt.section;
+          const areaId = opt.area;
           const sec = page.locator(`#optionsRoot > .area[data-area="${areaId}"]`);
           assert.equal(await sec.count(), 1, `area ${areaId} for option ${opt.id}`);
           const head = sec.locator('.area-head');
@@ -826,6 +826,11 @@ async function checkRoom(browser, cfg, opts, report) {
           if (JSON.stringify(s3.at) !== JSON.stringify(s2.at)) { dragged = true; break; }
         }
         assert.ok(dragged, 'mouse drag did not move the item');
+        await page.locator('#undoBtn').click();
+        await page.waitForTimeout(200);
+        assert.deepEqual((await stateFromPage(page)).at, s2.at, 'undo did not restore item after mouse drag');
+        await page.locator('#redoBtn').click();
+        await page.waitForTimeout(200);
         await page.locator('#putBackBtn').click();
         await cornerHits(page, page.locator('#arrangeDoneBtn'), 'arrange done');
         await page.locator('#arrangeDoneBtn').click();

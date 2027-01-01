@@ -47,7 +47,7 @@ for (const option of room.options) {
   if (option.when && !option.when(scene.pick)) continue;
   const v = scene.pick[option.id];
   const label = option.choices?.find(c => c.id === v)?.label ?? (typeof v === 'boolean' ? (v ? 'Yes' : 'No') : v);
-  section(option.area || option.section).rows.push([option.label,label]);
+  section(option.area).rows.push([option.label,label]);
 }
 const surfaces = new Map(room.surfaces(scene.pick).map(s => [s.id,s.label]));
 for (const item of room.items(scene.pick)) {

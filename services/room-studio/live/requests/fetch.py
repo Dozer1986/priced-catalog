@@ -2,6 +2,7 @@
 """Poll one household's queue, or manage it under the same lock."""
 import argparse
 import base64
+import copy
 import fcntl
 import json
 import math
@@ -244,6 +245,47 @@ prism: ax x/y/z, p array of pairs, from,to. tube: p array of triples and r. No c
 """ + json.dumps(data, ensure_ascii=True).replace("<", "\\u003c").replace(">", "\\u003e") + "\n</data>"
 
 
+def merge_patch(base, patch, orig_mats):
+    paint = {k: dict(v) for k, v in (base.get("paint") or {}).items()}
+    add = copy.deepcopy(list(base.get("add") or []))
+    hide = list(base.get("hide") or [])
+    for hid in patch.get("hide") or []:
+        if any(t["id"] == hid for t in add):
+            add = [t for t in add if t["id"] != hid]
+        else:
+            paint.pop(hid, None)
+            if hid not in hide:
+                hide.append(hid)
+    by_id = {t["id"]: t for t in add}
+    for tid, colors in (patch.get("paint") or {}).items():
+        if tid in by_id:
+            for q in by_id[tid]["prims"]:
+                mat = q["m"].split(":")[0]
+                if mat in colors:
+                    q["m"] = colors[mat]
+        elif tid in paint:
+            prev = paint[tid]
+            for orig, val in list(prev.items()):
+                cur = val.split(":")[0]
+                if cur in colors:
+                    prev[orig] = colors[cur]
+            known = orig_mats.get(tid, set())
+            for mat, val in colors.items():
+                if mat in known and mat not in prev:
+                    prev[mat] = val
+        else:
+            paint[tid] = dict(colors)
+    add.extend(copy.deepcopy(list(patch.get("add") or [])))
+    merged = {}
+    if paint:
+        merged["paint"] = paint
+    if add:
+        merged["add"] = add
+    if hide:
+        merged["hide"] = hide
+    return merged
+
+
 def customize(config, state, result, wishes, job, log, history):
     if "extra" in log:
         state["extra"] = log["extra"]
@@ -285,14 +327,17 @@ def customize(config, state, result, wishes, job, log, history):
             if not isinstance(patch, dict) or not any(patch.values()):
                 raise ValueError("Empty patch")
             build(config, state, patch=patch)
-            base = state.get("extra", {})
-            paint = dict(base.get("paint", {}))
-            for key, colors in patch.get("paint", {}).items():
-                paint[key] = {**paint.get(key, {}), **colors}
-            merged = {**patch, "paint": paint, "add": base.get("add", []) + patch.get("add", []),
-                      "hide": base.get("hide", []) + patch.get("hide", [])}
+            base = state.get("extra") or {}
             if base:
-                build(config, {k: v for k, v in state.items() if k != "extra"}, patch=merged)
+                unpatched = {k: v for k, v in state.items() if k != "extra"}
+                orig_mats = {}
+                if any(tid in (base.get("paint") or {}) for tid in (patch.get("paint") or {})):
+                    orig_scene = build(config, unpatched)["scene"]
+                    orig_mats = {t["id"]: {q["m"].split(":")[0] for q in t["prims"]} for t in orig_scene["things"]}
+                merged = merge_patch(base, patch, orig_mats)
+                build(config, unpatched, patch=merged)
+            else:
+                merged = patch
             log["extra"] = merged
             log["usage"] = answer.get("usage")
             save(record, log)

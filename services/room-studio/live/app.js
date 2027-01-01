@@ -81,7 +81,7 @@ let litAreaId = null;
 let prevSigs = null;
 
 // ---------------------------------------------------------------- areas: a place in the room and a section of choices
-const areaOfOpt = (opt) => opt.area || opt.section || 'Options';
+const areaOfOpt = (opt) => opt.area || 'Options';
 const areas = (() => {
   const list = (room.areas?.length ? room.areas : []).map((a) => ({ ...a }));
   for (const opt of room.options || []) {
@@ -138,7 +138,6 @@ function initView() {
         syncArrangeUi();
       },
       onMoveMovable(itemId, placed) {
-        state.at[itemId] = placed;
         currentAt[itemId] = placed;
         syncArrangeUi();
       },
@@ -158,7 +157,7 @@ function initView() {
         syncPinModeUi();
         const next = clone(state);
         if (next.pins.length >= 20) return;
-        next.pins.push({ n: next.pins.length + 1, thing: thing || '', p, text: '' });
+        next.pins.push({ n: model.nextPin(next.pins, next.pins.length + 1), thing: thing || '', p, text: '' });
         applyState(next, { pushUndo: true });
         const inputs = $('pinsList').querySelectorAll('textarea');
         inputs[inputs.length - 1]?.focus();
@@ -247,7 +246,7 @@ function buildSendData(targetState) {
   return {
     mailtoUrl: `mailto:${recipients}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`,
     shareUrl: url,
-    payload: { state: targetState, total: priceInfo.total, link: url },
+    payload: { state: targetState, total: priceInfo.allUnpriced ? null : priceInfo.total, link: url },
   };
 }
 

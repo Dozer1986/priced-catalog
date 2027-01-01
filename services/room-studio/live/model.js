@@ -48,6 +48,15 @@ export function settle(room, raw) {
 
 const sameSpot = (a, b) => a.on === b.on && a.u === b.u && a.v === b.v && a.rot === b.rot;
 
+export function nextPin(pins, want = 1) {
+  const used = pins instanceof Set ? pins : new Set((pins || []).map((p) => p.n));
+  let n = Math.round(clamp(fin(want) ? want : 1, 1, 999));
+  if (!used.has(n)) return n;
+  n = 1;
+  while (used.has(n)) n++;
+  return n;
+}
+
 /** The canonical small form of a state. Unknown keys go, numbers are clamped, values equal to the default go. */
 export function normalize(room, state) {
   const s = isObj(state) ? state : {}, raw = isObj(s.pick) ? s.pick : {}, pick = {};
@@ -64,13 +73,15 @@ export function normalize(room, state) {
     const rots = it.rots || [0], e = { on: a.on, u: r2(clamp(a.u, -1e4, 1e4)), v: r2(clamp(a.v, -1e4, 1e4)), rot: rots.includes(a.rot) ? a.rot : rots[0] };
     if (!sameSpot(e, it.home)) at[it.id] = e;
   }
-  const pins = [];
+  const pins = [], usedPins = new Set();
   if (Array.isArray(s.pins)) {
     for (const q of s.pins) {
       if (pins.length >= 20) break;
       if (!isObj(q) || !Array.isArray(q.p) || q.p.length !== 3 || !q.p.every(fin)) continue;
+      const n = nextPin(usedPins, fin(q.n) ? q.n : pins.length + 1);
+      usedPins.add(n);
       pins.push({
-        n: Math.round(clamp(fin(q.n) ? q.n : pins.length + 1, 1, 999)),
+        n,
         thing: typeof q.thing === 'string' ? q.thing.replace(/[^\w.:-]/g, '').slice(0, 64) : '',
         p: q.p.map((n) => r2(clamp(n, -2000, 2000))),
         text: typeof q.text === 'string' ? q.text.replace(/[\u0000-\u001f\u007f]/g, ' ').slice(0, 500) : '',

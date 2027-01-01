@@ -1,5 +1,6 @@
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -26,6 +27,12 @@ class Local(BaseHTTPRequestHandler):
     def do_GET(self):
         assert self.path == "/queue"
         assert self.headers["CF-Access-Client-Id"] == "test"
+        self.server.user_agents.append(self.headers.get("User-Agent"))
+        if self.server.redirect:
+            self.send_response(302)
+            self.send_header("Location", f"http://127.0.0.1:{self.server.server_port}/redirected")
+            self.end_headers()
+            return
         self.reply([self.server.row] if self.server.row["status"] in ("new", "working") else [])
 
     def do_POST(self):
@@ -54,6 +61,8 @@ class Fetch(unittest.TestCase):
         self.server.row = dict(id=ID, status="new", state={"v": 1}, previous=None)
         self.server.images = {}
         self.server.drop = False
+        self.server.user_agents = []
+        self.server.redirect = False
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self.addCleanup(self.server.server_close)
         self.addCleanup(self.server.shutdown)
@@ -275,3 +284,109 @@ with (root/'notices').open('a') as file: print(sys.argv[1],file=file)
         self.assertEqual(extra["add"][0]["id"], "shelf")
         self.assertEqual(extra["add"][0]["prims"][0]["m"], "paint:#335577")
         self.assertNotIn("hide", extra)
+
+    def test_api_user_agent_and_refuses_redirect(self):
+        self.fake()
+        self.poll()
+        self.assertEqual(self.server.user_agents, ["room-requests/1"])
+        self.server.row["status"] = "new"
+        self.server.redirect = True
+        conf = self.base / "config.json"
+        conf.write_text(json.dumps(self.cfg))
+        res = subprocess.run([sys.executable, FETCH, "--config", conf], env=self.env, capture_output=True, text=True)
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn("Queue unavailable", res.stderr)
+
+    def test_pictures_order_as_is_and_changed_areas_after_first(self):
+        self.fake()
+        room_dir = self.base / "room"
+        room_dir.mkdir()
+        shapes_uri = (LIVE / "shapes.js").as_uri()
+        (room_dir / "room.mjs").write_text(f"""
+import {{ box, thing }} from {json.dumps(shapes_uri)};
+export default {{
+  id: 'pic-test',
+  title: 'Pictures test',
+  size: {{ wall: 96, depth: 120 }},
+  ceil: () => 96,
+  views: {{
+    hero: {{ from: [48, 100, 40], to: [48, 0, 40], fov: 55 }},
+    cond: {{ from: [20, 100, 40], to: [48, 0, 40], fov: 50, when: (p) => p.showCond }},
+    side: {{ from: [12, 90, 50], to: [48, 10, 40], fov: 52 }},
+    corner: {{ from: [84, 90, 50], to: [48, 10, 40], fov: 52 }},
+    unused: {{ from: [48, 140, 60], to: [48, 0, 40], fov: 60 }},
+    'area-shelves': {{ from: [30, 70, 58], to: [36, 5, 58], fov: 55 }},
+  }},
+  pictures: ['hero', 'cond', 'side', 'corner'],
+  areas: [
+    {{ id: 'cabinet', label: 'Cabinet', at: [36, 76], look: [36, 11, 18], things: (t) => t.group === 'base' }},
+    {{ id: 'shelves', label: 'Shelves', at: [36, 76], look: [36, 5, 58], things: (t) => t.group === 'upper' }},
+  ],
+  options: [
+    {{ id: 'shelves', area: 'shelves', label: 'Shelves', type: 'count', min: 1, max: 2, step: 1, default: 1 }},
+    {{ id: 'showCond', area: 'cabinet', label: 'Cond', type: 'toggle', default: false }},
+  ],
+  shell: () => [thing('floor', 'Floor', 'shell', [box(0, 96, 0, 120, -2, 0, 'carpet')])],
+  things: (p) => [
+    // Tall non-shell divider right in front of hero: without room.pictures, overview would pull forward.
+    thing('divider', 'Divider', 'base', [box(30, 66, 50, 54, 0, 72, 'paint')]),
+    ...Array.from({{ length: p.shelves }}, (_, i) => thing('shelf-' + i, 'Shelf ' + i, 'upper', [box(12, 60, 0, 10, 48 + i * 12, 49 + i * 12, 'oak')])),
+  ],
+  items: () => [],
+  surfaces: () => [],
+  lines: () => [{{ id: 'cabinet', area: 'cabinet', label: 'Cabinet' }}],
+  checks: () => [],
+}};
+""")
+        self.cfg["room"] = str(room_dir)
+        self.server.row["state"] = {"v": 1, "pick": {"shelves": 2}}
+        self.server.row["previous"] = {"v": 1, "pick": {"shelves": 1}}
+        self.poll()
+        self.assertEqual(self.server.row["status"], "ready")
+        views = json.loads((self.base / "jobs" / ID / "views.json").read_text())
+        self.assertEqual(views, [
+            {"from": [48, 100, 40], "to": [48, 0, 40], "fov": 55},
+            {"from": [30, 70, 58], "to": [36, 5, 58], "fov": 55},
+            {"from": [12, 90, 50], "to": [48, 10, 40], "fov": 52},
+        ])
+
+    def test_price_notices_for_new_wishes_only_and_notify_failure_nonfatal(self):
+        self.fake()
+        self.server.row["state"]["pins"] = [
+            dict(n=1, thing="floor", p=[12, 12, 0], text="old wish"),
+            dict(n=2, thing="floor", p=[14, 12, 0], text="   "),
+            dict(n=3, thing="floor", p=[16, 12, 0], text="paint the trim"),
+            dict(n=4, thing="floor", p=[18, 12, 0], text="add brass pulls"),
+        ]
+        self.server.row["previous"] = dict(
+            self.server.row["state"],
+            pins=[dict(n=1, thing="floor", p=[12, 12, 0], text="old wish")],
+        )
+        self.server.drop = True
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.poll()
+        self.poll()
+        self.assertEqual(self.server.row["status"], "ready")
+        self.assertEqual(
+            (self.base / "notices").read_text().splitlines(),
+            [
+                f"{ID} needs a price for 3: paint the trim",
+                f"{ID} needs a price for 4: add brass pulls",
+            ],
+        )
+        # Failing notify must not prevent upload/ready.
+        (self.base / "notice").write_text("#!/bin/sh\nexit 1\n")
+        (self.base / "notice").chmod(0o700)
+        shutil.rmtree(self.base / "jobs")
+        self.server.row = dict(
+            id=ID, status="new",
+            state={"v": 1, "pins": [dict(n=1, thing="floor", p=[12, 12, 0], text="new wish")]},
+            previous=None,
+        )
+        self.server.images = {}
+        conf = self.base / "config.json"
+        conf.write_text(json.dumps(self.cfg))
+        res = subprocess.run([sys.executable, FETCH, "--config", conf], env=self.env, capture_output=True, text=True, check=True)
+        self.assertIn(f"{ID} notification failed", res.stderr)
+        self.assertEqual(self.server.row["status"], "ready")
+        self.assertEqual(len(self.server.images), 3)

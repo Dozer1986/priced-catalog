@@ -20,7 +20,7 @@ export default {
     { id: 'shelves', label: 'Shelves', blurb: 'Add shelves and lights above the cabinet.', at: [36, 76], look: [36, 5, 58], fov: 55, mark: [36, 10, 52], things: (t) => t.group === 'upper' },
     { id: 'look', label: 'Colors and finish', blurb: 'Choose the paint color and the top.', at: [42, 84], look: [36, 11, 30], fov: 55, mark: [48, 22, 31], things: (t) => t.group === 'base' || t.group === 'upper' },
     { id: 'room', label: 'Room', blurb: 'Compare with what stands there today.', at: [32, 92], look: [48, 30, 32], fov: 60, mark: [75, 85, 29], things: (t) => t.group === 'today' },
-    { id: 'things', label: 'Small things', blurb: 'Drag the printer, lamp, or chair where you want them.', at: [42, 90], look: [48, 20, 28], fov: 60, mark: [22, 12, 35], things: (t) => t.group === 'items' },
+    { id: 'things', label: 'Small things', none: 'your own', blurb: 'Drag the printer, lamp, or chair where you want them.', at: [42, 90], look: [48, 20, 28], fov: 60, mark: [22, 12, 35], things: (t) => t.group === 'items' },
   ],
   options: [
     { id: 'cabw', area: 'cabinet', label: 'Width', type: 'width', min: 30, max: 60, step: 6, default: 48 },

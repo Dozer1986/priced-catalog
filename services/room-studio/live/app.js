@@ -717,8 +717,8 @@ function subtotals(priceInfo) {
   return out;
 }
 
-function costText(s) {
-  if (!s || !s.n) return 'included';
+function costText(s, none = 'included') {
+  if (!s || !s.n) return none;
   if (s.sum === 0) return s.open ? 'Aaron will price' : 'included';
   return signed(s.sum) + (s.open ? ' and more' : '');
 }
@@ -728,7 +728,7 @@ function syncAreas(fullPick, priceInfo) {
   for (const sec of $('optionsRoot').children) {
     const a = areaById(sec.dataset.area);
     sec.querySelector('.area-sum').textContent = areaSummary(a, fullPick) || 'Nothing picked';
-    sec.querySelector('.area-cost').textContent = costText(subs.get(a.id));
+    sec.querySelector('.area-cost').textContent = costText(subs.get(a.id), a.none);
   }
   controls.forEach((c) => c(fullPick));
   syncOpenAreas();

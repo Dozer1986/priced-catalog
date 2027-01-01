@@ -990,6 +990,7 @@ function renderBreakdown(priceInfo) {
     }
     list.appendChild(box);
   }
+  for (const text of room.notes?.(model.settle(room, state.pick)) || []) list.appendChild(el('p', 'section-help price-note', text));
 }
 
 function refreshPrices(priceInfo = getPriceInfo()) {

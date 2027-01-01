@@ -10,6 +10,7 @@ const shelfZ = (p) => Array.from({ length: p.shelves }, (_, i) => CAB.h + 14 + i
 export default {
   id: 'example',
   title: 'Example alcove',
+  notes: (p) => (p.top === 'oak' ? ['The oak price is good for 30 days.'] : []),
   size: { wall: W, depth: DEPTH },
   ceil,
   views: { front: { from: [48, 150, 50], to: [48, 0, 40], fov: 55 } },

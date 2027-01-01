@@ -1,0 +1,84 @@
+# Live room - spec
+
+A page where the client changes a room in live 3D: picks options, sets counts and widths, drags small things, pins requests.
+Photo-quality pictures of the picks are rendered afterwards. Code: `services/room-studio/live/`. It sits beside the picture-layer page
+(`build_page.py`), which stays as it is.
+
+**One rule above all: there is one geometry source.** `model.js` turns choices into a list of plain shapes, the *scene list*. The
+live page draws that list and Blender renders that same list. Nothing else may invent or move geometry.
+
+This repo is public. No client name, address, photo, size or price in it: a job's `room.mjs` and `prices.json` live in its job folder.
+`live/example/` holds a made-up room.
+
+## Coordinates
+Inches. x along the main wall from its left end, y from that wall into the room, z up from the floor. All three always in this order.
+
+## Files
+| File | What |
+|---|---|
+| `live/model.js` | Engine, no three.js, no DOM, runs in node: `build(room, state)`, `price(room, prices, state)`, `normalize(room, state)`, `encode(state)` / `decode(text)` |
+| `live/shapes.js` | Helpers that return primitives: shaker front, carcass, knob, drawer, grille, outlet |
+| `live/view.js` | three.js: scene list -> meshes, materials, lights, camera, picking, dragging |
+| `live/app.js`, `live/app.css`, `live/index.html` | The page: options, total, undo, slider, pins, send |
+| `live/build.mjs` | Bundles everything and one job's data into ONE html file with esbuild. No request to any other server at run time |
+| `live/photo.py` | Blender: scene list + camera -> picture |
+| `<job>/room.mjs` | The job's room: sizes, fixed things, options, rules. Exports `default` |
+| `<job>/prices.json` | `{ "<price id>": {"amount": 123 } }` or `{"amount": null}` = "Aaron will price this" |
+
+## State (what the client chose; small, plain JSON)
+```json
+{"v":1, "pick":{"<option id>":"<choice id>" | number | true | false},
+ "at":{"<item id>":{"on":"<surface id>","u":12.5,"v":8,"rot":0}},
+ "pins":[{"n":1,"thing":"<thing id or empty>","p":[x,y,z],"text":"..."}]}
+```
+Missing keys mean the room's default. `normalize` drops unknown keys, clamps numbers, limits pins to 20 and text to 500 characters:
+state arrives from links, so treat it as untrusted. `encode` gives a URL-safe text for `#d=...`.
+
+## room.mjs
+```js
+export default {
+  id, title, size:{wall, depth}, ceil:(x)=>height, views:{front:{from:[x,y,z],to:[x,y,z],fov}, ...},
+  options:[{id, section, label, help?, type:'choice'|'count'|'width'|'toggle', choices?:[{id,label,help?}], min?,max?,step?, default,
+            when?:(pick)=>boolean}],                 // hidden and ignored when false
+  looks:[{id,label,pick:{...}}],                      // starting points
+  fix:(pick)=>({pick, notes:[{option,text}]}),       // settles picks that cannot go together; notes say in plain words what changed
+  shell:()=>[thing...],                               // walls, floor, ceiling, windows
+  today:()=>[thing...],                               // what stands there now (before/after)
+  things:(pick)=>[thing...],                          // the new work
+  items:(pick)=>[item...],                            // small things the client may drag
+  surfaces:(pick)=>[surface...],                      // where items may stand or hang
+  lines:(pick, at)=>[{id,label,qty?}],                // price ids; amounts come from prices.json
+  checks:(pick, at)=>[{thing,text}],                  // job rules that are broken, in plain words
+}
+```
+Surface: `{id,label,plane:'floor'|'top'|'wall'|'inside', origin:[x,y,z], u:[1,0,0], v:[0,1,0], w, h, headroom?:(u,v)=>inches}`. Item:
+`{id,label,size:[w,d,h],on:[surface ids], home:{on,u,v,rot}, rots?:[0,90,...], needs?:{power?:true,data?:true}, build:()=>[prim...]}` with
+its prims around its own origin (center of its footprint; back against the wall for wall items).
+
+## Scene list (output of `build`)
+```js
+{things:[{id,label,group,movable:boolean,box:[[x0,y0,z0],[x1,y1,z1]],
+          open?:{type:'hinge',axis:[x,y],deg}|{type:'slide',by:[dx,dy,dz]},   // what a tap does
+          at?:{pos:[x,y,z],rot},                                             // movable things: prims are around their own origin
+          prims:[prim...]}],
+ lights:[{type:'strip'|'lamp'|'window',p:[..],size:[..],dir:[..],warm:boolean}],
+ notes:[...], problems:[{thing,text}]}
+```
+Prims, all JSON:
+- `{"t":"box","a":[x0,y0,z0],"b":[x1,y1,z1],"m":"paint","bev":0.05}`
+- `{"t":"prism","ax":"y","p":[[x,z]...],"from":0,"to":4,"m":"wall"}` (`ax` x: p=(y,z); y: p=(x,z); z: p=(x,y))
+- `{"t":"mesh","v":[[x,y,z]...],"f":[[i...]...],"m":"paint","bev":0}`
+- `{"t":"cyl","a":[..],"b":[..],"r":0.5,"m":"black"}`
+- `{"t":"tube","p":[[x,y,z]...],"r":3,"m":"duct"}` (smooth curve through the points)
+
+A prim's `m` names a material of `live/materials.json`: `{"paint":{"color":"#rrggbb","rough":0.4,"metal":0,"glow":0,"grain":null|"wood"|"carpet"|"cloth"}}`.
+A choice may recolor by `"m":"paint:#8a9a86"` (base material, other color).
+
+## Rules for the page
+- Every button, tile, card and row works from any point on it, edges and empty space too.
+- Works with a finger on a 390 px wide phone and with a mouse on a desktop. Text 16 px or larger on phones. Keyboard reaches every control.
+- A pick that changes other picks says so first, with "Undo". Undo and redo cover every change.
+- No hours, rate or single material price anywhere. A line without an amount says "Aaron will price this" and stays out of the total.
+- Nothing is ever lost: the state is kept in the browser on every change, and in the link.
+- Without WebGL the page still shows a picture, all the options, the total and the send button.
+- Plain words, short sentences.

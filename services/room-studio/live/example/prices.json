@@ -1,0 +1,8 @@
+{
+  "cabinet": { "amount": 100 },
+  "shelf": { "amount": 10 },
+  "top-oak": { "amount": 20 },
+  "paint": { "amount": 5 },
+  "lights": { "amount": null },
+  "move-power": { "amount": null }
+}

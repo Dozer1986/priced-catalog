@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self';">
+<title>Room Studio</title>
+<style>/*__INLINE_CSS__*/</style>
+</head>
+<body>
+<header class="site-head">
+  <div class="head-inner">
+    <div class="brand">
+      <svg viewBox="0 0 32 32" aria-hidden="true">
+        <rect width="32" height="32" rx="4" fill="#1f3d45"/>
+        <rect x="3" y="15" width="26" height="2" fill="#f4f0e8"/>
+        <rect x="19" y="8" width="4" height="16" fill="#e0a03c" stroke="#f4f0e8" stroke-width="1"/>
+      </svg>
+      <span>KAMO<i>Tec</i></span>
+    </div>
+    <div class="head-title" id="headTitle"></div>
+  </div>
+</header>
+
+<main class="layout">
+  <section class="stage" aria-label="3D room preview">
+    <div class="stage-top">
+      <div class="view-tabs" id="viewTabs" role="tablist" aria-label="Camera views"></div>
+      <div class="history-btns">
+        <button type="button" class="tool-btn" id="undoBtn" aria-label="Undo last change" disabled>Undo</button>
+        <button type="button" class="tool-btn" id="redoBtn" aria-label="Redo change" disabled>Redo</button>
+      </div>
+    </div>
+
+    <div class="viewport" id="viewport">
+      <canvas id="sceneCanvas" tabindex="0" aria-label="Interactive 3D room. Drag to look around, scroll or pinch to zoom."></canvas>
+      <img id="stillImg" class="still-img" alt="Room preview">
+      <div id="stillFallback" class="still-fallback" hidden>
+        <p>3D preview is unavailable in this browser. Your options, total, and send button work below.</p>
+      </div>
+
+      <div class="pins-overlay" id="pinsOverlay"></div>
+
+      <div class="stage-actions gl-only">
+        <button type="button" class="hud-btn" id="openDoorsBtn" aria-pressed="false">Open all doors</button>
+        <button type="button" class="hud-btn" id="arrangeBtn" aria-pressed="false">Arrange</button>
+        <button type="button" class="hud-btn" id="pinModeBtn" aria-pressed="false">Ask for something special</button>
+      </div>
+
+      <div class="compare-layer" id="compareLayer" hidden>
+        <span class="side-tag side-before">Before</span>
+        <span class="side-tag side-after">After</span>
+        <div class="compare-line" id="compareLine"></div>
+        <button type="button" class="compare-grip" id="compareGrip" aria-label="Drag before and after divider"></button>
+        <input type="range" class="compare-range" id="compareRange" min="0" max="100" value="50" aria-label="Before and after position">
+      </div>
+    </div>
+
+    <div class="arrange-bar" id="arrangeBar" hidden>
+      <span class="arrange-label" id="arrangeLabel">Tap a small item to move it</span>
+      <div class="arrange-btns">
+        <button type="button" class="hud-btn" id="rotateItemBtn" disabled>Rotate</button>
+        <button type="button" class="hud-btn" id="putBackBtn" disabled>Put it back</button>
+        <button type="button" class="hud-btn hud-done" id="arrangeDoneBtn">Done</button>
+      </div>
+    </div>
+
+    <div class="pin-hint" id="pinHint" hidden>
+      <span>Tap anywhere in the room to drop a pin</span>
+      <button type="button" class="hud-btn" id="pinCancelBtn">Cancel</button>
+    </div>
+
+    <div class="stage-bar">
+      <div class="total-box">
+        <span class="total-lbl">Total</span>
+        <output class="total-num" id="totalValue" aria-live="polite"></output>
+        <span class="total-sub" id="totalNote"></span>
+      </div>
+      <label class="cmp-switch">
+        <input type="checkbox" id="compareToggle">
+        <span class="sw-track" aria-hidden="true"></span>
+        <span class="cmp-text">Before and after</span>
+      </label>
+    </div>
+
+    <div class="stage-notices" id="stageNotices" aria-live="polite"></div>
+  </section>
+
+  <div class="controls">
+    <div class="intro">
+      <h1 id="roomTitle"></h1>
+      <p class="lead">Pick a starting look, adjust options or sizes, drag small items, or drop a pin for something custom.</p>
+    </div>
+
+    <section class="looks-section" id="looksSection" hidden>
+      <h2>Looks to start from</h2>
+      <div class="looks-row" id="looksRow"></div>
+    </section>
+
+    <div id="optionsRoot"></div>
+
+    <section class="pins-section" id="pinsSection">
+      <div class="section-head">
+        <h2>Special requests</h2>
+        <button type="button" class="small-action gl-only" id="pinListAddBtn">Ask for something special</button>
+      </div>
+      <p class="section-help" id="pinsEmptyHelp">Drop a numbered pin on the 3D room to ask for something custom. Aaron will price this.</p>
+      <div class="pins-list" id="pinsList"></div>
+    </section>
+
+    <section class="breakdown-section" id="breakdownSection">
+      <details open>
+        <summary><span>What is in it</span><output class="sum-inline" id="totalValueInline"></output></summary>
+        <div class="line-list" id="lineList"></div>
+      </details>
+    </section>
+
+    <section class="send-section" id="sendSection">
+      <a class="send-btn" id="sendBtn" href="mailto:">Email Aaron this room</a>
+      <div class="secondary-actions">
+        <button type="button" class="sec-btn" id="copyLinkBtn">Copy link</button>
+        <button type="button" class="sec-btn" id="resetBtn">Reset</button>
+      </div>
+      <p class="send-note" id="sendNote">Includes your picks, item positions, and special requests in the link.</p>
+    </section>
+  </div>
+</main>
+
+<script>/*__INLINE_JS__*/</script>
+</body>
+</html>

@@ -38,7 +38,7 @@ container keeps running and its name blocks every later run.
 
 Tests (a copy of the ledger, a throwaway `kamotec-test-*` database, a fake Syncthing):
 
-    cp "/opt/docker/syncthing/data/Documents/KAMOTec/KAMOTec Expenses.ods" /root/ledger-copy.ods
+    cp "/opt/docker/syncthing/data/Documents/Work/KAMOTec/KAMOTec Expenses.ods" /root/ledger-copy.ods
     docker run --rm --network host --user 0 --entrypoint python3 -v "$PWD":/app \
       -v /root/ledger-copy.ods:/src/ledger.ods:ro -v /opt/beihl-ai/obsidian-livesync/.env:/run/couch.env:ro \
       -e LEDGER_SOURCE=/src/ledger.ods kamo-ledger-importer -m pytest -q -p no:cacheprovider /app/test_importer.py

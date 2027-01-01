@@ -9,10 +9,28 @@ const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const clone = (o) => JSON.parse(JSON.stringify(o));
 const calmMotion = matchMedia('(prefers-reduced-motion: reduce)');
 const storageKey = `room-studio-live:${room.id || 'room'}`;
+const hintKey = `${storageKey}:hint`;
+const SVGNS = 'http://www.w3.org/2000/svg';
 
-function money(n) {
-  return (n < 0 ? '-$' : '$') + Math.abs(Math.round(n)).toLocaleString('en-US');
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  return e;
 }
+
+function icon(name, cls = 'ic') {
+  const s = document.createElementNS(SVGNS, 'svg');
+  s.setAttribute('class', cls);
+  s.setAttribute('aria-hidden', 'true');
+  const u = document.createElementNS(SVGNS, 'use');
+  u.setAttribute('href', `#i-${name}`);
+  s.appendChild(u);
+  return s;
+}
+
+const money = (n) => (n < 0 ? '-$' : '$') + Math.abs(Math.round(n)).toLocaleString('en-US');
+const signed = (n) => (n < 0 ? '- ' : '+ ') + money(Math.abs(n));
 
 const settledPick = (pick = state.pick) => model.settle(room, pick || {});
 
@@ -35,34 +53,61 @@ function loadInitialState() {
     const raw = localStorage.getItem(storageKey);
     if (raw) return model.normalize(room, JSON.parse(raw));
   } catch {
-    // Ignore storage access errors.
+    // Storage may be blocked.
   }
   return model.normalize(room, { v: 1, pick: {}, at: {}, pins: [] });
 }
 
 let state = loadInitialState();
 let currentAt = {};
+let currentScene = null;
 let undoStack = [];
 let redoStack = [];
 let activeFixNotes = [];
 let arrangeMode = false;
 let selectedItemId = null;
 let pinMode = false;
-let activeViewKey = Object.keys(room.views || {})[0] || 'front';
 let comparePct = 50;
 let shownTotal = null;
 let totalAnimId = 0;
 let view = null;
+let openAreaId = null;
+let litAreaId = null;
+let prevSigs = null;
+
+// ---------------------------------------------------------------- areas: a place in the room and a section of choices
+const areaOfOpt = (opt) => opt.area || opt.section || 'Options';
+const areas = (() => {
+  const list = (room.areas?.length ? room.areas : []).map((a) => ({ ...a }));
+  for (const opt of room.options || []) {
+    const id = areaOfOpt(opt);
+    if (!list.some((a) => a.id === id)) list.push({ id, label: id, blurb: '' });
+  }
+  return list.map((a, i) => ({ ...a, n: i + 1 }));
+})();
+const areaById = (id) => areas.find((a) => a.id === id);
+const startArea = areaById(room.walk?.start) || areas[0];
+const spotOf = (a) => (a && a.at ? { at: a.at, look: a.look, eye: a.eye } : null);
+const visibleAreas = (fullPick) => areas.filter((a) => !a.when || a.when(fullPick));
+const optsOf = (a, fullPick) => (room.options || []).filter((o) => areaOfOpt(o) === a.id && (!o.when || o.when(fullPick)));
 
 $('headTitle').textContent = room.title || 'Room Preview';
-$('roomTitle').textContent = room.title || 'Room Preview';
 document.title = room.title ? `${room.title} - Room Studio` : 'Room Studio';
 
-// Initialize 3D view or WebGL-off fallback.
+// ---------------------------------------------------------------- the 3D view
+function showStill(stillImg, stillFallback) {
+  document.documentElement.classList.add('no-gl');
+  if (stillDataUri) {
+    stillImg.src = stillDataUri;
+    stillImg.alt = `${room.title || 'Room'} preview`;
+  } else {
+    stillImg.hidden = true;
+    stillFallback.hidden = false;
+  }
+}
+
 function initView() {
   const canvas = $('sceneCanvas');
-  const stillImg = $('stillImg');
-  const stillFallback = $('stillFallback');
   let hasGl = false;
   try {
     const probe = document.createElement('canvas');
@@ -70,29 +115,18 @@ function initView() {
   } catch {
     hasGl = false;
   }
-
   if (!hasGl) {
-    document.documentElement.classList.add('no-gl');
-    if (stillDataUri) {
-      stillImg.src = stillDataUri;
-      stillImg.alt = `${room.title || 'Room'} preview`;
-    } else {
-      stillImg.hidden = true;
-      stillFallback.hidden = false;
-    }
+    showStill($('stillImg'), $('stillFallback'));
     return null;
   }
-
   try {
-    const v = createView({
+    return createView({
       canvas,
       materials,
       room,
       calmMotion,
       placeFn: (itemId, want) => placeFn(state.pick, currentAt, itemId, want),
-      onOpenToggle() {
-        syncOpenDoorsBtn();
-      },
+      onOpenToggle: () => syncOpenDoorsBtn(),
       onSelectMovable(itemId, enteredArrange) {
         if (enteredArrange) arrangeMode = true;
         selectedItemId = itemId;
@@ -107,8 +141,7 @@ function initView() {
         const next = clone(state);
         next.at[itemId] = placed;
         if (view) {
-          const updatedPins = view.getPinPositions();
-          for (const up of updatedPins) {
+          for (const up of view.getPinPositions()) {
             const pObj = next.pins.find((p) => p.n === up.n);
             if (pObj) pObj.p = up.p;
           }
@@ -123,49 +156,34 @@ function initView() {
         next.pins.push({ n: next.pins.length + 1, thing: thing || '', p, text: '' });
         applyState(next, { pushUndo: true });
         const inputs = $('pinsList').querySelectorAll('textarea');
-        const last = inputs[inputs.length - 1];
-        if (last) last.focus();
+        inputs[inputs.length - 1]?.focus();
       },
-      onPinsProject(projected) {
-        renderPinDots(projected);
-      },
+      onPinsProject: renderPinDots,
+      onEye: updatePlanEye,
+      onMarks: layoutMarks,
+      onInteract: dismissHint,
     });
-    return v;
-  } catch {
-    document.documentElement.classList.add('no-gl');
-    if (stillDataUri) {
-      stillImg.src = stillDataUri;
-    } else {
-      stillImg.hidden = true;
-      stillFallback.hidden = false;
-    }
+  } catch (err) {
+    console.warn('3D view failed', err);
+    showStill($('stillImg'), $('stillFallback'));
     return null;
   }
 }
 
-function getTodayThings() {
-  return typeof room.today === 'function' ? room.today() : [];
-}
-
+// ---------------------------------------------------------------- price
 function getPriceInfo(targetState = state) {
   const res = model.price(room, prices, targetState);
   const lines = Array.isArray(res?.lines) ? res.lines : [];
   const open = Array.isArray(res?.open) ? res.open : lines.filter((l) => l.amount == null).map((l) => l.id);
   const total = typeof res?.total === 'number' ? res.total : 0;
-  const unpriced = open.length > 0;
-  const allUnpriced = lines.length > 0 && open.length === lines.length;
-  return { total, lines, unpriced, allUnpriced };
+  return { total, lines, open, unpriced: open.length > 0, allUnpriced: lines.length > 0 && open.length === lines.length };
 }
 
-function formatTotalLabel(priceInfo) {
-  return priceInfo.allUnpriced ? 'Price to come' : money(priceInfo.total);
-}
+const formatTotalLabel = (pi) => (pi.allUnpriced ? 'Price to come' : money(pi.total));
 
 function formatOptionValue(opt, pick) {
   const v = pick[opt.id];
-  if (opt.type === 'choice') {
-    return (opt.choices || []).find((c) => c.id === v)?.label || String(v ?? '');
-  }
+  if (opt.type === 'choice') return (opt.choices || []).find((c) => c.id === v)?.label || String(v ?? '');
   if (opt.type === 'width') return `${v}"`;
   if (opt.type === 'count') return String(v);
   if (opt.type === 'toggle') return v ? 'Yes' : 'No';
@@ -185,11 +203,9 @@ function buildSendData(targetState) {
     if (opt.when && !opt.when(fullPick)) continue;
     pickLines.push(`- ${opt.label}: ${formatOptionValue(opt, fullPick)}`);
   }
-
   const pinLines = (targetState.pins || []).map((p) => {
     const thingLbl = p.thing ? ` (${p.thing})` : '';
-    const txt = (p.text || '').trim() || 'No note yet';
-    return `- Pin #${p.n}${thingLbl}: ${txt}`;
+    return `- Pin #${p.n}${thingLbl}: ${(p.text || '').trim() || 'No note yet'}`;
   });
 
   const extra = priceInfo.unpriced && !priceInfo.allUnpriced ? ' (plus items Aaron will price)' : '';
@@ -199,7 +215,6 @@ function buildSendData(targetState) {
   const allItems = [...pickLines, ...(pinLines.length ? ['Special requests:', ...pinLines] : [])];
   let chosen = [...allItems];
   let body = `${header}${chosen.join('\n')}${footer}`;
-
   // Keep body strictly under 1,800 characters; shorten the list, never the link.
   while (body.length > 1800 && chosen.length > 0) {
     chosen.pop();
@@ -207,27 +222,13 @@ function buildSendData(targetState) {
     const listText = chosen.length ? `${chosen.join('\n')}\n(+ ${omitted} more picks in link)` : `(+ ${omitted} picks in link)`;
     body = `${header}${listText}${footer}`;
   }
-  if (body.length > 1800) {
-    body = `${header}See my picks in the link below:${footer}`.slice(0, 1799);
-  }
+  if (body.length > 1800) body = `${header}See my picks in the link below:${footer}`.slice(0, 1799);
 
-  const recipients = (toRecipients || [])
-    .map((s) => encodeURIComponent(s.trim()).replace(/%40/gi, '@'))
-    .filter(Boolean)
-    .join(',');
-  const mailtoUrl = `mailto:${recipients}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
-
+  const recipients = (toRecipients || []).map((s) => encodeURIComponent(s.trim()).replace(/%40/gi, '@')).filter(Boolean).join(',');
   return {
-    mailtoUrl,
+    mailtoUrl: `mailto:${recipients}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`,
     shareUrl: url,
-    payload: {
-      room: room.id,
-      title: room.title,
-      state: targetState,
-      total: priceInfo.total,
-      unpriced: priceInfo.unpriced,
-      link: url,
-    },
+    payload: { room: room.id, title: room.title, state: targetState, total: priceInfo.total, unpriced: priceInfo.unpriced, link: url },
   };
 }
 
@@ -237,15 +238,10 @@ export async function submit(targetState) {
     try {
       const ctrl = new AbortController();
       const timer = setTimeout(() => ctrl.abort(), 2500);
-      await fetch('/request', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-        signal: ctrl.signal,
-      });
+      await fetch('/request', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload), signal: ctrl.signal });
       clearTimeout(timer);
     } catch {
-      // Email still opens when optional server post fails.
+      // The email still opens when the optional post fails.
     }
   }
   window.location.href = mailtoUrl;
@@ -265,122 +261,87 @@ function updateTotalUi(priceInfo) {
     noteEl.textContent = '';
     return;
   }
-
   outMain.classList.remove('is-tbd');
   const target = priceInfo.total;
   noteEl.textContent = priceInfo.unpriced ? 'Plus items Aaron will price.' : '';
 
   if (shownTotal === null || calmMotion.matches) {
     shownTotal = target;
-    const text = money(target);
-    outMain.textContent = text;
-    outInline.textContent = text;
+    outMain.textContent = outInline.textContent = money(target);
     return;
   }
-
   const start = shownTotal;
   const id = ++totalAnimId;
   const t0 = performance.now();
   function step(now) {
     if (id !== totalAnimId) return;
-    const p = Math.min(1, Math.max(0, (now - t0) / 360));
-    const eased = 1 - (1 - p) ** 3;
-    const cur = Math.round(start + (target - start) * eased);
+    const p = Math.min(1, Math.max(0, (now - t0) / 260));
+    const cur = Math.round(start + (target - start) * (1 - (1 - p) ** 3));
     shownTotal = cur;
-    const text = money(cur);
-    outMain.textContent = text;
-    outInline.textContent = text;
+    outMain.textContent = outInline.textContent = money(cur);
     if (p < 1) requestAnimationFrame(step);
   }
   requestAnimationFrame(step);
 }
 
-function renderViewTabs(fullPick = settledPick()) {
-  const root = $('viewTabs');
-  root.textContent = '';
-  const visible = Object.entries(room.views || {}).filter(([, def]) => !def.when || def.when(fullPick));
-  let viewChanged = false;
-  if (visible.length && !visible.some(([k]) => k === activeViewKey)) {
-    activeViewKey = visible[0][0];
-    viewChanged = true;
-  }
-  visible.forEach(([key, def]) => {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'view-tab';
-    btn.role = 'tab';
-    btn.dataset.view = key;
-    btn.textContent = def.label || (key.charAt(0).toUpperCase() + key.slice(1).replace(/_/g, ' '));
-    btn.setAttribute('aria-selected', key === activeViewKey ? 'true' : 'false');
-    btn.addEventListener('click', () => {
-      activeViewKey = key;
-      for (const child of root.children) {
-        child.setAttribute('aria-selected', child.dataset.view === key ? 'true' : 'false');
-      }
-      view?.setView(room.views[key], calmMotion.matches);
-    });
-    root.appendChild(btn);
-  });
-  if (viewChanged && room.views?.[activeViewKey]) {
-    view?.setView(room.views[activeViewKey], calmMotion.matches);
+// What a choice does to the total, worked out with price() on the state with that choice. Debounced.
+let deltaTargets = [];
+let deltaTimer = 0;
+
+function deltaText(base, next) {
+  const d = next.total - base.total;
+  if (d === 0) return next.open.length > base.open.length ? 'price to come' : 'same price';
+  return signed(d);
+}
+
+function computeDeltas() {
+  deltaTimer = 0;
+  const base = getPriceInfo(state);
+  for (const t of deltaTargets) {
+    if (!t.el.isConnected || t.skip?.()) continue;
+    const v = t.value(state.pick), next = { ...clone(state), pick: model.choose(room, state.pick, t.id, v) };
+    t.el.textContent = model.refused(room, state.pick, t.id, v) ? 'not with these picks' : t.prefix + deltaText(base, getPriceInfo(next));
   }
 }
 
+function scheduleDeltas() {
+  clearTimeout(deltaTimer);
+  deltaTimer = setTimeout(computeDeltas, 140);
+}
+
+// ---------------------------------------------------------------- "Start with" tiles
 function renderLooks() {
   const looks = room.looks || [];
   const sec = $('looksSection');
   const row = $('looksRow');
-  if (!looks.length) {
-    sec.hidden = true;
-    return;
-  }
+  if (!looks.length) { sec.hidden = true; return; }
   sec.hidden = false;
   row.textContent = '';
-
-  const firstView = room.views?.[activeViewKey] || Object.values(room.views || {})[0];
+  const spot = spotOf(startArea);
 
   looks.forEach((lk, idx) => {
-    const btn = document.createElement('button');
+    const btn = el('button', 'look-tile');
     btn.type = 'button';
-    btn.className = 'look-tile';
     btn.dataset.lookId = lk.id || String(idx);
-
-    const img = document.createElement('img');
-    img.className = 'look-thumb';
+    const img = el('img', 'look-thumb');
     img.alt = '';
     img.hidden = true;
-    btn.appendChild(img);
-
-    const name = document.createElement('span');
-    name.className = 'look-name';
-    name.textContent = lk.label;
-    btn.appendChild(name);
-
+    const name = el('span', 'look-name', lk.label);
     const lkNorm = model.normalize(room, { v: 1, pick: lk.pick || {}, at: {}, pins: [] });
-    const lkPrice = getPriceInfo(lkNorm);
-    const priceSpan = document.createElement('span');
-    priceSpan.className = 'look-price';
-    priceSpan.textContent = formatTotalLabel(lkPrice);
-    btn.appendChild(priceSpan);
-
+    const priceSpan = el('span', 'look-price', formatTotalLabel(getPriceInfo(lkNorm)));
+    btn.append(img, name, priceSpan);
     btn.addEventListener('click', () => {
       const next = clone(state);
       next.pick = { ...lk.pick };
       applyState(next, { pushUndo: true });
     });
-
     row.appendChild(btn);
-
-    if (view && firstView) {
+    if (view && spot) {
       try {
-        const thumbScene = model.build(room, lkNorm);
-        const dataUrl = view.renderThumbnail(thumbScene, firstView, 240, 160);
-        if (dataUrl) {
-          img.src = dataUrl;
-          img.hidden = false;
-        }
+        const dataUrl = view.renderThumbnail(model.build(room, lkNorm), spot, 320, 200);
+        if (dataUrl) { img.src = dataUrl; img.hidden = false; }
       } catch {
-        // Ignore thumbnail error; tile stays usable with text.
+        // The tile works without its picture.
       }
     }
   });
@@ -388,8 +349,7 @@ function renderLooks() {
 
 function syncLookButtons(fullPick = settledPick()) {
   const looks = room.looks || [];
-  const row = $('looksRow');
-  [...row.children].forEach((btn, idx) => {
+  [...$('looksRow').children].forEach((btn, idx) => {
     const lk = looks[idx];
     if (!lk) return;
     const lkFull = settledFix(lk.pick || {}).pick;
@@ -403,244 +363,534 @@ function syncLookButtons(fullPick = settledPick()) {
   });
 }
 
-function renderOptions(fullPick = settledPick()) {
-  const root = $('optionsRoot');
-  root.textContent = '';
+// ---------------------------------------------------------------- chips of color and wood
+const COLOR_WORDS = { white: '#f1efe9', gray: '#b9bcbe', grey: '#b9bcbe', sage: '#8a9a86', navy: '#2f3e57', greige: '#b8ad9d', black: '#1c1c1c', dark: '#3b3a37', cream: '#efe6d2', blue: '#5d7fa3', green: '#5f7d57', red: '#9a4a3f' };
+const CHIP_ALIAS = { painted: 'paint', asis: 'wall' };
 
-  const sections = [];
-  const bySection = new Map();
-  for (const opt of room.options || []) {
-    const secName = opt.section || 'Options';
-    if (!bySection.has(secName)) {
-      bySection.set(secName, []);
-      sections.push(secName);
-    }
-    bySection.get(secName).push(opt);
+function swatchFor(ch) {
+  if (ch.swatch) return materials[ch.swatch] ? chipOfMaterial(ch.swatch) : { color: ch.swatch, wood: false };
+  const id = String(ch.id).toLowerCase();
+  const direct = CHIP_ALIAS[id] || id;
+  if (COLOR_WORDS[id]) return { color: COLOR_WORDS[id], wood: false };
+  if (materials[direct]) return chipOfMaterial(direct);
+  const word = id.split(/[-_ ]/).find((w) => COLOR_WORDS[w] || materials[w]);
+  if (word) return COLOR_WORDS[word] ? { color: COLOR_WORDS[word], wood: false } : chipOfMaterial(word);
+  return null;
+}
+
+function chipOfMaterial(name) {
+  const m = materials[name];
+  return { color: m.color, wood: m.grain === 'wood' };
+}
+
+// ---------------------------------------------------------------- the sections
+let controls = [];
+let areaSig = '';
+
+function optionEl(opt, fullPick) {
+  if (opt.type === 'choice') {
+    const fs = el('fieldset', 'opt');
+    fs.dataset.opt = opt.id;
+    fs.appendChild(el('legend', 'opt-label', opt.label));
+    if (opt.help) fs.appendChild(el('p', 'opt-help', opt.help));
+    const chips = (opt.choices || []).map(swatchFor);
+    const asChips = chips.length > 1 && chips.every(Boolean);
+    const grid = el('div', asChips ? 'choice-grid chips' : 'choice-grid');
+    const inputs = [];
+    (opt.choices || []).forEach((ch, i) => {
+      const lbl = el('label', 'choice-tile');
+      lbl.dataset.choice = ch.id;
+      const inp = document.createElement('input');
+      inp.type = 'radio';
+      inp.name = `opt_${opt.id}`;
+      inp.value = ch.id;
+      inp.dataset.key = `${opt.id}:${ch.id}`;
+      inp.addEventListener('change', () => {
+        if (!inp.checked) return;
+        const next = clone(state);
+        next.pick = model.choose(room, next.pick, opt.id, ch.id);
+        applyState(next, { pushUndo: true, flash: true });
+      });
+      lbl.appendChild(inp);
+      if (asChips) {
+        const sw = el('span', chips[i].wood ? 'swatch wood' : 'swatch');
+        sw.style.setProperty('--chip', chips[i].color);
+        sw.setAttribute('aria-hidden', 'true');
+        lbl.appendChild(sw);
+      } else {
+        lbl.appendChild(el('span', 'choice-dot')).setAttribute('aria-hidden', 'true');
+      }
+      const main = el('span', 'choice-main', ch.label);
+      lbl.appendChild(main);
+      if (ch.help) lbl.appendChild(el('span', 'choice-help', ch.help));
+      const d = el('span', 'choice-price', '');
+      lbl.appendChild(d);
+      deltaTargets.push({ el: d, prefix: '', id: opt.id, value: () => ch.id });
+      inputs.push([inp, ch]);
+      grid.appendChild(lbl);
+    });
+    fs.appendChild(grid);
+    controls.push((fp) => inputs.forEach(([inp, ch]) => { inp.checked = fp[opt.id] === ch.id; }));
+    return fs;
   }
 
-  for (const secName of sections) {
-    const visibleOpts = bySection.get(secName).filter((opt) => !opt.when || opt.when(fullPick));
-    if (!visibleOpts.length) continue;
+  if (opt.type === 'count' || opt.type === 'width') {
+    const card = el('div', 'stepper-card opt');
+    card.dataset.opt = opt.id;
+    const info = el('div', 'stepper-info');
+    info.appendChild(el('div', 'opt-label', opt.label));
+    if (opt.help) info.appendChild(el('p', 'opt-help', opt.help));
+    const note = el('p', 'step-note', '');
+    info.appendChild(note);
+    const step = opt.step || 1;
+    const unit = opt.type === 'width' ? '"' : '';
+    const mk = (sign, name) => {
+      const b = el('button', 'step-btn');
+      b.type = 'button';
+      b.dataset.key = `${opt.id}:${name}`;
+      b.setAttribute('aria-label', `${sign > 0 ? 'More' : 'Less'}: ${opt.label}`);
+      b.appendChild(icon(sign > 0 ? 'plus' : 'minus'));
+      b.addEventListener('click', () => {
+        const cur = Number(settledPick()[opt.id] ?? opt.default);
+        const next = clone(state);
+        next.pick = model.choose(room, next.pick, opt.id, clamp(cur + sign * step, opt.min, opt.max));
+        applyState(next, { pushUndo: true, flash: true });
+      });
+      return b;
+    };
+    const dec = mk(-1, 'dec'), inc = mk(1, 'inc');
+    const valEl = el('span', 'step-val', '');
+    valEl.setAttribute('aria-live', 'polite');
+    const ctrls = el('div', 'stepper-ctrls');
+    ctrls.append(dec, valEl, inc);
+    card.append(info, ctrls);
+    deltaTargets.push({ el: note, prefix: 'One step more: ', skip: () => Number(settledPick()[opt.id]) >= opt.max, id: opt.id, value: (p) => clamp(Number(settledPick(p)[opt.id]) + step, opt.min, opt.max) });
+    controls.push((fp) => {
+      const v = Number(fp[opt.id] ?? opt.default);
+      valEl.textContent = `${v}${unit}`;
+      dec.disabled = v <= opt.min;
+      inc.disabled = v >= opt.max;
+      card.classList.toggle('at-min', v <= opt.min);
+      card.classList.toggle('at-max', v >= opt.max);
+      if (v >= opt.max) note.textContent = 'This is the most.';
+      else if (!note.textContent || note.textContent === 'This is the most.') note.textContent = '';
+    });
+    return card;
+  }
 
-    const secEl = document.createElement('section');
-    secEl.className = 'opt-section';
-    const h2 = document.createElement('h2');
-    h2.textContent = secName;
-    secEl.appendChild(h2);
+  const lbl = el('label', 'toggle-tile opt');
+  lbl.dataset.opt = opt.id;
+  const inp = document.createElement('input');
+  inp.type = 'checkbox';
+  inp.dataset.key = `${opt.id}:on`;
+  inp.addEventListener('change', () => {
+    const next = clone(state);
+    next.pick = model.choose(room, next.pick, opt.id, inp.checked);
+    applyState(next, { pushUndo: true, flash: true });
+  });
+  const txt = el('span', 'toggle-text');
+  txt.appendChild(el('b', '', opt.label));
+  if (opt.help) txt.appendChild(el('span', 'toggle-help', opt.help));
+  const d = el('span', 'choice-price', '');
+  txt.appendChild(d);
+  const pill = el('span', 'toggle-pill');
+  pill.setAttribute('aria-hidden', 'true');
+  lbl.append(inp, txt, pill);
+  deltaTargets.push({ el: d, prefix: '', id: opt.id, value: (p) => !settledPick(p)[opt.id] });
+  controls.push((fp) => { inp.checked = Boolean(fp[opt.id]); });
+  return lbl;
+}
 
-    for (const opt of visibleOpts) {
+function buildAreas(fullPick) {
+  const root = $('optionsRoot');
+  const focusKey = document.activeElement?.dataset?.key;
+  // Emptying the list would clamp the scroll position, so keep it.
+  const scroller = $('panelScroll');
+  const keepTop = scroller.scrollTop;
+  root.textContent = '';
+  controls = [];
+  deltaTargets = [];
+  const vis = visibleAreas(fullPick);
 
-      if (opt.type === 'choice') {
-        const fs = document.createElement('fieldset');
-        fs.className = 'opt-group';
-        const leg = document.createElement('legend');
-        leg.className = 'opt-label';
-        leg.textContent = opt.label;
-        fs.appendChild(leg);
+  vis.forEach((a, idx) => {
+    const sec = el('section', 'area card');
+    sec.dataset.area = a.id;
+    sec.id = `area-${a.n}`;
 
-        if (opt.help) {
-          const hp = document.createElement('p');
-          hp.className = 'opt-help';
-          hp.textContent = opt.help;
-          fs.appendChild(hp);
-        }
+    const head = el('button', 'area-head');
+    head.type = 'button';
+    head.setAttribute('aria-controls', `area-body-${a.n}`);
+    const num = el('span', 'num', String(a.n));
+    const text = el('span', 'area-text');
+    text.append(el('span', 'area-name', a.label), el('span', 'area-sum', ''));
+    head.append(num, text, el('span', 'area-cost', ''), icon('chevron', 'ic chev'));
+    head.addEventListener('click', () => {
+      if (openAreaId === a.id) { openAreaId = null; syncOpenAreas(); } else pickArea(a.id);
+    });
 
-        const grid = document.createElement('div');
-        grid.className = 'choice-grid';
-        for (const ch of opt.choices || []) {
-          const lbl = document.createElement('label');
-          lbl.className = 'choice-tile';
-          const inp = document.createElement('input');
-          inp.type = 'radio';
-          inp.name = `opt_${opt.id}`;
-          inp.value = ch.id;
-          inp.checked = fullPick[opt.id] === ch.id;
-          inp.addEventListener('change', () => {
-            if (!inp.checked) return;
-            const next = clone(state);
-            next.pick[opt.id] = ch.id;
-            applyState(next, { pushUndo: true });
-          });
-
-          const dot = document.createElement('span');
-          dot.className = 'choice-dot';
-          dot.setAttribute('aria-hidden', 'true');
-
-          const main = document.createElement('span');
-          main.className = 'choice-main';
-          main.textContent = ch.label;
-
-          lbl.append(inp, dot, main);
-          if (ch.help) {
-            const chHelp = document.createElement('span');
-            chHelp.className = 'choice-help';
-            chHelp.textContent = ch.help;
-            lbl.appendChild(chHelp);
-          }
-          grid.appendChild(lbl);
-        }
-        fs.appendChild(grid);
-        secEl.appendChild(fs);
-      } else if (opt.type === 'count' || opt.type === 'width') {
-        const card = document.createElement('div');
-        card.className = 'stepper-card';
-
-        const info = document.createElement('div');
-        info.className = 'stepper-info';
-        const lbl = document.createElement('div');
-        lbl.className = 'opt-label';
-        lbl.textContent = opt.label;
-        info.appendChild(lbl);
-        if (opt.help) {
-          const hp = document.createElement('p');
-          hp.className = 'opt-help';
-          hp.style.marginBottom = '0';
-          hp.textContent = opt.help;
-          info.appendChild(hp);
-        }
-
-        const ctrls = document.createElement('div');
-        ctrls.className = 'stepper-ctrls';
-        const val = Number(fullPick[opt.id] ?? opt.default);
-        const step = opt.step || 1;
-        const unit = opt.type === 'width' ? '"' : '';
-
-        const dec = document.createElement('button');
-        dec.type = 'button';
-        dec.className = 'step-btn';
-        dec.textContent = '\u2212';
-        dec.setAttribute('aria-label', `Decrease ${opt.label}`);
-        dec.disabled = val <= opt.min;
-        dec.addEventListener('click', () => {
-          const next = clone(state);
-          next.pick[opt.id] = Math.max(opt.min, val - step);
-          applyState(next, { pushUndo: true });
-        });
-
-        const valEl = document.createElement('span');
-        valEl.className = 'step-val';
-        valEl.textContent = `${val}${unit}`;
-
-        const inc = document.createElement('button');
-        inc.type = 'button';
-        inc.className = 'step-btn';
-        inc.textContent = '+';
-        inc.setAttribute('aria-label', `Increase ${opt.label}`);
-        inc.disabled = val >= opt.max;
-        inc.addEventListener('click', () => {
-          const next = clone(state);
-          next.pick[opt.id] = Math.min(opt.max, val + step);
-          applyState(next, { pushUndo: true });
-        });
-
-        ctrls.append(dec, valEl, inc);
-        card.append(info, ctrls);
-        secEl.appendChild(card);
-      } else if (opt.type === 'toggle') {
-        const lbl = document.createElement('label');
-        lbl.className = 'toggle-tile';
-
-        const inp = document.createElement('input');
-        inp.type = 'checkbox';
-        inp.checked = Boolean(fullPick[opt.id]);
-        inp.addEventListener('change', () => {
-          const next = clone(state);
-          next.pick[opt.id] = inp.checked;
-          applyState(next, { pushUndo: true });
-        });
-
-        const txt = document.createElement('span');
-        txt.className = 'toggle-text';
-        const b = document.createElement('b');
-        b.textContent = opt.label;
-        txt.appendChild(b);
-        if (opt.help) {
-          const sp = document.createElement('span');
-          sp.textContent = opt.help;
-          txt.appendChild(sp);
-        }
-
-        const pill = document.createElement('span');
-        pill.className = 'toggle-pill';
-        pill.setAttribute('aria-hidden', 'true');
-
-        lbl.append(inp, txt, pill);
-        secEl.appendChild(lbl);
-      }
+    const body = el('div', 'area-body');
+    body.id = `area-body-${a.n}`;
+    const inner = el('div', 'area-inner');
+    if (a.blurb) inner.appendChild(el('p', 'area-blurb', a.blurb));
+    const opts = optsOf(a, fullPick);
+    let lastGroup;
+    for (const opt of opts) {
+      // a subheading that only repeats the option name is left out
+      if (opt.group && opt.group !== lastGroup && opt.group.toLowerCase() !== opt.label.toLowerCase()) inner.appendChild(el('h3', 'group-h', opt.group));
+      if (!opt.group && lastGroup) inner.appendChild(el('div', 'group-gap'));
+      lastGroup = opt.group;
+      inner.appendChild(optionEl(opt, fullPick));
+    }
+    if (!opts.length) {
+      const hasItems = (room.items ? room.items(fullPick) : []).some((it) => it.area === a.id);
+      inner.appendChild(el('p', 'empty', hasItems ? 'Nothing to pick here. Tap Move things in the room, then drag them where you want them.' : 'Nothing to pick here with your other choices.'));
     }
 
-    root.appendChild(secEl);
+    const nextArea = vis[idx + 1];
+    const nextBtn = el('button', 'next-btn');
+    nextBtn.type = 'button';
+    nextBtn.appendChild(el('span', '', nextArea ? `Next: ${nextArea.label}` : 'Next: your requests and the price'));
+    nextBtn.appendChild(icon('next'));
+    nextBtn.addEventListener('click', () => {
+      if (nextArea) pickArea(nextArea.id);
+      else { openAreaId = null; syncOpenAreas(); $('pinsSection').scrollIntoView({ behavior: calmMotion.matches ? 'auto' : 'smooth', block: 'start' }); }
+    });
+    inner.appendChild(nextBtn);
+
+    body.appendChild(inner);
+    sec.append(head, body);
+    root.appendChild(sec);
+  });
+
+  if (focusKey) [...root.querySelectorAll('[data-key]')].find((n) => n.dataset.key === focusKey)?.focus({ preventScroll: true });
+  buildChipsAndMarks(vis);
+  scroller.scrollTop = keepTop;
+}
+
+function areaSummary(a, fullPick) {
+  if (typeof a.summary === 'function') return a.summary(fullPick);
+  const parts = [];
+  for (const opt of optsOf(a, fullPick)) {
+    const v = fullPick[opt.id];
+    if (opt.type === 'choice') parts.push((opt.choices || []).find((c) => c.id === v)?.label);
+    else if (opt.type === 'count') parts.push(`${opt.label} ${v}`);
+    else if (opt.type === 'width') parts.push(`${opt.label} ${v}"`);
+    else if (v) parts.push(opt.label);
+  }
+  return parts.filter(Boolean).join(', ');
+}
+
+function subtotals(priceInfo) {
+  const out = new Map();
+  for (const l of priceInfo.lines) {
+    const k = l.area ?? '';
+    const s = out.get(k) || { sum: 0, open: 0, n: 0 };
+    s.n++;
+    if (l.sum === null || l.sum === undefined) s.open++;
+    else s.sum += l.sum;
+    out.set(k, s);
+  }
+  return out;
+}
+
+function costText(s) {
+  if (!s || !s.n) return 'included';
+  if (s.sum === 0) return s.open ? 'Aaron will price' : 'included';
+  return signed(s.sum) + (s.open ? ' and more' : '');
+}
+
+function syncAreas(fullPick, priceInfo) {
+  const subs = subtotals(priceInfo);
+  for (const sec of $('optionsRoot').children) {
+    const a = areaById(sec.dataset.area);
+    sec.querySelector('.area-sum').textContent = areaSummary(a, fullPick) || 'Nothing picked';
+    sec.querySelector('.area-cost').textContent = costText(subs.get(a.id));
+  }
+  controls.forEach((c) => c(fullPick));
+  syncOpenAreas();
+}
+
+function syncOpenAreas() {
+  for (const sec of $('optionsRoot').children) {
+    const on = sec.dataset.area === openAreaId;
+    sec.classList.toggle('open', on);
+    sec.querySelector('.area-head').setAttribute('aria-expanded', on ? 'true' : 'false');
+  }
+  for (const c of $('areaChips').children) c.setAttribute('aria-pressed', c.dataset.area === openAreaId ? 'true' : 'false');
+  for (const m of $('marksLayer').children) m.classList.toggle('current', m.dataset.area === openAreaId);
+  const chip = [...$('areaChips').children].find((c) => c.dataset.area === openAreaId);
+  chip?.scrollIntoView({ block: 'nearest', inline: 'center', behavior: calmMotion.matches ? 'auto' : 'smooth' });
+}
+
+function renderAreas(fullPick, priceInfo) {
+  const sig = JSON.stringify(visibleAreas(fullPick).map((a) => [a.id, optsOf(a, fullPick).map((o) => o.id)]));
+  if (sig !== areaSig) { areaSig = sig; buildAreas(fullPick); }
+  syncAreas(fullPick, priceInfo);
+  scheduleDeltas();
+}
+
+// ---------------------------------------------------------------- picking an area: walk there, open it, outline its things
+function areaThingIds(a) {
+  if (typeof a.things !== 'function' || !currentScene) return [];
+  try {
+    return currentScene.things.filter((t) => a.things(t)).map((t) => t.id);
+  } catch {
+    return [];
   }
 }
 
+function pickArea(id, { scroll = true } = {}) {
+  const a = areaById(id);
+  if (!a) return;
+  dismissHint();
+  openAreaId = id;
+  syncOpenAreas();
+  const sec = [...$('optionsRoot').children].find((s) => s.dataset.area === id);
+  // after the old card has folded, so the new head lands at the top
+  if (scroll && sec) setTimeout(() => sec.scrollIntoView({ behavior: calmMotion.matches ? 'auto' : 'smooth', block: 'start' }), 260);
+  if (view) {
+    const spot = spotOf(a);
+    if (spot) view.goTo(spot);
+    setTimeout(() => view?.flash(areaThingIds(a), { kind: 'area' }), calmMotion.matches ? 0 : 320);
+  }
+}
+
+// ---------------------------------------------------------------- chips (phone) and numbered markers in the room
+function buildChipsAndMarks(vis) {
+  const chips = $('areaChips');
+  const layer = $('marksLayer');
+  chips.textContent = '';
+  layer.textContent = '';
+  for (const a of vis) {
+    const chip = el('button', 'chip');
+    chip.type = 'button';
+    chip.dataset.area = a.id;
+    chip.append(el('span', 'num', String(a.n)), el('span', 'chip-name', a.label));
+    chip.addEventListener('click', () => pickArea(a.id));
+    chips.appendChild(chip);
+
+    const m = el('button', 'mark');
+    m.type = 'button';
+    m.dataset.area = a.id;
+    m.setAttribute('aria-label', `${a.n}. ${a.label}`);
+    m.append(el('span', 'mark-n', String(a.n)), el('span', 'mark-label', a.label));
+    m.addEventListener('click', () => pickArea(a.id));
+    layer.appendChild(m);
+  }
+  syncOpenAreas();
+}
+
+function marksFor(fullPick) {
+  const out = [];
+  for (const a of visibleAreas(fullPick)) {
+    const p = typeof a.mark === 'function' ? a.mark(fullPick) : a.mark;
+    if (Array.isArray(p) && p.length === 3) out.push({ id: a.id, p });
+  }
+  return out;
+}
+
+const MARK_GAP = 52;
+
+// A marker is for tapping. A drag or pinch that starts on one belongs to the room under it.
+const heldMarks = new Map();
+$('marksLayer').addEventListener('pointerdown', (e) => heldMarks.set(e.pointerId, e));
+$('marksLayer').addEventListener('pointermove', (e) => {
+  const d = heldMarks.get(e.pointerId);
+  if (!d || Math.hypot(e.clientX - d.clientX, e.clientY - d.clientY) < 7) return;
+  heldMarks.delete(e.pointerId);
+  // the canvas takes the finger over from here
+  $('sceneCanvas').dispatchEvent(new PointerEvent('pointerdown', d));
+});
+for (const t of ['pointerup', 'pointercancel']) $('marksLayer').addEventListener(t, (e) => heldMarks.delete(e.pointerId));
+
+function layoutMarks(list, { w, h }) {
+  const byId = new Map([...$('marksLayer').children].map((m) => [m.dataset.area, m]));
+  const vis = [];
+  for (const m of list) {
+    const node = byId.get(m.id);
+    if (!node) continue;
+    const ok = !m.hidden && m.depth > 1 && m.x > -20 && m.x < w + 20 && m.y > -20 && m.y < h + 20;
+    node.classList.toggle('gone', !ok);
+    if (ok) vis.push({ node, m, x: clamp(m.x, 28, w - 28), y: clamp(m.y, 28, h - 28) });
+  }
+  vis.sort((p, q) => p.m.depth - q.m.depth);
+  for (let pass = 0; pass < 10; pass++) {
+    let moved = false;
+    for (let i = 0; i < vis.length; i++) {
+      for (let j = i + 1; j < vis.length; j++) {
+        const a = vis[i], b = vis[j];
+        let dx = b.x - a.x, dy = b.y - a.y;
+        const d = Math.hypot(dx, dy);
+        if (d >= MARK_GAP) continue;
+        if (d < 0.5) { dx = 0; dy = 1; } else { dx /= d; dy /= d; }
+        const push = (MARK_GAP - d) / 2 + 0.5;
+        a.x = clamp(a.x - dx * push, 28, w - 28); a.y = clamp(a.y - dy * push, 28, h - 28);
+        b.x = clamp(b.x + dx * push, 28, w - 28); b.y = clamp(b.y + dy * push, 28, h - 28);
+        moved = true;
+      }
+    }
+    if (!moved) break;
+  }
+  // The marker the visitor faces lights up. The panel stays where it is.
+  let lit = null, best = 34;
+  const open = vis.find((v) => v.m.id === openAreaId && v.m.angle < best);
+  if (open) { best = -1; lit = openAreaId; }
+  for (const v of vis) if (v.m.angle < best) { best = v.m.angle; lit = v.m.id; }
+  litAreaId = lit;
+  for (const v of vis) {
+    v.node.style.transform = `translate(${v.x.toFixed(1)}px, ${v.y.toFixed(1)}px)`;
+    v.node.classList.toggle('lit', v.m.id === lit);
+    v.node.classList.toggle('flip', v.x > w - 190);
+  }
+  for (const [id, node] of byId) if (id !== lit) node.classList.remove('lit');
+}
+
+// ---------------------------------------------------------------- floor plan
+let planInfo = null;
+
+function buildPlan() {
+  if (!planInfo && matchMedia('(max-width: 899px)').matches) {
+    // on a phone the plan starts folded so it does not crowd the room
+    $('plan').classList.add('folded');
+    $('planToggle').setAttribute('aria-expanded', 'false');
+    $('planToggle').setAttribute('aria-label', 'Show the floor plan');
+  }
+  const svg = $('planSvg');
+  const floor = room.walk?.floor?.length ? room.walk.floor : [[0, 0, room.size?.wall || 120, room.size?.depth || 96]];
+  const x0 = Math.min(...floor.map((r) => r[0])), y0 = Math.min(...floor.map((r) => r[1]));
+  const x1 = Math.max(...floor.map((r) => r[2])), y1 = Math.max(...floor.map((r) => r[3]));
+  const W = x1 - x0, D = y1 - y0;
+  const small = matchMedia('(max-width: 899px)').matches;
+  const s = Math.min((small ? 92 : 128) / W, (small ? 104 : 170) / D);
+  svg.setAttribute('width', String(Math.round(W * s)));
+  svg.setAttribute('height', String(Math.round(D * s)));
+  svg.setAttribute('viewBox', `${x0} ${y0} ${W} ${D}`);
+  svg.textContent = '';
+  const mk = (tag, attrs, parent = svg) => {
+    const n = document.createElementNS(SVGNS, tag);
+    for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, String(v));
+    parent.appendChild(n);
+    return n;
+  };
+  for (const r of floor) mk('rect', { x: r[0], y: r[1], width: r[2] - r[0], height: r[3] - r[1], class: 'pl-floor' });
+  const things = mk('g', { class: 'pl-things' });
+  const cone = mk('path', { class: 'pl-cone' });
+  const dot = mk('circle', { r: 5 / s, class: 'pl-dot' });
+  const marks = mk('g', { class: 'pl-marks' });
+  planInfo = { svg, s, things, cone, dot, marks, x0, y0 };
+}
+
+function updatePlanThings(sceneData, fullPick) {
+  if (!planInfo) return;
+  const { things, marks, s } = planInfo;
+  things.textContent = '';
+  for (const t of sceneData.things) {
+    if (t.group === 'shell' || !t.box) continue;
+    const r = document.createElementNS(SVGNS, 'rect');
+    r.setAttribute('x', t.box[0][0]);
+    r.setAttribute('y', t.box[0][1]);
+    r.setAttribute('width', Math.max(0.5, t.box[1][0] - t.box[0][0]));
+    r.setAttribute('height', Math.max(0.5, t.box[1][1] - t.box[0][1]));
+    things.appendChild(r);
+  }
+  marks.textContent = '';
+  for (const m of marksFor(fullPick)) {
+    const a = areaById(m.id);
+    const g = document.createElementNS(SVGNS, 'g');
+    const c = document.createElementNS(SVGNS, 'circle');
+    c.setAttribute('cx', m.p[0]); c.setAttribute('cy', m.p[1]); c.setAttribute('r', 6 / s);
+    const tx = document.createElementNS(SVGNS, 'text');
+    tx.setAttribute('x', m.p[0]); tx.setAttribute('y', m.p[1]); tx.setAttribute('font-size', 8 / s);
+    tx.textContent = String(a.n);
+    g.append(c, tx);
+    marks.appendChild(g);
+  }
+}
+
+function updatePlanEye(e) {
+  if (!planInfo) return;
+  const { cone, dot, s } = planInfo;
+  const r = 46 / s, half = (e.hfov * Math.PI) / 360;
+  const a1 = e.yaw - half, a2 = e.yaw + half;
+  const p = (a) => `${(e.x + Math.sin(a) * r).toFixed(1)} ${(e.y - Math.cos(a) * r).toFixed(1)}`;
+  cone.setAttribute('d', `M ${e.x.toFixed(1)} ${e.y.toFixed(1)} L ${p(a1)} A ${r.toFixed(1)} ${r.toFixed(1)} 0 0 1 ${p(a2)} Z`);
+  dot.setAttribute('cx', e.x.toFixed(1));
+  dot.setAttribute('cy', e.y.toFixed(1));
+}
+
+$('planSvg').addEventListener('click', (e) => {
+  if (!view || !planInfo) return;
+  const svg = $('planSvg');
+  const pt = svg.createSVGPoint();
+  pt.x = e.clientX;
+  pt.y = e.clientY;
+  const m = svg.getScreenCTM();
+  if (!m) return;
+  const p = pt.matrixTransform(m.inverse());
+  view.walkTo(p.x, p.y, { ring: true });
+});
+
+$('planToggle').addEventListener('click', () => {
+  const folded = $('plan').classList.toggle('folded');
+  $('planToggle').setAttribute('aria-expanded', folded ? 'false' : 'true');
+  $('planToggle').setAttribute('aria-label', folded ? 'Show the floor plan' : 'Fold the floor plan');
+});
+
+// ---------------------------------------------------------------- price list, pins, notices
 function renderBreakdown(priceInfo) {
   const list = $('lineList');
   list.textContent = '';
+  const subs = subtotals(priceInfo);
+  const groups = [...areas.filter((a) => subs.has(a.id)).map((a) => ({ key: a.id, label: a.label, n: a.n }))];
+  if (subs.has('') || [...subs.keys()].some((k) => k && !areaById(k))) groups.push({ key: null, label: 'Other', n: null });
 
-  for (const line of priceInfo.lines) {
-    const row = document.createElement('div');
-    row.className = 'line-row';
-
-    const left = document.createElement('span');
-    const qtySuffix = line.qty && line.qty > 1 ? ` (x${line.qty})` : '';
-    left.textContent = `${line.label}${qtySuffix}`;
-
-    const right = document.createElement(line.amount === null || line.amount === undefined ? 'span' : 'b');
-    if (line.amount === null || line.amount === undefined) {
-      right.className = 'line-tbd';
-      right.textContent = 'Aaron will price this';
-    } else {
-      right.textContent = money(line.amount);
+  for (const g of groups) {
+    const lines = priceInfo.lines.filter((l) => (g.key === null ? !l.area || !areaById(l.area) : l.area === g.key));
+    if (!lines.length) continue;
+    const box = el('div', 'line-group');
+    box.dataset.area = g.key ?? '';
+    const head = el('div', 'line-group-head');
+    if (g.n) head.appendChild(el('span', 'num sm', String(g.n)));
+    head.appendChild(el('h3', '', g.label));
+    const sum = lines.reduce((t, l) => t + (l.sum || 0), 0);
+    const open = lines.filter((l) => l.sum === null || l.sum === undefined).length;
+    const sub = el('b', 'line-sub', costText({ sum, open, n: lines.length }).replace(/^\+ /, ''));
+    sub.dataset.sum = String(sum);
+    head.appendChild(sub);
+    box.appendChild(head);
+    for (const line of lines) {
+      const row = el('div', 'line-row');
+      row.appendChild(el('span', '', `${line.label}${line.qty && line.qty > 1 ? ` (x${line.qty})` : ''}`));
+      if (line.amount === null || line.amount === undefined) row.appendChild(el('span', 'line-tbd', 'Aaron will price this'));
+      else row.appendChild(el('b', '', money(line.sum ?? line.amount)));
+      box.appendChild(row);
     }
-
-    row.append(left, right);
-    list.appendChild(row);
+    list.appendChild(box);
   }
 }
 
 function renderPinsList() {
   const list = $('pinsList');
-  const help = $('pinsEmptyHelp');
   list.textContent = '';
   const pins = state.pins || [];
-  help.hidden = pins.length > 0;
+  $('pinsEmptyHelp').hidden = pins.length > 0;
 
   pins.forEach((pin) => {
-    const card = document.createElement('div');
-    card.className = 'pin-card';
+    const card = el('div', 'pin-card');
     card.dataset.pinN = String(pin.n);
+    const head = el('div', 'pin-card-head');
+    const badge = el('span', 'pin-badge');
+    badge.append(el('span', 'pin-num', String(pin.n)), el('span', '', pin.thing ? `Note on ${pin.thing.replace(/_|-/g, ' ')}` : `Note ${pin.n}`));
+    head.append(badge, el('span', 'pin-price-tag', 'Aaron will price this'));
 
-    const head = document.createElement('div');
-    head.className = 'pin-card-head';
-
-    const badge = document.createElement('span');
-    badge.className = 'pin-badge';
-    const num = document.createElement('span');
-    num.className = 'pin-num';
-    num.textContent = String(pin.n);
-    const title = document.createElement('span');
-    title.textContent = pin.thing ? `Pin on ${pin.thing.replace(/_/g, ' ')}` : `Pin #${pin.n}`;
-    badge.append(num, title);
-
-    const priceTag = document.createElement('span');
-    priceTag.className = 'pin-price-tag';
-    priceTag.textContent = 'Aaron will price this';
-
-    head.append(badge, priceTag);
-
-    const ta = document.createElement('textarea');
-    ta.className = 'pin-input';
+    const ta = el('textarea', 'pin-input');
     ta.rows = 2;
     ta.maxLength = 500;
-    ta.placeholder = 'Describe what you would like here';
+    ta.placeholder = 'Say what you would like here';
     ta.setAttribute('aria-label', `Request note for pin ${pin.n}`);
-    // Never render link text as HTML; textarea.value sets plain text safely.
     ta.value = pin.text || '';
-
     let editSnapshot = null;
-    ta.addEventListener('focus', () => {
-      editSnapshot = clone(state);
-    });
+    ta.addEventListener('focus', () => { editSnapshot = clone(state); });
     ta.addEventListener('input', () => {
       const target = state.pins.find((p) => p.n === pin.n);
       if (target) {
@@ -659,16 +909,15 @@ function renderPinsList() {
       editSnapshot = null;
     });
 
-    const rm = document.createElement('button');
+    const rm = el('button', 'pin-remove');
     rm.type = 'button';
-    rm.className = 'pin-remove';
-    rm.textContent = 'Remove';
+    rm.appendChild(icon('close'));
+    rm.appendChild(el('span', '', 'Remove'));
     rm.addEventListener('click', () => {
       const next = clone(state);
       next.pins = next.pins.filter((p) => p.n !== pin.n).map((p, idx) => ({ ...p, n: idx + 1 }));
       applyState(next, { pushUndo: true });
     });
-
     card.append(head, ta, rm);
     list.appendChild(card);
   });
@@ -679,13 +928,11 @@ function renderPinDots(projected) {
   overlay.textContent = '';
   for (const pt of projected || []) {
     if (!pt.visible) continue;
-    const btn = document.createElement('button');
+    const btn = el('button', 'pin-dot', String(pt.n));
     btn.type = 'button';
-    btn.className = 'pin-dot';
     btn.style.left = `${pt.x.toFixed(1)}px`;
     btn.style.top = `${pt.y.toFixed(1)}px`;
-    btn.textContent = String(pt.n);
-    btn.setAttribute('aria-label', `Focus pin ${pt.n}`);
+    btn.setAttribute('aria-label', `Go to your note ${pt.n}`);
     btn.addEventListener('click', () => {
       const card = $('pinsList').querySelector(`[data-pin-n="${pt.n}"]`);
       if (card) {
@@ -700,64 +947,40 @@ function renderPinDots(projected) {
 function renderNotices(sceneData) {
   const box = $('stageNotices');
   box.textContent = '';
-
-  for (const note of activeFixNotes) {
-    const row = document.createElement('div');
-    row.className = 'notice';
-    const msg = document.createElement('span');
-    msg.textContent = note.text;
-    row.appendChild(msg);
-
-    if (undoStack.length > 0) {
-      const undo = document.createElement('button');
+  const add = (text, withUndo) => {
+    const row = el('div', 'notice');
+    row.appendChild(el('span', '', text));
+    if (withUndo && undoStack.length > 0) {
+      const undo = el('button', 'notice-undo', 'Undo');
       undo.type = 'button';
-      undo.className = 'notice-undo';
-      undo.textContent = 'Undo';
       undo.addEventListener('click', doUndo);
       row.appendChild(undo);
     }
     box.appendChild(row);
-  }
-
-  for (const prob of sceneData.problems || []) {
-    const row = document.createElement('div');
-    row.className = 'notice';
-    const msg = document.createElement('span');
-    msg.textContent = prob.text;
-    row.appendChild(msg);
-    box.appendChild(row);
-  }
+  };
+  for (const note of activeFixNotes) add(note.text, true);
+  for (const prob of sceneData.problems || []) add(prob.text, false);
 }
 
 function syncOpenDoorsBtn() {
   const btn = $('openDoorsBtn');
-  if (!btn) return;
   const info = view?.getOpenState ? view.getOpenState() : { total: 0, allOpen: false };
   btn.hidden = info.total === 0;
-  btn.textContent = info.allOpen ? 'Close all doors' : 'Open all doors';
+  $('openDoorsText').textContent = info.allOpen ? 'Close doors' : 'Open doors';
   btn.setAttribute('aria-pressed', info.allOpen ? 'true' : 'false');
 }
 
 function syncArrangeUi(fullPick = settledPick()) {
-  const btn = $('arrangeBtn');
   const bar = $('arrangeBar');
-  const lbl = $('arrangeLabel');
-  const rotBtn = $('rotateItemBtn');
-  const putBtn = $('putBackBtn');
-  btn.setAttribute('aria-pressed', arrangeMode ? 'true' : 'false');
+  $('arrangeBtn').setAttribute('aria-pressed', arrangeMode ? 'true' : 'false');
   bar.hidden = !arrangeMode;
-
+  document.body.classList.toggle('arranging', arrangeMode);
   const items = (room.items ? room.items(fullPick) : []).filter((it) => it.on && it.on.length);
-  if (arrangeMode && !selectedItemId && items.length === 1) {
-    selectedItemId = items[0].id;
-  }
+  if (arrangeMode && !selectedItemId && items.length === 1) selectedItemId = items[0].id;
   const selItem = items.find((it) => it.id === selectedItemId);
-  lbl.textContent = selItem
-    ? `${selItem.label}: drag or use arrow keys`
-    : 'Tap a small item to move it';
-  rotBtn.disabled = !selItem;
-  putBtn.disabled = !selItem;
-
+  $('arrangeLabel').textContent = selItem ? `${selItem.label}: drag it, or use the arrow keys` : 'Tap a small thing to move it';
+  $('rotateItemBtn').disabled = !selItem;
+  $('putBackBtn').disabled = !selItem;
   view?.setArrangeMode(arrangeMode, selectedItemId);
 }
 
@@ -777,20 +1000,29 @@ function persistStateOnly() {
   try {
     localStorage.setItem(storageKey, JSON.stringify(state));
   } catch {
-    // Ignore storage quota errors.
+    // Storage may be full or blocked.
   }
   const hash = `#d=${model.encode(state)}`;
-  if (location.hash !== hash) {
-    history.replaceState(null, '', hash);
-  }
+  if (location.hash !== hash) history.replaceState(null, '', hash);
 }
 
 function updateSendHref() {
-  const { mailtoUrl } = buildSendData(state);
-  $('sendBtn').href = mailtoUrl;
+  $('sendBtn').href = buildSendData(state).mailtoUrl;
 }
 
-function applyState(rawNext, { pushUndo = false, rebuildScene = true, fixNotes = null } = {}) {
+// ---------------------------------------------------------------- the one place state changes
+const thingSig = (t) => JSON.stringify([t.prims, t.at, t.open, t.box]);
+
+function changedThings(sceneData) {
+  const sigs = new Map();
+  for (const t of sceneData.things) if (t.group !== 'shell') sigs.set(t.id, thingSig(t));
+  const changed = [];
+  if (prevSigs) for (const [id, s] of sigs) if (prevSigs.get(id) !== s) changed.push(id);
+  prevSigs = sigs;
+  return changed;
+}
+
+function applyState(rawNext, { pushUndo = false, rebuildScene = true, fixNotes = null, flash = false } = {}) {
   const prev = clone(state);
   const fixed = settledFix(rawNext.pick || {});
   const normalized = model.normalize(room, { ...rawNext, pick: fixed.pick });
@@ -802,23 +1034,24 @@ function applyState(rawNext, { pushUndo = false, rebuildScene = true, fixNotes =
   }
 
   state = normalized;
-  activeFixNotes = fixNotes !== null ? fixNotes : (fixed.notes || []);
+  activeFixNotes = fixNotes !== null ? fixNotes : fixed.notes || [];
   persistStateOnly();
 
   const sceneData = model.build(room, state);
+  currentScene = sceneData;
   const fullPick = sceneData.pick || settledPick(state.pick);
   currentAt = sceneData.at || {};
   const priceInfo = getPriceInfo(state);
+  const changed = changedThings(sceneData);
 
   if (rebuildScene && view) {
-    const surfaces = room.surfaces ? room.surfaces(fullPick) : [];
-    const items = room.items ? room.items(fullPick) : [];
-    view.setScene(sceneData, getTodayThings(), surfaces, items, currentAt);
+    view.setScene(sceneData, typeof room.today === 'function' ? room.today() : [], room.surfaces ? room.surfaces(fullPick) : [], room.items ? room.items(fullPick) : [], currentAt);
     view.setPins(state.pins);
+    view.setMarks(marksFor(fullPick));
   }
+  updatePlanThings(sceneData, fullPick);
 
-  renderViewTabs(fullPick);
-  renderOptions(fullPick);
+  renderAreas(fullPick, priceInfo);
   syncLookButtons(fullPick);
   renderPinsList();
   renderBreakdown(priceInfo);
@@ -828,44 +1061,63 @@ function applyState(rawNext, { pushUndo = false, rebuildScene = true, fixNotes =
   syncOpenDoorsBtn();
   syncHistoryButtons();
   updateSendHref();
+
+  if (flash && view && changed.length && changed.length <= 30) view.flash(changed, { turn: true });
 }
 
 function doUndo() {
   if (!undoStack.length) return;
   redoStack.push(clone(state));
-  const prev = undoStack.pop();
-  applyState(prev, { pushUndo: false, fixNotes: [] });
+  applyState(undoStack.pop(), { pushUndo: false, fixNotes: [] });
 }
 
 function doRedo() {
   if (!redoStack.length) return;
   undoStack.push(clone(state));
-  const next = redoStack.pop();
-  applyState(next, { pushUndo: false, fixNotes: [] });
+  applyState(redoStack.pop(), { pushUndo: false, fixNotes: [] });
 }
 
-// Wire controls
+// ---------------------------------------------------------------- wiring
 $('undoBtn').addEventListener('click', doUndo);
 $('redoBtn').addEventListener('click', doRedo);
 
 $('openDoorsBtn').addEventListener('click', () => {
   if (!view) return;
-  const { allOpen } = view.getOpenState();
-  view.setAllOpen(!allOpen);
+  view.setAllOpen(!view.getOpenState().allOpen);
   syncOpenDoorsBtn();
 });
+
+// The wheel zooms the lens even when the pointer is over a marker or a note.
+for (const layer of [$('marksLayer'), $('pinsOverlay')]) {
+  layer.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    $('sceneCanvas').dispatchEvent(new WheelEvent('wheel', { deltaY: e.deltaY, cancelable: true }));
+  }, { passive: false });
+}
+
+$('turnBtn').addEventListener('click', () => view?.turnAround());
+
+for (const b of $('walkPad').querySelectorAll('[data-move]')) {
+  const [f, s] = b.dataset.move.split(',').map(Number);
+  const stop = () => view?.setMove(0, 0);
+  b.addEventListener('pointerdown', (e) => {
+    try { b.setPointerCapture(e.pointerId); } catch {}
+    dismissHint();
+    view?.setMove(f, s);
+  });
+  b.addEventListener('pointerup', stop);
+  b.addEventListener('pointercancel', stop);
+  b.addEventListener('lostpointercapture', stop);
+}
 
 $('arrangeBtn').addEventListener('click', () => {
   arrangeMode = !arrangeMode;
   if (arrangeMode) {
     pinMode = false;
     syncPinModeUi();
-    const fullPick = settledPick();
-    const items = (room.items ? room.items(fullPick) : []).filter((it) => it.on && it.on.length);
+    const items = (room.items ? room.items(settledPick()) : []).filter((it) => it.on && it.on.length);
     if (!selectedItemId && items.length) selectedItemId = items[0].id;
-  } else {
-    selectedItemId = null;
-  }
+  } else selectedItemId = null;
   syncArrangeUi();
 });
 
@@ -875,39 +1127,24 @@ $('arrangeDoneBtn').addEventListener('click', () => {
   syncArrangeUi();
 });
 
-$('rotateItemBtn').addEventListener('click', () => {
+function moveSelected(fn) {
   if (!selectedItemId) return;
   const fullPick = settledPick();
-  const items = room.items ? room.items(fullPick) : [];
-  const item = items.find((it) => it.id === selectedItemId);
+  const item = (room.items ? room.items(fullPick) : []).find((it) => it.id === selectedItemId);
   if (!item) return;
-  const rots = item.rots && item.rots.length ? item.rots : [0, 90, 180, 270];
-  const curSpot = state.at[selectedItemId] || currentAt[selectedItemId] || item.home;
-  const cur = curSpot?.rot ?? rots[0];
-  const idx = rots.indexOf(cur);
-  const nextRot = rots[(idx + 1) % rots.length];
-  const placed = placeFn(fullPick, currentAt, selectedItemId, {
-    ...curSpot,
-    rot: nextRot,
-  });
+  const cur = state.at[selectedItemId] || currentAt[selectedItemId] || item.home;
+  const placed = cur && placeFn(fullPick, currentAt, selectedItemId, fn(item, cur));
   if (!placed) return;
   const next = clone(state);
   next.at[selectedItemId] = placed;
   applyState(next, { pushUndo: true });
-});
+}
 
-$('putBackBtn').addEventListener('click', () => {
-  if (!selectedItemId) return;
-  const fullPick = settledPick();
-  const items = room.items ? room.items(fullPick) : [];
-  const item = items.find((it) => it.id === selectedItemId);
-  if (!item?.home) return;
-  const placed = placeFn(fullPick, currentAt, selectedItemId, { ...item.home });
-  if (!placed) return;
-  const next = clone(state);
-  next.at[selectedItemId] = placed;
-  applyState(next, { pushUndo: true });
-});
+$('rotateItemBtn').addEventListener('click', () => moveSelected((item, cur) => {
+  const rots = item.rots?.length ? item.rots : [0, 90, 180, 270];
+  return { ...cur, rot: rots[(rots.indexOf(cur.rot ?? rots[0]) + 1) % rots.length] };
+}));
+$('putBackBtn').addEventListener('click', () => moveSelected((item) => ({ ...item.home })));
 
 const togglePinMode = () => {
   pinMode = !pinMode;
@@ -920,127 +1157,108 @@ const togglePinMode = () => {
 };
 $('pinModeBtn').addEventListener('click', togglePinMode);
 $('pinListAddBtn').addEventListener('click', togglePinMode);
-$('pinCancelBtn').addEventListener('click', () => {
-  pinMode = false;
-  syncPinModeUi();
-});
+$('pinCancelBtn').addEventListener('click', () => { pinMode = false; syncPinModeUi(); });
 
-// Arrow keys nudge selected movable item in Arrange mode.
+// Arrow keys nudge the selected small thing while moving things.
 window.addEventListener('keydown', (e) => {
   if (!arrangeMode || !selectedItemId) return;
   if (e.target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName)) return;
   const step = e.shiftKey ? 0.5 : 2;
-  const deltas = {
-    ArrowLeft: [-step, 0],
-    ArrowRight: [step, 0],
-    ArrowUp: [0, -step],
-    ArrowDown: [0, step],
-  }[e.key];
-  if (!deltas) return;
+  const d = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }[e.key];
+  if (!d) return;
   e.preventDefault();
-
-  const fullPick = settledPick();
-  const item = (room.items ? room.items(fullPick) : []).find((it) => it.id === selectedItemId);
-  const cur = state.at[selectedItemId] || currentAt[selectedItemId] || item?.home;
-  if (!cur) return;
-  const placed = placeFn(fullPick, currentAt, selectedItemId, {
-    ...cur,
-    u: cur.u + deltas[0],
-    v: cur.v + deltas[1],
-  });
-  if (!placed) return;
-  const next = clone(state);
-  next.at[selectedItemId] = placed;
-  applyState(next, { pushUndo: true });
+  moveSelected((item, cur) => ({ ...cur, u: cur.u + d[0], v: cur.v + d[1] }));
 });
 
-// Before/after split slider
+// Before and after
 function setSplit(pct) {
   comparePct = clamp(pct, 0, 100);
   $('compareLayer').style.setProperty('--split', `${comparePct}%`);
   $('compareRange').value = String(Math.round(comparePct));
   view?.setCompare($('compareToggle').checked, comparePct);
 }
-
 $('compareToggle').addEventListener('change', () => {
-  const on = $('compareToggle').checked;
-  $('compareLayer').hidden = !on;
+  $('compareLayer').hidden = !$('compareToggle').checked;
   setSplit(comparePct);
 });
-
-$('compareRange').addEventListener('input', () => {
-  setSplit(Number($('compareRange').value));
-});
+$('compareRange').addEventListener('input', () => setSplit(Number($('compareRange').value)));
 
 let draggingSplit = false;
-const moveSplitFromPointer = (clientX) => {
+const moveSplitFromPointer = (x) => {
   const rect = $('viewport').getBoundingClientRect();
-  setSplit(((clientX - rect.left) / Math.max(1, rect.width)) * 100);
+  setSplit(((x - rect.left) / Math.max(1, rect.width)) * 100);
 };
-$('compareGrip').addEventListener('pointerdown', (e) => {
+const grip = $('compareGrip');
+grip.addEventListener('pointerdown', (e) => {
   e.stopPropagation();
-  try { $('compareGrip').setPointerCapture(e.pointerId); } catch {}
+  try { grip.setPointerCapture(e.pointerId); } catch {}
   draggingSplit = true;
   moveSplitFromPointer(e.clientX);
 });
-$('compareGrip').addEventListener('pointermove', (e) => {
-  if (draggingSplit) moveSplitFromPointer(e.clientX);
-});
-$('compareGrip').addEventListener('pointerup', () => {
-  draggingSplit = false;
-});
-$('compareGrip').addEventListener('pointercancel', () => {
-  draggingSplit = false;
-});
-$('compareGrip').addEventListener('keydown', (e) => {
-  if (e.key === 'ArrowLeft') {
-    e.preventDefault();
-    setSplit(comparePct - 5);
-  } else if (e.key === 'ArrowRight') {
-    e.preventDefault();
-    setSplit(comparePct + 5);
-  }
+grip.addEventListener('pointermove', (e) => { if (draggingSplit) moveSplitFromPointer(e.clientX); });
+grip.addEventListener('pointerup', () => { draggingSplit = false; });
+grip.addEventListener('pointercancel', () => { draggingSplit = false; });
+grip.addEventListener('keydown', (e) => {
+  if (e.key === 'ArrowLeft') { e.preventDefault(); setSplit(comparePct - 5); }
+  else if (e.key === 'ArrowRight') { e.preventDefault(); setSplit(comparePct + 5); }
 });
 
-// Copy link & Reset & Email
 $('copyLinkBtn').addEventListener('click', async () => {
-  const btn = $('copyLinkBtn');
-  const { shareUrl } = buildSendData(state);
+  const label = $('copyLinkBtn').querySelector('span');
   try {
-    await navigator.clipboard.writeText(shareUrl);
-    btn.textContent = 'Copied';
+    await navigator.clipboard.writeText(buildSendData(state).shareUrl);
+    label.textContent = 'Copied';
   } catch {
-    btn.textContent = 'Link in bar';
+    label.textContent = 'Link is in the address bar';
   }
-  setTimeout(() => {
-    btn.textContent = 'Copy link';
-  }, 1800);
+  setTimeout(() => { label.textContent = 'Copy link'; }, 1800);
 });
 
-$('resetBtn').addEventListener('click', () => {
-  applyState({ v: 1, pick: {}, at: {}, pins: [] }, { pushUndo: true, fixNotes: [] });
-});
+$('resetBtn').addEventListener('click', () => applyState({ v: 1, pick: {}, at: {}, pins: [] }, { pushUndo: true, fixNotes: [] }));
 
 $('sendBtn').addEventListener('click', (e) => {
   updateSendHref();
-  if (postEnabled) {
-    e.preventDefault();
-    submit(state);
-  }
+  if (postEnabled) { e.preventDefault(); submit(state); }
 });
 
 window.addEventListener('hashchange', () => {
-  if (location.hash.startsWith('#d=')) {
-    const decoded = model.decode(location.hash.slice(3));
-    if (decoded) applyState(decoded, { pushUndo: false, fixNotes: [] });
-  }
+  if (!location.hash.startsWith('#d=')) return;
+  const decoded = model.decode(location.hash.slice(3));
+  if (decoded) applyState(decoded, { pushUndo: false, fixNotes: [] });
 });
 
-// Boot sequence
-view = initView();
-renderViewTabs(settledPick());
-renderLooks();
-if (view && room.views?.[activeViewKey]) {
-  view.setView(room.views[activeViewKey], true);
+// First visit: three steps, shown once.
+function dismissHint() {
+  const h = $('firstHint');
+  if (h.hidden) return;
+  h.hidden = true;
+  try { localStorage.setItem(hintKey, '1'); } catch {}
 }
-applyState(state, { pushUndo: false, fixNotes: [] });
+$('hintOk').addEventListener('click', dismissHint);
+
+// ---------------------------------------------------------------- start
+function boot() {
+  view = initView();
+  buildPlan();
+  renderLooks();
+  openAreaId = areas[0]?.id ?? null;
+  applyState(state, { pushUndo: false, fixNotes: [] });
+  if (view && spotOf(startArea)) view.goTo(spotOf(startArea), { instant: true });
+  syncOpenAreas();
+
+  let seen = false;
+  try { seen = localStorage.getItem(hintKey) === '1'; } catch {}
+  if (view && !seen) {
+    $('firstHint').hidden = false;
+  }
+  if (/[?&]debug\b/.test(location.search)) window.__live = { view, areas, pickArea };
+  const loading = $('loading');
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    loading.classList.add('done');
+    setTimeout(() => { loading.hidden = true; }, 400);
+    document.documentElement.dataset.ready = '1';
+  }));
+}
+
+// Let the loading state paint before the heavy first build.
+requestAnimationFrame(() => setTimeout(boot, 20));

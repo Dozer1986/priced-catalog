@@ -41,6 +41,7 @@ export default {
   options:[{id, section, label, help?, type:'choice'|'count'|'width'|'toggle', choices?:[{id,label,help?}], min?,max?,step?, default,
             when?:(pick)=>boolean}],                 // hidden and ignored when false
   looks:[{id,label,pick:{...}}],                      // starting points
+  // an option may have with:(value)=>({otherOption:value}): what changes along with that choice, so the newest choice wins
   fix:(pick)=>({pick, notes:[{option,text}]}),       // settles picks that cannot go together; notes say in plain words what changed
   shell:()=>[thing...],                               // walls, floor, ceiling, windows
   today:()=>[thing...],                               // what stands there now (before/after)
@@ -82,3 +83,22 @@ A choice may recolor by `"m":"paint:#8a9a86"` (base material, other color).
 - Nothing is ever lost: the state is kept in the browser on every change, and in the link.
 - Without WebGL the page still shows a picture, all the options, the total and the send button.
 - Plain words, short sentences.
+
+## Standing in the room (second version)
+
+The page puts the visitor inside the room at eye height. It is no longer a model seen from outside.
+
+`room.walk = {eye:62, start:'<area id>', floor:[[x0,y0,x1,y1], ...]}`: where one can stand. The eye is at `min(walk.eye, ceil(x) - 6)`, so
+one ducks under a slope. Nobody walks through a thing: the page keeps 10 inches from every box of `build().things` that starts below 40 inches
+and is not an open door.
+
+`room.areas = [{id, label, blurb, icon?, at:[x,y], look:[x,y,z], eye?, fov?, mark:[x,y,z] | (pick)=>[x,y,z], things:(thing)=>boolean, when?}]`, in the
+order a visitor meets them. An area is a place in the room AND a section of choices:
+- `at` / `look`: where one stands and looks when the area is picked. `mark`: where its numbered marker floats in the room.
+  `eye`: crouch to this height there, for something low. Walking away stands up again.
+- `things`: which things belong to it; they get a soft outline when the section is opened.
+- Every option has `area:'<id>'` and, where a section is long, `group:'<subheading>'`. `section` is gone.
+- Every line of `lines()` has `area`. The price list is grouped by area with a subtotal.
+- Items have `area` too, mostly one area for small things.
+
+Angles (`fov`) are horizontal. `views` stay for the photo renderer only.

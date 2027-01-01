@@ -122,9 +122,13 @@ test('2000 random states', () => {
     assert.equal(fixedJson(s), baseline, `random #${i}: fixed things changed`);
     const settled = settle(room, s.pick);
     assert.deepEqual(room.fix(settled).pick, settled, `random #${i}: fix is not stable`);
-    for (const l of s.lines) priceIds.add(l.id);
+    for (const l of s.lines) {
+      priceIds.add(l.id);
+      assert.ok(areaIds.has(l.area), `random #${i}: line ${l.id} has unknown area ${l.area}`);
+    }
     const pr = price(room, prices, st);
     assert.ok(Number.isFinite(pr.total));
+    assert.deepEqual(pr.lines.map((l) => l.area), s.lines.map((l) => l.area), `random #${i}: price did not pass area through`);
   }
   for (const id of priceIds) assert.ok(id in prices, `prices.json has no entry for "${id}"`);
   times.sort((a, b) => a - b);
@@ -173,4 +177,36 @@ test('prices.json has an entry for every price id', () => {
   const pr = price(room, empty, {});
   assert.equal(pr.total, 0);
   assert.equal(pr.open.length, pr.lines.length);
+});
+
+const areaIds = new Set((room.areas || []).map((a) => a.id));
+
+test('walk, areas, and area fields match the contract', () => {
+  assert.ok(room.walk && Number.isFinite(room.walk.eye) && room.walk.eye > 0, 'walk.eye');
+  assert.ok(Array.isArray(room.walk.floor) && room.walk.floor.length > 0, 'walk.floor');
+  for (const r of room.walk.floor) {
+    assert.equal(r.length, 4);
+    assert.ok(r.every(Number.isFinite) && r[0] < r[2] && r[1] < r[3], `bad floor rect ${r}`);
+    assert.ok(r[0] >= 0 && r[1] >= 0 && r[2] <= room.size.wall && r[3] <= room.size.depth, `floor rect outside room ${r}`);
+  }
+  const onFloor = ([x, y]) => room.walk.floor.some(([x0, y0, x1, y1]) => x >= x0 && x <= x1 && y >= y0 && y <= y1);
+  assert.ok(Array.isArray(room.areas) && room.areas.length > 0, 'areas');
+  assert.equal(areaIds.size, room.areas.length, 'area ids are unique');
+  assert.ok(areaIds.has(room.walk.start), `walk.start ${room.walk.start} is not in areas`);
+  const pick0 = settle(room, {});
+  const items0 = room.items(pick0);
+  for (const a of room.areas) {
+    assert.ok(a.id && a.label && a.blurb, `area ${a.id} needs id, label, blurb`);
+    assert.ok(Array.isArray(a.at) && a.at.length === 2 && a.at.every(Number.isFinite) && onFloor(a.at), `area ${a.id} at is not on walkable floor`);
+    assert.ok(Array.isArray(a.look) && a.look.length === 3 && a.look.every(Number.isFinite), `area ${a.id} look`);
+    const mk = typeof a.mark === 'function' ? a.mark(pick0) : a.mark;
+    assert.ok(Array.isArray(mk) && mk.length === 3 && mk.every(Number.isFinite), `area ${a.id} mark`);
+    assert.equal(typeof a.things, 'function', `area ${a.id} things`);
+    assert.ok(room.options.some((o) => o.area === a.id) || items0.some((it) => it.area === a.id), `area ${a.id} has no options or items`);
+  }
+  for (const o of room.options) {
+    assert.equal(o.section, undefined, `option ${o.id} still has section`);
+    assert.ok(areaIds.has(o.area), `option ${o.id} has unknown area ${o.area}`);
+  }
+  for (const it of items0) assert.ok(areaIds.has(it.area), `item ${it.id} has unknown area ${it.area}`);
 });

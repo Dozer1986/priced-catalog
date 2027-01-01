@@ -7,6 +7,18 @@
 // - `build` also returns `pick`, `at` and `lines`; a state's spot for an item that does not fit becomes the nearest one that does.
 // The context of the last pick is cached per room object: do not change a room after its first build.
 import { aabb, bounds, boxes } from './shapes.js';
+import { applyPatch, validatePatch } from './patch.js';
+
+function extra(room, state) {
+  if (state.extra !== undefined) {
+    try {
+      return { extra: validatePatch(state.extra, room) };
+    } catch {
+      // A broken link must still open the room.
+    }
+  }
+  return {};
+}
 
 const EPS = 0.1;
 const isObj = (o) => o !== null && typeof o === 'object' && !Array.isArray(o);
@@ -65,7 +77,7 @@ export function normalize(room, state) {
       });
     }
   }
-  return { v: 1, pick, at, pins };
+  return { v: 1, pick, at, pins, ...extra(room, s) };
 }
 
 const toB64 = (bytes) => {
@@ -73,6 +85,18 @@ const toB64 = (bytes) => {
   for (let i = 0; i < bytes.length; i += 8192) s += String.fromCharCode(...bytes.subarray(i, i + 8192));
   return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 };
+
+/** The pick after someone chooses `value`. An option's `with(value)` names what has to change along with it, so the newest choice wins. */
+export function choose(room, pick, id, value) {
+  const o = room.options.find((q) => q.id === id);
+  return { ...pick, ...o.with?.(value), [id]: value };
+}
+
+/** True when the room's rules undo that choice at once. */
+export function refused(room, pick, id, value) {
+  const p = settle(room, choose(room, pick, id, value));
+  return Boolean(room.fix) && settle(room, room.fix({ ...p }).pick)[id] !== value;
+}
 
 /** URL-safe text of a state, for `#d=...`. */
 export const encode = (state) => toB64(new TextEncoder().encode(JSON.stringify(state)));
@@ -88,7 +112,7 @@ export function decode(text) {
     while (t.length % 4) t += '=';
     const j = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Uint8Array.from(atob(t), (c) => c.charCodeAt(0))));
     if (!isObj(j)) return empty;
-    return { v: 1, pick: isObj(j.pick) ? j.pick : {}, at: isObj(j.at) ? j.at : {}, pins: Array.isArray(j.pins) ? j.pins.slice(0, 40) : [] };
+    return { v: 1, pick: isObj(j.pick) ? j.pick : {}, at: isObj(j.at) ? j.at : {}, pins: Array.isArray(j.pins) ? j.pins.slice(0, 40) : [], ...extra(null, j) };
   } catch {
     return empty;
   }
@@ -265,10 +289,17 @@ export function build(room, state) {
     const a = r.at[it.id], S = c.surf.get(a.on);
     if (!S) continue;
     const bx = itemBox(S, it, a), prims = it.build({ on: a.on, plane: S.plane, surface: S });
-    things.push({ id: it.id, label: it.label, group: 'items', movable: true, box: [[bx.x0, bx.y0, bx.z0], [bx.x1, bx.y1, bx.z1]], at: { pos: bx.pos, rot: a.rot }, prims });
+    things.push({ id: it.id, label: it.label, group: 'items', ...(it.area !== undefined ? { area: it.area } : {}), movable: true, box: [[bx.x0, bx.y0, bx.z0], [bx.x1, bx.y1, bx.z1]], at: { pos: bx.pos, rot: a.rot }, prims });
     for (const l of it.lights || []) lights.push({ ...l, p: turn(l.p, a.rot).map((n, i) => n + bx.pos[i]), dir: l.dir && turn(l.dir, a.rot) });
   }
   const scene = { things, lights, notes: r.notes, problems: r.problems, pick: r.pick, at: r.at, lines: r.lines };
+  if (r.s.extra) {
+    try {
+      applyPatch(room, scene, r.s.extra);
+    } catch (error) {
+      scene.problems.push({ thing: '', text: error.message });
+    }
+  }
   if (room.checks) scene.problems.push(...room.checks(r.pick, r.at, scene));
   return scene;
 }
@@ -277,7 +308,7 @@ export function build(room, state) {
 export function price(room, prices, state) {
   const lines = solve(room, state).lines.map((l) => {
     const a = prices?.[l.id]?.amount, amount = fin(a) ? a : null;
-    return { id: l.id, label: l.label, qty: l.qty ?? 1, amount, sum: amount === null ? null : amount * (l.qty ?? 1) };
+    return { id: l.id, ...(l.area !== undefined ? { area: l.area } : {}), label: l.label, qty: l.qty ?? 1, amount, sum: amount === null ? null : amount * (l.qty ?? 1) };
   });
   return { lines, total: lines.reduce((t, l) => t + (l.sum || 0), 0), open: lines.filter((l) => l.sum === null).map((l) => l.id) };
 }

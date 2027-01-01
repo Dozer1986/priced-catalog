@@ -14,6 +14,12 @@ export default {
   title: 'Study Alcove',
   size: { wall: WALL_W, depth: DEPTH },
   ceil: ceilAt,
+  walk: { eye: 56, start: 'cabinets', floor: [[0, 0, WALL_W, DEPTH]] },
+  areas: [
+    { id: 'cabinets', label: 'Cabinets', blurb: 'Pick the finish and the width.', at: [46, 70], look: [34, 10, 24], mark: [34, 18, 30], things: (t) => t.id === 'base_cab' || t.id === 'cab_door_left' },
+    { id: 'shelves', label: 'Shelves and light', blurb: 'Shelves over the cabinet, with or without a light.', at: [46, 72], look: [34, 6, 52], mark: [34, 8, 50], things: (t) => t.id.startsWith('shelf_') },
+    { id: 'desk', label: 'Desk', blurb: 'Power at the desk.', at: [80, 70], look: [80, 10, 26], mark: [80, 14, 32], things: (t) => t.id === 'desk' || t.id === 'power_box' || t.id === 'cab_drawer' },
+  ],
   views: {
     front: { from: [60, 118, 54], to: [60, 8, 38], fov: 56 },
     corner: { from: [104, 86, 62], to: [46, 12, 36], fov: 48 },
@@ -22,7 +28,8 @@ export default {
   options: [
     {
       id: 'finish',
-      section: 'Cabinets',
+      area: 'cabinets',
+      group: 'Look',
       label: 'Cabinet finish',
       type: 'choice',
       default: 'white',
@@ -34,7 +41,8 @@ export default {
     },
     {
       id: 'cab_w',
-      section: 'Cabinets',
+      area: 'cabinets',
+      group: 'Size',
       label: 'Cabinet width',
       help: 'Width along the back wall in inches.',
       type: 'width',
@@ -45,7 +53,7 @@ export default {
     },
     {
       id: 'shelves',
-      section: 'Cabinets',
+      area: 'shelves',
       label: 'Upper shelves',
       type: 'count',
       min: 1,
@@ -55,7 +63,8 @@ export default {
     },
     {
       id: 'handle',
-      section: 'Hardware',
+      area: 'cabinets',
+      group: 'Look',
       label: 'Pull finish',
       type: 'choice',
       default: 'brass',
@@ -67,14 +76,14 @@ export default {
     },
     {
       id: 'strip_light',
-      section: 'Lighting & Power',
+      area: 'shelves',
       label: 'Under-shelf warm strip light',
       type: 'toggle',
       default: true,
     },
     {
       id: 'outlet_box',
-      section: 'Lighting & Power',
+      area: 'desk',
       label: 'Recessed desk power box',
       help: 'Hidden cord pass-through at desk height.',
       type: 'toggle',
@@ -321,6 +330,7 @@ export default {
     return [
       {
         id: 'lamp',
+        area: 'desk',
         label: 'Desk lamp',
         size: [7, 7, 15],
         on: ['desk_top'],
@@ -334,6 +344,7 @@ export default {
       },
       {
         id: 'basket',
+        area: 'desk',
         label: 'Storage basket',
         size: [14, 12, 11],
         on: ['floor', 'desk_top'],
@@ -347,12 +358,12 @@ export default {
   },
   lines(pick) {
     const out = [
-      { id: 'base_cab', label: `Base cabinet (${pick.cab_w || 36}" wide, ${pick.finish || 'white'})` },
-      { id: 'desk', label: 'Built-in work desk' },
-      { id: 'shelf', label: 'Upper floating shelf', qty: pick.shelves || 2 },
+      { id: 'base_cab', area: 'cabinets', label: `Base cabinet (${pick.cab_w || 36}" wide, ${pick.finish || 'white'})` },
+      { id: 'desk', area: 'desk', label: 'Built-in work desk' },
+      { id: 'shelf', area: 'shelves', label: 'Upper floating shelf', qty: pick.shelves || 2 },
     ];
-    if (pick.strip_light) out.push({ id: 'strip_light', label: 'Under-shelf warm strip light' });
-    if (pick.outlet_box) out.push({ id: 'outlet_box', label: 'Recessed desk power box' });
+    if (pick.strip_light) out.push({ id: 'strip_light', area: 'shelves', label: 'Under-shelf warm strip light' });
+    if (pick.outlet_box) out.push({ id: 'outlet_box', area: 'desk', label: 'Recessed desk power box' });
     return out;
   },
   checks(pick) {

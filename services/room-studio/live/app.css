@@ -331,6 +331,26 @@ fieldset.opt { display: flex; flex-direction: column; gap: 6px; }
 .next-btn { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; min-height: 48px; padding: 0 16px; border: 1px dashed var(--dark-2); border-radius: 12px; background: transparent; color: var(--dark-2); font-weight: 700; text-align: left; transition: background 0.18s; }
 .next-btn:hover { background: #f1ebdd; }
 
+/* Sent versions and pictures */
+.send-result { padding: 12px 14px; }
+.send-result a { margin-top: 8px; text-decoration: none; }
+#picturesList { display: grid; gap: 10px; margin-top: 8px; }
+.version { position: relative; padding: 12px 14px; overflow-wrap: anywhere; }
+.version-head { display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; font-size: 16px; font-weight: 700; }
+.version p { margin: 4px 0 10px; color: var(--muted); }
+.version .small-action { justify-content: center; width: 100%; }
+.version .small-action::after { content: ""; position: absolute; inset: 0; border-radius: 14px; }
+.version:hover, .version:focus-within { border-color: var(--dark-2); }
+.photos { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-bottom: 10px; }
+.photos button { position: relative; z-index: 1; padding: 0; border: 0; background: var(--paper); border-radius: 8px; }
+.photos img { display: block; width: 100%; aspect-ratio: 4/3; min-height: 44px; object-fit: cover; border-radius: inherit; }
+#photoView { padding: 0; border: 0; background: transparent; max-width: 96vw; max-height: 96dvh; }
+#photoView::backdrop { background: rgba(10, 22, 25, 0.92); }
+#photoView button { display: flex; margin: 0 0 10px auto; }
+#photoView img { display: block; width: 96vw; max-height: calc(96dvh - 56px); object-fit: contain; }
+button.send-btn { border: 0; }
+#picturesSection:not([hidden]) + .pins-section .pin-num { font-size: 16px; }
+
 /* requests and price */
 .section-help { padding: 0 14px 14px; color: var(--muted); font-size: 16px; }
 .pins-section .card-head { padding-bottom: 8px; }

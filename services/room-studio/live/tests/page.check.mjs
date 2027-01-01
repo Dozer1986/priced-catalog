@@ -150,6 +150,16 @@ async function cornerHits(page, loc, label) {
   }
 }
 
+// Wait until the panel has stopped scrolling by itself.
+async function stillPanel(page) {
+  const top = () => page.locator('#panelScroll').evaluate((e) => e.scrollTop);
+  for (let was = -1, now = await top(), same = 0, i = 0; same < 3 && i < 40; i++) {
+    await page.waitForTimeout(100);
+    [was, now] = [now, await top()];
+    same = was === now ? same + 1 : 0;
+  }
+}
+
 async function clickCorners(page, loc, label, verify) {
   await loc.scrollIntoViewIfNeeded();
   for (let i = 0; i < 4; i++) {
@@ -334,6 +344,7 @@ async function checkRoom(browser, cfg, opts, report) {
         const head = secs.nth(i).locator('.area-head');
         await head.scrollIntoViewIfNeeded();
         for (let c = 0; c < 4; c++) {
+          await stillPanel(page);
           await head.scrollIntoViewIfNeeded();
           const before = (await head.getAttribute('aria-expanded')) === 'true';
           const { pts } = await cornerPoints(head);

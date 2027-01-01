@@ -84,6 +84,21 @@ A choice may recolor by `"m":"paint:#8a9a86"` (base material, other color).
 - Without WebGL the page still shows a picture, all the options, the total and the send button.
 - Plain words, short sentences.
 
+## Sending a room
+
+The default build opens an email with the room link. Build with `--post` to use the
+[request service](../services/room-studio/live/requests/README.md#page) on the same site.
+Send saves the design first. The client can then email the same version. If sending fails,
+the page keeps the picks and offers email and a retry.
+
+Your pictures lists the newest request first. Each card shows the total when the client sent it.
+Open this version loads the finished changes too. Undo restores the previous design. The current
+total includes Aaron's prices for nonblank pins only while the design matches the submitted or
+reopened version. Changing a note drops those prices.
+
+From `services/room-studio/live`, run `node tests/requests.page.mjs` to check both builds
+with the example room and a local server. Screenshots go in `tests/out/`.
+
 ## Standing in the room (second version)
 
 The page puts the visitor inside the room at eye height. It is no longer a model seen from outside.

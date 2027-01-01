@@ -144,6 +144,16 @@
 
         <div id="optionsRoot"></div>
 
+        <div class="card send-result" id="sendResult" hidden>
+          <p role="status" id="sendStatus"></p>
+          <a class="small-action" id="emailRequest"></a>
+        </div>
+
+        <section id="picturesSection" hidden>
+          <h2 class="panel-h">Your pictures</h2>
+          <div id="picturesList"></div>
+        </section>
+
         <section class="card pins-section" id="pinsSection">
           <div class="card-head">
             <h2 class="panel-h">Your requests</h2>
@@ -176,6 +186,10 @@
   </main>
 </div>
 
+<dialog id="photoView" aria-label="Room picture">
+  <button class="sec-btn" id="closePhoto" type="button"><svg class="ic"><use href="#i-close"/></svg>Close</button>
+  <img alt="Room picture">
+</dialog>
 <script>/*__INLINE_JS__*/</script>
 </body>
 </html>

@@ -29,7 +29,12 @@ function icon(name, cls = 'ic') {
   return s;
 }
 
-const money = (n) => (n < 0 ? '-$' : '$') + Math.abs(Math.round(n)).toLocaleString('en-US');
+function money(n) {
+  if (postEnabled && !Number.isInteger(n)) {
+    return n.toLocaleString('en-US', { style: 'currency', currency: 'USD' });
+  }
+  return (n < 0 ? '-$' : '$') + Math.abs(Math.round(n)).toLocaleString('en-US');
+}
 const signed = (n) => (n < 0 ? '- ' : '+ ') + money(Math.abs(n));
 
 const settledPick = (pick = state.pick) => model.settle(room, pick || {});
@@ -171,12 +176,26 @@ function initView() {
 }
 
 // ---------------------------------------------------------------- price
+// A submitted design and the version with its finished patch both belong to the request.
+let requestsByState = new Map();
+let selectedRequestId = null;
+
 function getPriceInfo(targetState = state) {
   const res = model.price(room, prices, targetState);
-  const lines = Array.isArray(res?.lines) ? res.lines : [];
-  const open = Array.isArray(res?.open) ? res.open : lines.filter((l) => l.amount == null).map((l) => l.id);
-  const total = typeof res?.total === 'number' ? res.total : 0;
-  return { total, lines, open, unpriced: open.length > 0, allUnpriced: lines.length > 0 && open.length === lines.length };
+  const pinPrices = {};
+  if (postEnabled && targetState.pins.length) {
+    const row = requestsByState.get(JSON.stringify(targetState));
+    for (const pin of targetState.pins) {
+      if (!pin.text.trim()) continue;
+      const amount = row?.prices?.[pin.n] ?? null;
+      res.lines.push({ id: 'pin-' + pin.n, label: `Request ${pin.n}`, area: '', qty: 1, amount, sum: amount });
+      if (amount !== null) {
+        pinPrices[pin.n] = amount;
+        res.total += amount;
+      } else res.open.push('pin-' + pin.n);
+    }
+  }
+  return { ...res, pinPrices, unpriced: res.open.length > 0, allUnpriced: res.lines.length > 0 && res.open.length === res.lines.length };
 }
 
 const formatTotalLabel = (pi) => (pi.allUnpriced ? 'Price to come' : money(pi.total));
@@ -228,23 +247,127 @@ function buildSendData(targetState) {
   return {
     mailtoUrl: `mailto:${recipients}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`,
     shareUrl: url,
-    payload: { room: room.id, title: room.title, state: targetState, total: priceInfo.total, unpriced: priceInfo.unpriced, link: url },
+    payload: { state: targetState, total: priceInfo.total, link: url },
   };
 }
 
-export async function submit(targetState) {
-  const { mailtoUrl, payload } = buildSendData(targetState);
-  if (postEnabled) {
-    try {
-      const ctrl = new AbortController();
-      const timer = setTimeout(() => ctrl.abort(), 2500);
-      await fetch('/request', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload), signal: ctrl.signal });
-      clearTimeout(timer);
-    } catch {
-      // The email still opens when the optional post fails.
+// ---------------------------------------------------------------- sent versions
+let requests = [];
+let pollTimer;
+let pollController;
+
+function pictureButton(suffix, index) {
+  const button = el('button');
+  const img = el('img');
+  img.loading = 'lazy';
+  img.alt = `Enlarge picture ${index + 1}`;
+  img.src = '/photo/' + suffix;
+  button.append(img);
+  button.onclick = () => {
+    const dialog = $('photoView');
+    dialog.querySelector('img').src = img.src;
+    dialog.showModal();
+  };
+  return button;
+}
+
+function showRequests(rows) {
+  const cards = [];
+  const matches = new Map();
+  for (const row of rows) {
+    const submitted = model.normalize(room, row.state);
+    const version = model.normalize(room, { ...row.state, extra: row.extra ?? row.state.extra });
+    for (const design of [submitted, version]) {
+      const key = JSON.stringify(design);
+      if (!matches.has(key) || row.id === selectedRequestId) matches.set(key, row);
     }
+
+    const card = el('article', 'card version');
+    const date = new Date(row.created * 1000).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+    const head = el('div', 'version-head');
+    head.append(el('span', '', date), el('span', '', row.total == null ? 'Price to come' : 'Sent at ' + money(row.total)));
+    card.append(head, el('p', '', row.note));
+    if (row.photos?.length) {
+      const photos = el('div', 'photos');
+      photos.append(...row.photos.slice(0, 3).map(pictureButton));
+      card.append(photos);
+    }
+    const open = el('button', 'small-action', 'Open this version');
+    open.onclick = () => {
+      selectedRequestId = row.id;
+      matches.set(JSON.stringify(version), row);
+      applyState(version, { pushUndo: true });
+    };
+    card.append(open);
+    cards.push(card);
   }
-  window.location.href = mailtoUrl;
+  requests = rows;
+  requestsByState = matches;
+  $('picturesList').replaceChildren(...cards);
+  $('picturesSection').hidden = !rows.length;
+  refreshPrices();
+}
+
+function schedulePoll() {
+  clearTimeout(pollTimer);
+  const active = requests.some(row => row.status === 'new' || row.status === 'working');
+  pollTimer = setTimeout(pollRequests, active && !document.hidden ? 20000 : 300000);
+}
+
+async function pollRequests() {
+  clearTimeout(pollTimer);
+  pollController?.abort();
+  const controller = new AbortController();
+  pollController = controller;
+  const timer = setTimeout(() => controller.abort(), 15000);
+  try {
+    const response = await fetch('/requests', { signal: controller.signal });
+    if (!response.ok) return;
+    const rows = await response.json();
+    if (!controller.signal.aborted && JSON.stringify(rows) !== JSON.stringify(requests)) showRequests(rows);
+  } catch {
+    // Keep the last pictures and prices until the next poll.
+  } finally {
+    clearTimeout(timer);
+    if (pollController === controller) schedulePoll();
+  }
+}
+
+async function submit() {
+  const send = $('sendBtn');
+  if (send.disabled) return;
+  const { mailtoUrl, payload } = buildSendData(model.normalize(room, state));
+  const email = $('emailRequest');
+  const status = $('sendStatus');
+  send.disabled = true;
+  send.querySelector('span').textContent = 'Sending…';
+  $('sendResult').hidden = true;
+  email.href = mailtoUrl;
+  try {
+    const response = await fetch('/request', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload), signal: AbortSignal.timeout(15000),
+    });
+    if (!response.ok) throw Error();
+    const { id } = await response.json();
+    if (!id) throw Error();
+    selectedRequestId = id;
+    status.textContent = 'Sent. Your pictures take about 5 minutes.';
+    email.textContent = 'Also email it to us';
+    // Keep the receipt visible even if the first refresh fails.
+    if (!requests.some(row => row.id === id)) {
+      showRequests([{ ...payload, id, created: Date.now() / 1000, status: 'new', note: 'We got your request.' }, ...requests]);
+    }
+    pollRequests();
+  } catch {
+    status.textContent = 'We could not confirm your request. We kept your picks. Try again or email them to us.';
+    email.textContent = 'Email it to us';
+  }
+  $('sendResult').hidden = false;
+  $('sendResult').scrollIntoView({ block: 'start' });
+  send.querySelector('span').textContent = 'Send';
+  // Cover the second tap even when the server replies immediately.
+  setTimeout(() => { send.disabled = false; }, 600);
 }
 
 function updateTotalUi(priceInfo) {
@@ -265,7 +388,8 @@ function updateTotalUi(priceInfo) {
   const target = priceInfo.total;
   noteEl.textContent = priceInfo.unpriced ? 'Plus items Aaron will price.' : '';
 
-  if (shownTotal === null || calmMotion.matches) {
+  if (shownTotal === null || calmMotion.matches || (postEnabled && !Number.isInteger(target))) {
+    ++totalAnimId;
     shownTotal = target;
     outMain.textContent = outInline.textContent = money(target);
     return;
@@ -296,11 +420,12 @@ function deltaText(base, next) {
 
 function computeDeltas() {
   deltaTimer = 0;
-  const base = getPriceInfo(state);
+  // Without Aaron's prices for wishes: they belong to one request, not to a choice.
+  const base = model.price(room, prices, state);
   for (const t of deltaTargets) {
     if (!t.el.isConnected || t.skip?.()) continue;
     const v = t.value(state.pick), next = { ...clone(state), pick: model.choose(room, state.pick, t.id, v) };
-    t.el.textContent = model.refused(room, state.pick, t.id, v) ? 'not with these picks' : t.prefix + deltaText(base, getPriceInfo(next));
+    t.el.textContent = model.refused(room, state.pick, t.id, v) ? 'not with these picks' : t.prefix + deltaText(base, model.price(room, prices, next));
   }
 }
 
@@ -626,7 +751,6 @@ function renderAreas(fullPick, priceInfo) {
   const sig = JSON.stringify(visibleAreas(fullPick).map((a) => [a.id, optsOf(a, fullPick).map((o) => o.id)]));
   if (sig !== areaSig) { areaSig = sig; buildAreas(fullPick); }
   syncAreas(fullPick, priceInfo);
-  scheduleDeltas();
 }
 
 // ---------------------------------------------------------------- picking an area: walk there, open it, outline its things
@@ -646,8 +770,8 @@ function pickArea(id, { scroll = true } = {}) {
   openAreaId = id;
   syncOpenAreas();
   const sec = [...$('optionsRoot').children].find((s) => s.dataset.area === id);
-  // after the old card has folded, so the new head lands at the top
-  if (scroll && sec) setTimeout(() => sec.scrollIntoView({ behavior: calmMotion.matches ? 'auto' : 'smooth', block: 'start' }), 260);
+  // after the old card has folded, so the new head lands at the top; not if it was folded again meanwhile
+  if (scroll && sec) setTimeout(() => { if (openAreaId === id) sec.scrollIntoView({ behavior: calmMotion.matches ? 'auto' : 'smooth', block: 'start' }); }, 260);
   if (view) {
     const spot = spotOf(a);
     if (spot) view.goTo(spot);
@@ -851,7 +975,7 @@ function renderBreakdown(priceInfo) {
     box.dataset.area = g.key ?? '';
     const head = el('div', 'line-group-head');
     if (g.n) head.appendChild(el('span', 'num sm', String(g.n)));
-    head.appendChild(el('h3', '', g.label));
+    head.appendChild(el('h3', '', lines.every((l) => l.id.startsWith('pin-')) ? 'Your requests' : g.label));
     const sum = lines.reduce((t, l) => t + (l.sum || 0), 0);
     const open = lines.filter((l) => l.sum === null || l.sum === undefined).length;
     const sub = el('b', 'line-sub', costText({ sum, open, n: lines.length }).replace(/^\+ /, ''));
@@ -867,6 +991,18 @@ function renderBreakdown(priceInfo) {
     }
     list.appendChild(box);
   }
+}
+
+function refreshPrices(priceInfo = getPriceInfo()) {
+  if (postEnabled) {
+    for (const card of $('pinsList').children) {
+      const amount = priceInfo.pinPrices[card.dataset.pinN];
+      card.querySelector('.pin-price-tag').textContent = amount == null ? 'Aaron will price this' : money(amount);
+    }
+  }
+  renderBreakdown(priceInfo);
+  updateTotalUi(priceInfo);
+  scheduleDeltas();
 }
 
 function renderPinsList() {
@@ -896,6 +1032,7 @@ function renderPinsList() {
       if (target) {
         target.text = ta.value.slice(0, 500);
         persistStateOnly();
+        if (postEnabled) refreshPrices();
         updateSendHref();
       }
     });
@@ -1007,7 +1144,7 @@ function persistStateOnly() {
 }
 
 function updateSendHref() {
-  $('sendBtn').href = buildSendData(state).mailtoUrl;
+  if (!postEnabled) $('sendBtn').href = buildSendData(state).mailtoUrl;
 }
 
 // ---------------------------------------------------------------- the one place state changes
@@ -1054,8 +1191,7 @@ function applyState(rawNext, { pushUndo = false, rebuildScene = true, fixNotes =
   renderAreas(fullPick, priceInfo);
   syncLookButtons(fullPick);
   renderPinsList();
-  renderBreakdown(priceInfo);
-  updateTotalUi(priceInfo);
+  refreshPrices(priceInfo);
   renderNotices(sceneData);
   syncArrangeUi(fullPick);
   syncOpenDoorsBtn();
@@ -1216,10 +1352,21 @@ $('copyLinkBtn').addEventListener('click', async () => {
 
 $('resetBtn').addEventListener('click', () => applyState({ v: 1, pick: {}, at: {}, pins: [] }, { pushUndo: true, fixNotes: [] }));
 
-$('sendBtn').addEventListener('click', (e) => {
-  updateSendHref();
-  if (postEnabled) { e.preventDefault(); submit(state); }
-});
+if (postEnabled) {
+  const send = el('button', 'send-btn');
+  send.id = 'sendBtn';
+  send.append(...$('sendBtn').childNodes);
+  $('sendBtn').replaceWith(send);
+  send.onclick = submit;
+  $('closePhoto').onclick = () => $('photoView').close();
+  $('photoView').onclick = (e) => {
+    if (e.target === $('photoView')) $('photoView').close();
+  };
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) schedulePoll();
+    else pollRequests();
+  });
+} else $('sendBtn').addEventListener('click', updateSendHref);
 
 window.addEventListener('hashchange', () => {
   if (!location.hash.startsWith('#d=')) return;
@@ -1243,6 +1390,7 @@ function boot() {
   renderLooks();
   openAreaId = areas[0]?.id ?? null;
   applyState(state, { pushUndo: false, fixNotes: [] });
+  if (postEnabled) pollRequests();
   if (view && spotOf(startArea)) view.goTo(spotOf(startArea), { instant: true });
   syncOpenAreas();
 

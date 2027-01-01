@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self';">
+<title>Room Studio</title>
+<style>/*__INLINE_CSS__*/</style>
+</head>
+<body>
+<svg class="sprite" aria-hidden="true" focusable="false">
+  <defs>
+    <symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></symbol>
+    <symbol id="i-redo" viewBox="0 0 24 24"><path d="m15 14 5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/></symbol>
+    <symbol id="i-door" viewBox="0 0 24 24"><path d="M6 21V4h12v17"/><path d="M3 21h18"/><path d="M14.5 12.5h.01"/></symbol>
+    <symbol id="i-move" viewBox="0 0 24 24"><path d="M12 3v18M3 12h18"/><path d="m9 6 3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3"/></symbol>
+    <symbol id="i-pin" viewBox="0 0 24 24"><path d="M12 21s-6-5.6-6-11a6 6 0 0 1 12 0c0 5.4-6 11-6 11Z"/><path d="M12 10h.01"/></symbol>
+    <symbol id="i-turn" viewBox="0 0 24 24"><path d="M4 12a8 8 0 0 1 14-5.3M20 4v4h-4"/><path d="M20 12a8 8 0 0 1-14 5.3M4 20v-4h4"/></symbol>
+    <symbol id="i-plan" viewBox="0 0 24 24"><path d="m3 6 6-2 6 2 6-2v14l-6 2-6-2-6 2Z"/><path d="M9 4v14M15 6v14"/></symbol>
+    <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+    <symbol id="i-next" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+    <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></symbol>
+    <symbol id="i-reset" viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 2.5-5.8"/><path d="M4 4v5h5"/></symbol>
+    <symbol id="i-send" viewBox="0 0 24 24"><path d="M4 6h16v12H4z"/><path d="m4 7 8 6 8-6"/></symbol>
+    <symbol id="i-compare" viewBox="0 0 24 24"><path d="M3 5h18v14H3z"/><path d="M12 5v14"/><path d="M7 10h1M7 14h1"/></symbol>
+    <symbol id="i-up" viewBox="0 0 24 24"><path d="m6 15 6-6 6 6"/></symbol>
+    <symbol id="i-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+    <symbol id="i-left" viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></symbol>
+    <symbol id="i-right" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+    <symbol id="i-look" viewBox="0 0 24 24"><path d="M4 12h16M8 8l-4 4 4 4M16 8l4 4-4 4"/></symbol>
+    <symbol id="i-walk" viewBox="0 0 24 24"><circle cx="12" cy="12" r="2"/><circle cx="12" cy="12" r="8"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+  </defs>
+</svg>
+
+<div class="app">
+  <header class="site-head">
+    <div class="brand">
+      <svg viewBox="0 0 32 32" aria-hidden="true">
+        <rect width="32" height="32" rx="6" fill="#1f3d45"/>
+        <rect x="3" y="15" width="26" height="2" fill="#f4f0e8"/>
+        <rect x="19" y="8" width="4" height="16" fill="#e0a03c" stroke="#f4f0e8" stroke-width="1"/>
+      </svg>
+      <span>KAMO<i>Tec</i></span>
+    </div>
+    <h1 class="head-title" id="headTitle"></h1>
+    <div class="history-btns">
+      <button type="button" class="icon-btn" id="undoBtn" aria-label="Undo last change" title="Undo" disabled><svg class="ic"><use href="#i-undo"/></svg></button>
+      <button type="button" class="icon-btn" id="redoBtn" aria-label="Redo change" title="Redo" disabled><svg class="ic"><use href="#i-redo"/></svg></button>
+    </div>
+  </header>
+
+  <main class="layout">
+    <section class="stage" aria-label="Your room in 3D">
+      <div class="viewport" id="viewport">
+        <canvas id="sceneCanvas" tabindex="0" aria-label="Your room in 3D. Drag to look around. Tap the floor to walk. Arrow keys or W A S D also walk. Scroll or pinch to zoom."></canvas>
+        <img id="stillImg" class="still-img" alt="Room preview">
+        <div id="stillFallback" class="still-fallback" hidden>
+          <p>The 3D room does not work in this browser. Your options, the total and the send button work below.</p>
+        </div>
+
+        <div class="marks-layer" id="marksLayer"></div>
+        <div class="pins-overlay" id="pinsOverlay"></div>
+
+        <div class="hud hud-tl gl-only">
+          <div class="plan" id="plan">
+            <button type="button" class="plan-toggle" id="planToggle" aria-expanded="true" aria-controls="planBody" aria-label="Fold the floor plan"><svg class="ic"><use href="#i-plan"/></svg><span>Plan</span></button>
+            <div class="plan-body" id="planBody"><svg id="planSvg" role="img" aria-label="Floor plan. Tap a spot to walk there."></svg></div>
+          </div>
+        </div>
+
+        <div class="hud hud-tr gl-only">
+          <button type="button" class="hud-btn" id="openDoorsBtn" aria-pressed="false"><svg class="ic"><use href="#i-door"/></svg><span id="openDoorsText">Open doors</span></button>
+          <button type="button" class="hud-btn" id="arrangeBtn" aria-pressed="false"><svg class="ic"><use href="#i-move"/></svg><span>Move things</span></button>
+          <button type="button" class="hud-btn" id="pinModeBtn" aria-pressed="false"><svg class="ic"><use href="#i-pin"/></svg><span>Ask for more</span></button>
+        </div>
+
+        <div class="hud hud-bl gl-only">
+          <div class="walkpad" id="walkPad" aria-label="Walk pad">
+            <button type="button" data-move="1,0" class="wp-up" aria-label="Walk forward"><svg class="ic"><use href="#i-up"/></svg></button>
+            <button type="button" data-move="0,-1" class="wp-left" aria-label="Step left"><svg class="ic"><use href="#i-left"/></svg></button>
+            <button type="button" data-move="0,1" class="wp-right" aria-label="Step right"><svg class="ic"><use href="#i-right"/></svg></button>
+            <button type="button" data-move="-1,0" class="wp-down" aria-label="Walk back"><svg class="ic"><use href="#i-down"/></svg></button>
+          </div>
+          <label class="cmp-switch">
+            <input type="checkbox" id="compareToggle">
+            <svg class="ic"><use href="#i-compare"/></svg>
+            <span class="cmp-text">Before and after</span>
+          </label>
+        </div>
+
+        <div class="hud hud-br gl-only">
+          <button type="button" class="round-btn" id="turnBtn" aria-label="Turn around" title="Turn around"><svg class="ic"><use href="#i-turn"/></svg></button>
+        </div>
+
+        <div class="compare-layer" id="compareLayer" hidden>
+          <span class="side-tag side-before">Before</span>
+          <span class="side-tag side-after">After</span>
+          <div class="compare-line" id="compareLine"></div>
+          <button type="button" class="compare-grip" id="compareGrip" aria-label="Drag before and after divider"></button>
+          <input type="range" class="compare-range" id="compareRange" min="0" max="100" value="50" aria-label="Before and after position">
+        </div>
+
+        <div class="arrange-bar" id="arrangeBar" hidden>
+          <span class="arrange-label" id="arrangeLabel">Tap a small thing to move it</span>
+          <div class="arrange-btns">
+            <button type="button" class="hud-btn" id="rotateItemBtn" disabled>Turn it</button>
+            <button type="button" class="hud-btn" id="putBackBtn" disabled>Put it back</button>
+            <button type="button" class="hud-btn hud-done" id="arrangeDoneBtn">Done</button>
+          </div>
+        </div>
+
+        <div class="pin-hint" id="pinHint" hidden>
+          <span>Tap anywhere in the room to leave a note</span>
+          <button type="button" class="hud-btn" id="pinCancelBtn">Cancel</button>
+        </div>
+
+        <div class="first-hint" id="firstHint" role="note" hidden>
+          <ol>
+            <li><svg class="ic"><use href="#i-look"/></svg><span>Drag to look around.</span></li>
+            <li><svg class="ic"><use href="#i-walk"/></svg><span>Tap the floor to walk.</span></li>
+            <li><b class="mini-mark">1</b><span>Tap a number to change that spot.</span></li>
+          </ol>
+          <button type="button" class="hint-ok" id="hintOk">Got it</button>
+        </div>
+
+        <div class="stage-notices" id="stageNotices" aria-live="polite"></div>
+
+        <div class="loading" id="loading" role="status"><div><span class="spinner"></span><p>Setting up the room</p></div></div>
+      </div>
+    </section>
+
+    <aside class="panel" id="panel" aria-label="Choices">
+      <nav class="chips" id="areaChips" aria-label="Areas of the room"></nav>
+      <div class="panel-scroll" id="panelScroll">
+        <section class="looks-section" id="looksSection" hidden>
+          <h2 class="panel-h">Start with</h2>
+          <div class="looks-row" id="looksRow"></div>
+        </section>
+
+        <div id="optionsRoot"></div>
+
+        <div class="card send-result" id="sendResult" hidden>
+          <p role="status" id="sendStatus"></p>
+          <a class="small-action" id="emailRequest"></a>
+        </div>
+
+        <section id="picturesSection" hidden>
+          <h2 class="panel-h">Your pictures</h2>
+          <div id="picturesList"></div>
+        </section>
+
+        <section class="card pins-section" id="pinsSection">
+          <div class="card-head">
+            <h2 class="panel-h">Your requests</h2>
+            <button type="button" class="small-action gl-only" id="pinListAddBtn" aria-pressed="false"><svg class="ic"><use href="#i-pin"/></svg><span>Ask for more</span></button>
+          </div>
+          <p class="section-help" id="pinsEmptyHelp">Need something we did not list? Tap Ask for more, then tap the spot in the room. Aaron will price this.</p>
+          <div class="pins-list" id="pinsList"></div>
+        </section>
+
+        <section class="card breakdown-section" id="breakdownSection">
+          <div class="card-head"><h2 class="panel-h">What is in it</h2><output class="sum-inline" id="totalValueInline"></output></div>
+          <div class="line-list" id="lineList"></div>
+          <div class="secondary-actions">
+            <button type="button" class="sec-btn" id="copyLinkBtn"><svg class="ic"><use href="#i-link"/></svg><span>Copy link</span></button>
+            <button type="button" class="sec-btn" id="resetBtn"><svg class="ic"><use href="#i-reset"/></svg><span>Start over</span></button>
+          </div>
+          <p class="send-note" id="sendNote">The link holds your picks, where things stand and your requests.</p>
+        </section>
+      </div>
+
+      <div class="dock" id="dock">
+        <div class="total-box">
+          <span class="total-lbl">Total</span>
+          <output class="total-num" id="totalValue" aria-live="polite"></output>
+          <span class="total-sub" id="totalNote"></span>
+        </div>
+        <a class="send-btn" id="sendBtn" href="mailto:" aria-label="Email Aaron this room"><svg class="ic"><use href="#i-send"/></svg><span>Send</span></a>
+      </div>
+    </aside>
+  </main>
+</div>
+
+<dialog id="photoView" aria-label="Room picture">
+  <button class="sec-btn" id="closePhoto" type="button"><svg class="ic"><use href="#i-close"/></svg>Close</button>
+  <img alt="Room picture">
+</dialog>
+<script>/*__INLINE_JS__*/</script>
+</body>
+</html>

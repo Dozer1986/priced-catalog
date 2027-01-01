@@ -1,0 +1,15 @@
+{
+  "name": "room-studio-live",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test tests/",
+    "build": "node build.mjs",
+    "check": "node tests/page.check.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2",
+    "playwright": "^1.64.0",
+    "three": "^0.188.0"
+  }
+}

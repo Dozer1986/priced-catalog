@@ -51,7 +51,7 @@ const nums = (o, path = '') => {
 const fixedJson = (scene) => JSON.stringify(scene.things.filter((t) => t.group === 'fixed' || t.group === 'duct').map((t) => [t.id, t.prims]).sort());
 const EXEMPT = new Set(['shell', 'today', 'duct']);
 // the boxes of everything that stands in the room (items are placed by their prims, the rest by tight boxes)
-const solidsOf = (t) => t.prims.flatMap((p) => (t.at ? [worldBox(t, p)] : p.t === 'mesh' ? [{ lo: aabb(p)[0], hi: aabb(p)[1] }] : boxes(p).map(([lo, hi]) => ({ lo, hi }))));
+const solidsOf = (t) => (t.solid ? t.solid.map(([lo, hi]) => ({ lo, hi })) : t.prims.flatMap((p) => (t.at ? [worldBox(t, p)] : p.t === 'mesh' ? [{ lo: aabb(p)[0], hi: aabb(p)[1] }] : boxes(p).map(([lo, hi]) => ({ lo, hi })))));
 
 function overlaps(scene, tol = 0.1) {
   const list = [];
@@ -214,4 +214,15 @@ test('walk, areas, and area fields match the contract', () => {
     assert.ok(areaIds.has(o.area), `option ${o.id} has unknown area ${o.area}`);
   }
   for (const it of items0) assert.ok(areaIds.has(it.area), `item ${it.id} has unknown area ${it.area}`);
+});
+
+test('a thing with its own solid boxes only blocks there', () => {
+  const mk = (solid, group = 'duct') => build({ id: 't', size: { wall: 100, depth: 100 }, ceil: () => 96, options: [], looks: [], lines: () => [],
+    surfaces: () => [{ id: 'floor', label: 'Floor', plane: 'floor', origin: [0, 0, 0], u: [1, 0, 0], v: [0, 1, 0], w: 100, h: 100 }],
+    things: () => [{ id: 'bend', label: 'Bend', group, movable: false, box: [[0, 0, 0], [50, 50, 50]], prims: [{ t: 'box', a: [0, 0, 0], b: [50, 50, 50], m: 'foil' }], ...(solid ? { solid } : {}) }],
+    items: () => [{ id: 'rack', label: 'Rack', size: [10, 10, 10], on: ['floor'], home: { on: 'floor', u: 40, v: 40, rot: 0 }, build: () => [{ t: 'box', a: [-5, -5, 0], b: [5, 5, 10], m: 'black' }] }] }, { v: 1 });
+  assert.equal(mk().problems.length, 1);
+  assert.equal(mk([[[0, 0, 0], [20, 50, 50]]]).problems.length, 0);
+  assert.equal(mk([[[30, 30, 0], [50, 50, 50]]]).problems.length, 1);
+  assert.deepEqual(overlaps(mk([[[0, 0, 0], [20, 50, 50]]], 'fixed')), []);
 });

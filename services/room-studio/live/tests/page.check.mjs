@@ -418,7 +418,9 @@ async function checkRoom(browser, cfg, opts, report) {
           const el = tiles.nth(i);
           const id = await el.getAttribute('data-opt');
           const opt = room.options.find((o) => o.id === id);
-          if (opt.type === 'choice') {
+          if (opt.viewOnly) {
+            assert.equal(await el.locator('.choice-price, .step-note').count(), 0, `${id} only changes the view, so it shows no price`);
+          } else if (opt.type === 'choice') {
             for (const ch of opt.choices) {
               const txt = (await el.locator(`[data-choice="${ch.id}"] .choice-price`).textContent()).trim();
               const next = model.price(room, prices, model.normalize(room, { ...st, pick: model.choose(room, st.pick, id, ch.id) }));

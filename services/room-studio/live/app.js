@@ -442,6 +442,12 @@ function renderLooks() {
   sec.hidden = false;
   row.textContent = '';
   const spot = spotOf(startArea);
+  const norms = looks.map((lk) => model.normalize(room, { v: 1, pick: lk.pick || {}, at: {}, pins: [] }));
+  const labels = norms.map((n) => formatTotalLabel(getPriceInfo(n)));
+  // The same price on every tile reads like a mistake: say once why it is the same.
+  const oneNote = room.looksNote && new Set(labels).size === 1;
+  $('looksNote').hidden = !oneNote;
+  $('looksNote').textContent = oneNote ? room.looksNote : '';
 
   looks.forEach((lk, idx) => {
     const btn = el('button', 'look-tile');
@@ -451,9 +457,9 @@ function renderLooks() {
     img.alt = '';
     img.hidden = true;
     const name = el('span', 'look-name', lk.label);
-    const lkNorm = model.normalize(room, { v: 1, pick: lk.pick || {}, at: {}, pins: [] });
-    const priceSpan = el('span', 'look-price', formatTotalLabel(getPriceInfo(lkNorm)));
-    btn.append(img, name, priceSpan);
+    const lkNorm = norms[idx];
+    btn.append(img, name);
+    if (!oneNote) btn.append(el('span', 'look-price', labels[idx]));
     btn.addEventListener('click', () => {
       const next = clone(state);
       next.pick = { ...lk.pick };
@@ -547,9 +553,11 @@ function optionEl(opt, fullPick) {
       const main = el('span', 'choice-main', ch.label);
       lbl.appendChild(main);
       if (ch.help) lbl.appendChild(el('span', 'choice-help', ch.help));
-      const d = el('span', 'choice-price', '');
-      lbl.appendChild(d);
-      deltaTargets.push({ el: d, prefix: '', id: opt.id, value: () => ch.id });
+      if (!opt.viewOnly) {
+        const d = el('span', 'choice-price', '');
+        lbl.appendChild(d);
+        deltaTargets.push({ el: d, prefix: '', id: opt.id, value: () => ch.id });
+      }
       inputs.push([inp, ch]);
       grid.appendChild(lbl);
     });
@@ -564,8 +572,8 @@ function optionEl(opt, fullPick) {
     const info = el('div', 'stepper-info');
     info.appendChild(el('div', 'opt-label', opt.label));
     if (opt.help) info.appendChild(el('p', 'opt-help', opt.help));
-    const note = el('p', 'step-note', '');
-    info.appendChild(note);
+    const note = opt.viewOnly ? null : el('p', 'step-note', '');
+    if (note) info.appendChild(note);
     const step = opt.step || 1;
     const unit = opt.type === 'width' ? '"' : '';
     const mk = (sign, name) => {
@@ -588,7 +596,7 @@ function optionEl(opt, fullPick) {
     const ctrls = el('div', 'stepper-ctrls');
     ctrls.append(dec, valEl, inc);
     card.append(info, ctrls);
-    deltaTargets.push({ el: note, prefix: 'One step more: ', skip: () => Number(settledPick()[opt.id]) >= opt.max, id: opt.id, value: (p) => clamp(Number(settledPick(p)[opt.id]) + step, opt.min, opt.max) });
+    if (note) deltaTargets.push({ el: note, prefix: 'One step more: ', skip: () => Number(settledPick()[opt.id]) >= opt.max, id: opt.id, value: (p) => clamp(Number(settledPick(p)[opt.id]) + step, opt.min, opt.max) });
     controls.push((fp) => {
       const v = Number(fp[opt.id] ?? opt.default);
       valEl.textContent = `${v}${unit}`;
@@ -596,8 +604,10 @@ function optionEl(opt, fullPick) {
       inc.disabled = v >= opt.max;
       card.classList.toggle('at-min', v <= opt.min);
       card.classList.toggle('at-max', v >= opt.max);
-      if (v >= opt.max) note.textContent = 'This is the most.';
-      else if (!note.textContent || note.textContent === 'This is the most.') note.textContent = '';
+      if (note) {
+        if (v >= opt.max) note.textContent = 'This is the most.';
+        else if (!note.textContent || note.textContent === 'This is the most.') note.textContent = '';
+      }
     });
     return card;
   }
@@ -615,12 +625,14 @@ function optionEl(opt, fullPick) {
   const txt = el('span', 'toggle-text');
   txt.appendChild(el('b', '', opt.label));
   if (opt.help) txt.appendChild(el('span', 'toggle-help', opt.help));
-  const d = el('span', 'choice-price', '');
-  txt.appendChild(d);
   const pill = el('span', 'toggle-pill');
   pill.setAttribute('aria-hidden', 'true');
   lbl.append(inp, txt, pill);
-  deltaTargets.push({ el: d, prefix: '', id: opt.id, value: (p) => !settledPick(p)[opt.id] });
+  if (!opt.viewOnly) {
+    const d = el('span', 'choice-price', '');
+    txt.appendChild(d);
+    deltaTargets.push({ el: d, prefix: '', id: opt.id, value: (p) => !settledPick(p)[opt.id] });
+  }
   controls.push((fp) => { inp.checked = Boolean(fp[opt.id]); });
   return lbl;
 }
@@ -656,6 +668,16 @@ function buildAreas(fullPick) {
     body.id = `area-body-${a.n}`;
     const inner = el('div', 'area-inner');
     if (a.blurb) inner.appendChild(el('p', 'area-blurb', a.blurb));
+    if (a.key) {
+      const key = el('ul', 'color-key');
+      for (const k of a.key) {
+        const dot = el('span', 'color-dot'), li = el('li');
+        dot.style.background = k.color;
+        li.append(dot, k.label);
+        key.appendChild(li);
+      }
+      inner.appendChild(key);
+    }
     const opts = optsOf(a, fullPick);
     let lastGroup;
     for (const opt of opts) {

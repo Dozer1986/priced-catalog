@@ -40,8 +40,9 @@ export default {
   id, title, size:{wall, depth}, ceil:(x)=>height, views:{front:{from:[x,y,z],to:[x,y,z],fov}, ...},
   options:[{id, area, group?, label, help?, type:'choice'|'count'|'width'|'toggle', choices?:[{id,label,help?}], min?,max?,step?, default,
             when?:(pick)=>boolean,                   // hidden and ignored when false
-            viewOnly?:true}],                        // only changes what the page shows: left off the signing sheet
+            viewOnly?:true}],                        // only changes what the page shows: no price on any option type, left off the signing sheet
   looks:[{id,label,pick:{...}}],                      // starting points
+  looksNote?:text,                                    // shown once above looks instead of per-tile prices when all looks share one price label
   // an option may have with:(value)=>({otherOption:value}): what changes along with that choice, so the newest choice wins
   fix:(pick)=>({pick, notes:[{option,text}]}),       // settles picks that cannot go together; notes say in plain words what changed
   shell:()=>[thing...],                               // walls, floor, ceiling, windows
@@ -62,6 +63,7 @@ its prims around its own origin (center of its footprint; back against the wall 
 ## Scene list (output of `build`)
 ```js
 {things:[{id,label,group,movable:boolean,box:[[x0,y0,z0],[x1,y1,z1]],
+          solid?:[[[x0,y0,z0],[x1,y1,z1]],...],                              // item-collision boxes when prim boxes are too big
           open?:{type:'hinge',axis:[x,y],deg}|{type:'slide',by:[dx,dy,dz]},   // what a tap does
           at?:{pos:[x,y,z],rot},                                             // movable things: prims are around their own origin
           prims:[prim...]}],
@@ -110,10 +112,11 @@ The page puts the visitor inside the room at eye height. It is no longer a model
 one ducks under a slope. Nobody walks through a thing: the page keeps 10 inches from every box of `build().things` that starts below 40 inches
 and is not an open door.
 
-`room.areas = [{id, label, blurb, none?, icon?, at:[x,y], look:[x,y,z], eye?, fov?, mark:[x,y,z] | (pick)=>[x,y,z], things:(thing)=>boolean, when?}]`, in the
+`room.areas = [{id, label, blurb, key?, none?, icon?, at:[x,y], look:[x,y,z], eye?, fov?, mark:[x,y,z] | (pick)=>[x,y,z], things:(thing)=>boolean, when?}]`, in the
 order a visitor meets them. An area is a place in the room AND a section of choices:
 - `at` / `look`: where one stands and looks when the area is picked. `mark`: where its numbered marker floats in the room.
   `eye`: crouch to this height there, for something low. Walking away stands up again.
+- `key`: `[{color, label}]`, optional color key shown under `blurb`.
 - `none`: what its card says while it has no price line, in place of "included". For work the customer does.
 - `things`: which things belong to it; they get a soft outline when the section is opened.
 - Every option has `area:'<id>'` and, where a section is long, `group:'<subheading>'`. `section` is gone.

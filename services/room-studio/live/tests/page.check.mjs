@@ -815,10 +815,23 @@ async function checkRoom(browser, cfg, opts, report) {
         await clickCorners(page, page.locator('#arrangeBtn'), 'arrange', null);
         if ((await page.locator('#arrangeBtn').getAttribute('aria-pressed')) !== 'true') await page.locator('#arrangeBtn').click();
         await page.waitForTimeout(500);
+        const assertRotateGray = async (label) => {
+          const btn = page.locator('#rotateItemBtn');
+          assert.equal(await btn.isEnabled(), false, `rotate looks live for ${label}, which cannot turn`);
+          const s = await btn.evaluate((el) => {
+            const cs = getComputedStyle(el);
+            return { opacity: Number(cs.opacity), cursor: cs.cursor };
+          });
+          assert.ok(s.opacity < 1 && s.cursor !== 'pointer', `disabled rotate still looks live for ${label} (opacity=${s.opacity}, cursor=${s.cursor})`);
+        };
         const s0 = await stateFromPage(page);
         const turns = room.items(model.settle(room, s0.pick)).find((i) => i.on?.length).rots?.length > 1;
-        assert.equal(await page.locator('#rotateItemBtn').isEnabled(), turns, 'rotate is there only for a thing that can turn');
-        if (turns) await page.locator('#rotateItemBtn').click();
+        if (turns) {
+          assert.equal(await page.locator('#rotateItemBtn').isEnabled(), true, 'rotate is there only for a thing that can turn');
+          await page.locator('#rotateItemBtn').click();
+        } else {
+          await assertRotateGray('first item');
+        }
         const s1 = await stateFromPage(page);
         if (turns) assert.notDeepEqual(s1.at, s0.at, 'rotate did not change the spot');
         await page.locator('#sceneCanvas').focus();
@@ -878,7 +891,7 @@ async function checkRoom(browser, cfg, opts, report) {
             console.log(`items: ${fixed.label} was not checked (hidden from every area spot)`);
           } else {
             assert.ok(picked, `clicking ${fixed.label} did not select it`);
-            assert.equal(await page.locator('#rotateItemBtn').isEnabled(), false, `rotate looks live for ${fixed.label}, which cannot turn`);
+            await assertRotateGray(fixed.label);
             console.log(`items: rotate is gray for ${fixed.label}`);
           }
         }

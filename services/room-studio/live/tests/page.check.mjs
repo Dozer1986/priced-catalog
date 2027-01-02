@@ -816,9 +816,11 @@ async function checkRoom(browser, cfg, opts, report) {
         if ((await page.locator('#arrangeBtn').getAttribute('aria-pressed')) !== 'true') await page.locator('#arrangeBtn').click();
         await page.waitForTimeout(500);
         const s0 = await stateFromPage(page);
-        await page.locator('#rotateItemBtn').click();
+        const turns = room.items(model.settle(room, s0.pick)).find((i) => i.on?.length).rots?.length > 1;
+        assert.equal(await page.locator('#rotateItemBtn').isEnabled(), turns, 'rotate is there only for a thing that can turn');
+        if (turns) await page.locator('#rotateItemBtn').click();
         const s1 = await stateFromPage(page);
-        assert.notDeepEqual(s1.at, s0.at, 'rotate did not change the spot');
+        if (turns) assert.notDeepEqual(s1.at, s0.at, 'rotate did not change the spot');
         await page.locator('#sceneCanvas').focus();
         await page.keyboard.press('ArrowRight');
         const s2 = await stateFromPage(page);
@@ -850,6 +852,19 @@ async function checkRoom(browser, cfg, opts, report) {
         await page.locator('#redoBtn').click();
         await page.waitForTimeout(200);
         await page.locator('#putBackBtn').click();
+        // a thing that cannot turn: pick it in the room, rotate must go gray
+        const fixed = items.find((i) => !(i.rots?.length > 1)), fx = fixed && sceneOf(await stateFromPage(page)).things.find((t) => t.id === fixed.id);
+        if (fx) {
+          const c = [0, 1, 2].map((k) => (fx.box[0][k] + fx.box[1][k]) / 2);
+          await page.evaluate(([at, look]) => window.__live.view.goTo({ at, look }, { instant: true }), [startArea.at, c]);
+          await page.waitForTimeout(500);
+          const pr = project(await readEye(page), room, c, await page.locator('#sceneCanvas').boundingBox());
+          await page.mouse.click(pr.x, pr.y);
+          if ((await page.locator('#arrangeLabel').textContent()).startsWith(fixed.label)) {
+            assert.equal(await page.locator('#rotateItemBtn').isEnabled(), false, `rotate looks live for ${fixed.label}, which cannot turn`);
+            console.log(`items: rotate is gray for ${fixed.label}`);
+          }
+        }
         await cornerHits(page, page.locator('#arrangeDoneBtn'), 'arrange done');
         await page.locator('#arrangeDoneBtn').click();
         console.log('items: rotate, arrow keys and mouse drag move a small thing; put back works');

@@ -853,14 +853,31 @@ async function checkRoom(browser, cfg, opts, report) {
         await page.waitForTimeout(200);
         await page.locator('#putBackBtn').click();
         // a thing that cannot turn: pick it in the room, rotate must go gray
-        const fixed = items.find((i) => !(i.rots?.length > 1)), fx = fixed && sceneOf(await stateFromPage(page)).things.find((t) => t.id === fixed.id);
+        const curState = await stateFromPage(page);
+        const fixed = room.items(model.settle(room, curState.pick)).find((i) => i.on?.length && !(i.rots?.length > 1));
+        const fx = fixed && sceneOf(curState).things.find((t) => t.id === fixed.id);
         if (fx) {
           const c = [0, 1, 2].map((k) => (fx.box[0][k] + fx.box[1][k]) / 2);
-          await page.evaluate(([at, look]) => window.__live.view.goTo({ at, look }, { instant: true }), [startArea.at, c]);
-          await page.waitForTimeout(500);
-          const pr = project(await readEye(page), room, c, await page.locator('#sceneCanvas').boundingBox());
-          await page.mouse.click(pr.x, pr.y);
-          if ((await page.locator('#arrangeLabel').textContent()).startsWith(fixed.label)) {
+          let sawInView = false, picked = false;
+          for (const a of [startArea, ...areas.filter((q) => q !== startArea)]) {
+            if (!a?.at) continue;
+            await page.evaluate(([at, look]) => window.__live.view.goTo({ at, look }, { instant: true }), [a.at, c]);
+            await page.waitForTimeout(500);
+            const pr = project(await readEye(page), room, c, await page.locator('#sceneCanvas').boundingBox());
+            if (!pr.inView || pr.zc > 220) continue;
+            sawInView = true;
+            await page.mouse.click(pr.x, pr.y);
+            await page.waitForTimeout(200);
+            if ((await page.locator('#arrangeLabel').textContent()).startsWith(fixed.label)) {
+              picked = true;
+              break;
+            }
+          }
+          if (!sawInView) {
+            assert.ok(room.id !== 'stub-study' && room.id !== 'example', `${room.id}: fixed item ${fixed.label} was hidden from every area spot`);
+            console.log(`items: ${fixed.label} was not checked (hidden from every area spot)`);
+          } else {
+            assert.ok(picked, `clicking ${fixed.label} did not select it`);
             assert.equal(await page.locator('#rotateItemBtn').isEnabled(), false, `rotate looks live for ${fixed.label}, which cannot turn`);
             console.log(`items: rotate is gray for ${fixed.label}`);
           }

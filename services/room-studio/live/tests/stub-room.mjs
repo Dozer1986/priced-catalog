@@ -353,7 +353,6 @@ export default {
         size: [14, 12, 11],
         on: ['floor', 'desk_top'],
         home: { on: 'floor', u: 20, v: 18, rot: 0 },
-        rots: [0, 90, 180, 270],
         build: () => [
           { t: 'box', a: [-7, -6, 0], b: [7, 6, 11], m: 'wicker', bev: 0.25 },
         ],

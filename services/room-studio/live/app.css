@@ -204,6 +204,7 @@ html[data-ready] #sceneCanvas { opacity: 1; }
 .arrange-btns { display: flex; gap: 6px; flex-wrap: wrap; }
 .arrange-bar .hud-btn, .pin-hint .hud-btn { background: rgba(255, 255, 255, 0.14); padding: 0 16px; }
 .arrange-bar .hud-done { background: var(--amber); }
+#rotateItemBtn:disabled { opacity: 0.35; cursor: default; }
 
 .first-hint {
   position: absolute; z-index: 8; left: 50%; bottom: 76px; transform: translateX(-50%);

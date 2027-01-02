@@ -1143,7 +1143,7 @@ function syncArrangeUi(fullPick = settledPick()) {
   if (arrangeMode && !selectedItemId && items.length === 1) selectedItemId = items[0].id;
   const selItem = items.find((it) => it.id === selectedItemId);
   $('arrangeLabel').textContent = selItem ? `${selItem.label}: drag it, or use the arrow keys` : 'Tap a small thing to move it';
-  $('rotateItemBtn').disabled = !selItem;
+  $('rotateItemBtn').disabled = !(selItem?.rots?.length > 1);
   $('putBackBtn').disabled = !selItem;
   view?.setArrangeMode(arrangeMode, selectedItemId);
 }
@@ -1304,7 +1304,7 @@ function moveSelected(fn) {
 }
 
 $('rotateItemBtn').addEventListener('click', () => moveSelected((item, cur) => {
-  const rots = item.rots?.length ? item.rots : [0, 90, 180, 270];
+  const rots = item.rots;
   return { ...cur, rot: rots[(rots.indexOf(cur.rot ?? rots[0]) + 1) % rots.length] };
 }));
 $('putBackBtn').addEventListener('click', () => moveSelected((item) => ({ ...item.home })));

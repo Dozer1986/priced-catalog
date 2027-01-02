@@ -815,10 +815,25 @@ async function checkRoom(browser, cfg, opts, report) {
         await clickCorners(page, page.locator('#arrangeBtn'), 'arrange', null);
         if ((await page.locator('#arrangeBtn').getAttribute('aria-pressed')) !== 'true') await page.locator('#arrangeBtn').click();
         await page.waitForTimeout(500);
+        const assertRotateGray = async (label) => {
+          const btn = page.locator('#rotateItemBtn');
+          assert.equal(await btn.isEnabled(), false, `rotate looks live for ${label}, which cannot turn`);
+          const s = await btn.evaluate((el) => {
+            const cs = getComputedStyle(el);
+            return { opacity: Number(cs.opacity), cursor: cs.cursor };
+          });
+          assert.ok(s.opacity < 1 && s.cursor !== 'pointer', `disabled rotate still looks live for ${label} (opacity=${s.opacity}, cursor=${s.cursor})`);
+        };
         const s0 = await stateFromPage(page);
-        await page.locator('#rotateItemBtn').click();
+        const turns = room.items(model.settle(room, s0.pick)).find((i) => i.on?.length).rots?.length > 1;
+        if (turns) {
+          assert.equal(await page.locator('#rotateItemBtn').isEnabled(), true, 'rotate is there only for a thing that can turn');
+          await page.locator('#rotateItemBtn').click();
+        } else {
+          await assertRotateGray('first item');
+        }
         const s1 = await stateFromPage(page);
-        assert.notDeepEqual(s1.at, s0.at, 'rotate did not change the spot');
+        if (turns) assert.notDeepEqual(s1.at, s0.at, 'rotate did not change the spot');
         await page.locator('#sceneCanvas').focus();
         await page.keyboard.press('ArrowRight');
         const s2 = await stateFromPage(page);
@@ -850,6 +865,36 @@ async function checkRoom(browser, cfg, opts, report) {
         await page.locator('#redoBtn').click();
         await page.waitForTimeout(200);
         await page.locator('#putBackBtn').click();
+        // a thing that cannot turn: pick it in the room, rotate must go gray
+        const curState = await stateFromPage(page);
+        const fixed = room.items(model.settle(room, curState.pick)).find((i) => i.on?.length && !(i.rots?.length > 1));
+        const fx = fixed && sceneOf(curState).things.find((t) => t.id === fixed.id);
+        if (fx) {
+          const c = [0, 1, 2].map((k) => (fx.box[0][k] + fx.box[1][k]) / 2);
+          let sawInView = false, picked = false;
+          for (const a of [startArea, ...areas.filter((q) => q !== startArea)]) {
+            if (!a?.at) continue;
+            await page.evaluate(([at, look]) => window.__live.view.goTo({ at, look }, { instant: true }), [a.at, c]);
+            await page.waitForTimeout(500);
+            const pr = project(await readEye(page), room, c, await page.locator('#sceneCanvas').boundingBox());
+            if (!pr.inView || pr.zc > 220) continue;
+            sawInView = true;
+            await page.mouse.click(pr.x, pr.y);
+            await page.waitForTimeout(200);
+            if ((await page.locator('#arrangeLabel').textContent()).startsWith(fixed.label)) {
+              picked = true;
+              break;
+            }
+          }
+          if (!sawInView) {
+            assert.ok(room.id !== 'stub-study' && room.id !== 'example', `${room.id}: fixed item ${fixed.label} was hidden from every area spot`);
+            console.log(`items: ${fixed.label} was not checked (hidden from every area spot)`);
+          } else {
+            assert.ok(picked, `clicking ${fixed.label} did not select it`);
+            await assertRotateGray(fixed.label);
+            console.log(`items: rotate is gray for ${fixed.label}`);
+          }
+        }
         await cornerHits(page, page.locator('#arrangeDoneBtn'), 'arrange done');
         await page.locator('#arrangeDoneBtn').click();
         console.log('items: rotate, arrow keys and mouse drag move a small thing; put back works');

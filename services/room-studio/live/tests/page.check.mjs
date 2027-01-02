@@ -646,7 +646,7 @@ async function checkRoom(browser, cfg, opts, report) {
       const marks = page.locator('.mark:not(.gone)');
       const nMarks = await marks.count();
       assert.ok(nMarks >= 1, 'no marker in sight at the start');
-      let picked = 0;
+      let picked = 0, switched = 0;
       for (const a of areas) {
         if (!a.at || (a.when && !a.when(model.settle(room, walkState.pick)))) continue;
         const head = page.locator(`#optionsRoot > .area[data-area="${a.id}"] .area-head`);
@@ -662,6 +662,19 @@ async function checkRoom(browser, cfg, opts, report) {
         assert.equal(await page.locator('#optionsRoot > .area.open').count(), 1);
         assert.equal(await page.locator(`#optionsRoot > .area.open`).getAttribute('data-area'), a.id);
         assert.equal(await page.locator('#areaChips .chip[aria-pressed="true"]').count(), 1);
+        // a switch that only shows or hides things works from every section that has it, and never turns the eye
+        for (const o of room.options.filter((q) => q.viewOnly && q.type === 'toggle' && (q.area === a.id || a.also?.includes(q.id)))) {
+          const all = page.locator(`#optionsRoot [data-opt="${o.id}"] input`), sw = page.locator(`#optionsRoot > .area[data-area="${a.id}"] [data-opt="${o.id}"]`);
+          if (!(await sw.count())) { assert.ok(o.when, `switch ${o.id} is not in ${a.id}`); continue; }
+          for (const way of ['one', 'back']) {
+            const was = await sw.locator('input').isChecked();
+            await sw.click();
+            await settle(page);
+            assert.deepEqual(await all.evaluateAll((els) => [...new Set(els.map((i) => i.checked))]), [!was], `switch ${o.id} differs between sections`);
+            assert.ok(Math.abs((((await readEye(page))[2] - e[2] + 540) % 360) - 180) < 1, `switch ${o.id} (${way}) turned the eye away from area ${a.id}`);
+          }
+          switched++;
+        }
         picked++;
       }
       // from a marker: pick the last area's marker while standing at the first
@@ -684,7 +697,7 @@ async function checkRoom(browser, cfg, opts, report) {
       assert.equal(await page.locator('#optionsRoot > .area.open').getAttribute('data-area'), open0, 'panel jumped when the visitor turned');
       assert.equal(await page.locator('#panelScroll').evaluate((e) => e.scrollTop), scroll0, 'panel scrolled when the visitor turned');
       const lit = await page.locator('.mark.lit').count();
-      console.log(`areas: ${picked} areas picked by section (walk, look, open one, fold others); marker pick ok; turning lit ${lit} marker(s) and left the panel alone`);
+      console.log(`areas: ${picked} areas picked by section (walk, look, open one, fold others); ${switched} show or hide switches kept the eye still; marker pick ok; turning lit ${lit} marker(s) and left the panel alone`);
 
       // markers: size, no overlap, never shown where furniture covers them
       await page.evaluate((s) => window.__live.view.goTo(s, { instant: true }), { at: startArea.at, look: startArea.look });

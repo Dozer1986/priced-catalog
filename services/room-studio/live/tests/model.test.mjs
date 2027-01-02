@@ -215,3 +215,13 @@ test('walk, areas, and area fields match the contract', () => {
   }
   for (const it of items0) assert.ok(areaIds.has(it.area), `item ${it.id} has unknown area ${it.area}`);
 });
+
+test('a thing with its own solid boxes only blocks there', () => {
+  const at = (solid) => build({ id: 't', size: { wall: 100, depth: 100 }, ceil: () => 96, options: [], looks: [], lines: () => [],
+    surfaces: () => [{ id: 'floor', label: 'Floor', plane: 'floor', origin: [0, 0, 0], u: [1, 0, 0], v: [0, 1, 0], w: 100, h: 100 }],
+    things: () => [{ id: 'bend', label: 'Bend', group: 'duct', movable: false, box: [[0, 0, 0], [50, 50, 50]], prims: [{ t: 'box', a: [0, 0, 0], b: [50, 50, 50], m: 'foil' }], ...(solid ? { solid } : {}) }],
+    items: () => [{ id: 'rack', label: 'Rack', size: [10, 10, 10], on: ['floor'], home: { on: 'floor', u: 40, v: 40, rot: 0 }, build: () => [] }] }, { v: 1 }).problems.length;
+  assert.equal(at(), 1);
+  assert.equal(at([[[0, 0, 0], [20, 50, 50]]]), 0);
+  assert.equal(at([[[30, 30, 0], [50, 50, 50]]]), 1);
+});

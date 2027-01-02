@@ -427,6 +427,8 @@ async function checkRoom(browser, cfg, opts, report) {
               assert.equal(txt, want, `choice price ${id}:${ch.id}`);
               tested++;
             }
+          } else if (opt.type === 'toggle' && opt.viewOnly) {
+            assert.equal(await el.locator('.choice-price').count(), 0, `${id} only changes the view, so it shows no price`);
           } else if (opt.type === 'toggle') {
             const txt = (await el.locator('.choice-price').textContent()).trim();
             const flipped = !model.settle(room, st.pick)[id];

@@ -141,8 +141,9 @@ function context(room, pick) {
   const solids = [];
   for (const t of things) {
     if (t.group === 'shell' || t.group === 'today') continue;
-    for (const p of t.prims) {
-      for (const [lo, hi] of boxes(p)) solids.push({ id: t.id, x0: lo[0], y0: lo[1], z0: lo[2], x1: hi[0], y1: hi[1], z1: hi[2] });
+    // `solid`: boxes a thing brings itself, where the box around a prim is much too big (a pipe with a bend).
+    for (const p of t.solid ? [t.solid] : t.prims) {
+      for (const [lo, hi] of t.solid ? p : boxes(p)) solids.push({ id: t.id, x0: lo[0], y0: lo[1], z0: lo[2], x1: hi[0], y1: hi[1], z1: hi[2] });
     }
   }
   const surf = new Map(room.surfaces(pick).map((s) => [s.id, s]));

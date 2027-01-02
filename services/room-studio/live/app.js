@@ -442,6 +442,12 @@ function renderLooks() {
   sec.hidden = false;
   row.textContent = '';
   const spot = spotOf(startArea);
+  const norms = looks.map((lk) => model.normalize(room, { v: 1, pick: lk.pick || {}, at: {}, pins: [] }));
+  const labels = norms.map((n) => formatTotalLabel(getPriceInfo(n)));
+  // The same price on every tile reads like a mistake: say once why it is the same.
+  const oneNote = room.looksNote && new Set(labels).size === 1;
+  $('looksNote').hidden = !oneNote;
+  $('looksNote').textContent = oneNote ? room.looksNote : '';
 
   looks.forEach((lk, idx) => {
     const btn = el('button', 'look-tile');
@@ -451,9 +457,9 @@ function renderLooks() {
     img.alt = '';
     img.hidden = true;
     const name = el('span', 'look-name', lk.label);
-    const lkNorm = model.normalize(room, { v: 1, pick: lk.pick || {}, at: {}, pins: [] });
-    const priceSpan = el('span', 'look-price', formatTotalLabel(getPriceInfo(lkNorm)));
-    btn.append(img, name, priceSpan);
+    const lkNorm = norms[idx];
+    btn.append(img, name);
+    if (!oneNote) btn.append(el('span', 'look-price', labels[idx]));
     btn.addEventListener('click', () => {
       const next = clone(state);
       next.pick = { ...lk.pick };
@@ -616,11 +622,11 @@ function optionEl(opt, fullPick) {
   txt.appendChild(el('b', '', opt.label));
   if (opt.help) txt.appendChild(el('span', 'toggle-help', opt.help));
   const d = el('span', 'choice-price', '');
-  txt.appendChild(d);
+  if (!opt.viewOnly) txt.appendChild(d);
   const pill = el('span', 'toggle-pill');
   pill.setAttribute('aria-hidden', 'true');
   lbl.append(inp, txt, pill);
-  deltaTargets.push({ el: d, prefix: '', id: opt.id, value: (p) => !settledPick(p)[opt.id] });
+  if (!opt.viewOnly) deltaTargets.push({ el: d, prefix: '', id: opt.id, value: (p) => !settledPick(p)[opt.id] });
   controls.push((fp) => { inp.checked = Boolean(fp[opt.id]); });
   return lbl;
 }
@@ -656,6 +662,16 @@ function buildAreas(fullPick) {
     body.id = `area-body-${a.n}`;
     const inner = el('div', 'area-inner');
     if (a.blurb) inner.appendChild(el('p', 'area-blurb', a.blurb));
+    if (a.key) {
+      const key = el('ul', 'color-key');
+      for (const k of a.key) {
+        const dot = el('span', 'color-dot'), li = el('li');
+        dot.style.background = k.color;
+        li.append(dot, k.label);
+        key.appendChild(li);
+      }
+      inner.appendChild(key);
+    }
     const opts = optsOf(a, fullPick);
     let lastGroup;
     for (const opt of opts) {

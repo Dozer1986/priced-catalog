@@ -40,7 +40,7 @@ export default {
   id, title, size:{wall, depth}, ceil:(x)=>height, views:{front:{from:[x,y,z],to:[x,y,z],fov}, ...},
   options:[{id, area, group?, label, help?, type:'choice'|'count'|'width'|'toggle', choices?:[{id,label,help?}], min?,max?,step?, default,
             when?:(pick)=>boolean,                   // hidden and ignored when false
-            viewOnly?:true}],                        // only changes what the page shows: no price on any option type, left off the signing sheet
+            viewOnly?:true}],                        // only changes what the page shows: no price on any option type, left off the signing sheet, never turns the eye
   looks:[{id,label,pick:{...}}],                      // starting points
   looksNote?:text,                                    // shown once above looks instead of per-tile prices when all looks share one price label
   // an option may have with:(value)=>({otherOption:value}): what changes along with that choice, so the newest choice wins

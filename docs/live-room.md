@@ -110,10 +110,11 @@ The page puts the visitor inside the room at eye height. It is no longer a model
 one ducks under a slope. Nobody walks through a thing: the page keeps 10 inches from every box of `build().things` that starts below 40 inches
 and is not an open door.
 
-`room.areas = [{id, label, blurb, icon?, at:[x,y], look:[x,y,z], eye?, fov?, mark:[x,y,z] | (pick)=>[x,y,z], things:(thing)=>boolean, when?}]`, in the
+`room.areas = [{id, label, blurb, none?, icon?, at:[x,y], look:[x,y,z], eye?, fov?, mark:[x,y,z] | (pick)=>[x,y,z], things:(thing)=>boolean, when?}]`, in the
 order a visitor meets them. An area is a place in the room AND a section of choices:
 - `at` / `look`: where one stands and looks when the area is picked. `mark`: where its numbered marker floats in the room.
   `eye`: crouch to this height there, for something low. Walking away stands up again.
+- `none`: what its card says while it has no price line, in place of "included". For work the customer does.
 - `things`: which things belong to it; they get a soft outline when the section is opened.
 - Every option has `area:'<id>'` and, where a section is long, `group:'<subheading>'`. `section` is gone.
 - Every line of `lines()` has `area`. The price list is grouped by area with a subtotal.

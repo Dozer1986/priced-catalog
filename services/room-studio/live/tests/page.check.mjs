@@ -333,7 +333,9 @@ async function checkRoom(browser, cfg, opts, report) {
         assert.ok((await sec.locator('.area-name').textContent()).trim() === visibleAreas[i].label, 'section name');
         assert.ok((await sec.locator('.area-sum').textContent()).trim().length > 0, `area ${visibleAreas[i].id} has a summary`);
         const cost = (await sec.locator('.area-cost').textContent()).trim();
-        assert.ok(/^(\+ \$[\d,]+|- \$[\d,]+|included|Aaron will price|\+ \$[\d,]+ and more)$/.test(cost), `cost "${cost}"`);
+        const { id, none } = visibleAreas[i];
+        if (none && !model.price(room, prices, model.normalize(room, {})).lines.some((l) => l.area === id)) assert.equal(cost, none, `own label of area ${id}`);
+        else assert.ok(/^(\+ \$[\d,]+|- \$[\d,]+|included|Aaron will price|\+ \$[\d,]+ and more)$/.test(cost), `cost "${cost}"`);
       }
       // cards are separate: a gap between neighbours
       const rects = await page.$$eval('#optionsRoot > .area', (els) => els.map((e) => e.getBoundingClientRect()).map((r) => [r.top, r.bottom]));

@@ -95,6 +95,7 @@ const startArea = areaById(room.walk?.start) || areas[0];
 const spotOf = (a) => (a && a.at ? { at: a.at, look: a.look, eye: a.eye } : null);
 const visibleAreas = (fullPick) => areas.filter((a) => !a.when || a.when(fullPick));
 const optsOf = (a, fullPick) => (room.options || []).filter((o) => areaOfOpt(o) === a.id && (!o.when || o.when(fullPick)));
+const alsoOf = (a, fullPick) => (a.also || []).map((id) => (room.options || []).find((o) => o.id === id)).filter((o) => o && (!o.when || o.when(fullPick)));
 
 $('headTitle').textContent = room.title || 'Room Preview';
 document.title = room.title ? `${room.title} - Room Studio` : 'Room Studio';
@@ -652,6 +653,7 @@ function buildAreas(fullPick) {
     const sec = el('section', 'area card');
     sec.dataset.area = a.id;
     sec.id = `area-${a.n}`;
+    if (a.id === openAreaId) sec.classList.add('open');
 
     const head = el('button', 'area-head');
     head.type = 'button';
@@ -678,7 +680,7 @@ function buildAreas(fullPick) {
       }
       inner.appendChild(key);
     }
-    const opts = [...(a.also || []).map((id) => room.options.find((o) => o.id === id)), ...optsOf(a, fullPick)];
+    const opts = [...alsoOf(a, fullPick), ...optsOf(a, fullPick)];
     let lastGroup;
     for (const opt of opts) {
       // a subheading that only repeats the option name is left out
@@ -708,7 +710,10 @@ function buildAreas(fullPick) {
     root.appendChild(sec);
   });
 
-  if (focusKey) [...root.querySelectorAll('[data-key]')].find((n) => n.dataset.key === focusKey)?.focus({ preventScroll: true });
+  if (focusKey) {
+    const findKey = (scope) => scope && [...scope.querySelectorAll('[data-key]')].find((n) => n.dataset.key === focusKey);
+    (findKey(root.querySelector(':scope > .area.open')) || findKey(root))?.focus({ preventScroll: true });
+  }
   buildChipsAndMarks(vis);
   scroller.scrollTop = keepTop;
 }
@@ -769,7 +774,7 @@ function syncOpenAreas() {
 }
 
 function renderAreas(fullPick, priceInfo) {
-  const sig = JSON.stringify(visibleAreas(fullPick).map((a) => [a.id, optsOf(a, fullPick).map((o) => o.id)]));
+  const sig = JSON.stringify(visibleAreas(fullPick).map((a) => [a.id, alsoOf(a, fullPick).map((o) => o.id), optsOf(a, fullPick).map((o) => o.id)]));
   if (sig !== areaSig) { areaSig = sig; buildAreas(fullPick); }
   syncAreas(fullPick, priceInfo);
 }

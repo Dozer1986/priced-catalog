@@ -539,7 +539,7 @@ function optionEl(opt, fullPick) {
         if (!inp.checked) return;
         const next = clone(state);
         next.pick = model.choose(room, next.pick, opt.id, ch.id);
-        applyState(next, { pushUndo: true, flash: true });
+        applyState(next, { pushUndo: true, flash: true, turn: !opt.viewOnly });
       });
       lbl.appendChild(inp);
       if (asChips) {
@@ -586,7 +586,7 @@ function optionEl(opt, fullPick) {
         const cur = Number(settledPick()[opt.id] ?? opt.default);
         const next = clone(state);
         next.pick = model.choose(room, next.pick, opt.id, clamp(cur + sign * step, opt.min, opt.max));
-        applyState(next, { pushUndo: true, flash: true });
+        applyState(next, { pushUndo: true, flash: true, turn: !opt.viewOnly });
       });
       return b;
     };
@@ -620,7 +620,7 @@ function optionEl(opt, fullPick) {
   inp.addEventListener('change', () => {
     const next = clone(state);
     next.pick = model.choose(room, next.pick, opt.id, inp.checked);
-    applyState(next, { pushUndo: true, flash: true });
+    applyState(next, { pushUndo: true, flash: true, turn: !opt.viewOnly });
   });
   const txt = el('span', 'toggle-text');
   txt.appendChild(el('b', '', opt.label));
@@ -678,7 +678,7 @@ function buildAreas(fullPick) {
       }
       inner.appendChild(key);
     }
-    const opts = optsOf(a, fullPick);
+    const opts = [...(a.also || []).map((id) => room.options.find((o) => o.id === id)), ...optsOf(a, fullPick)];
     let lastGroup;
     for (const opt of opts) {
       // a subheading that only repeats the option name is left out
@@ -1181,7 +1181,7 @@ function changedThings(sceneData) {
   return changed;
 }
 
-function applyState(rawNext, { pushUndo = false, rebuildScene = true, fixNotes = null, flash = false } = {}) {
+function applyState(rawNext, { pushUndo = false, rebuildScene = true, fixNotes = null, flash = false, turn = true } = {}) {
   const prev = clone(state);
   const fixed = settledFix(rawNext.pick || {});
   const normalized = model.normalize(room, { ...rawNext, pick: fixed.pick });
@@ -1220,7 +1220,7 @@ function applyState(rawNext, { pushUndo = false, rebuildScene = true, fixNotes =
   syncHistoryButtons();
   updateSendHref();
 
-  if (flash && view && changed.length && changed.length <= 30) view.flash(changed, { turn: true });
+  if (flash && view && changed.length && changed.length <= 30) view.flash(changed, { turn });
 }
 
 function doUndo() {

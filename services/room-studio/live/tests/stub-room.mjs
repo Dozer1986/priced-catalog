@@ -17,7 +17,7 @@ export default {
   walk: { eye: 56, start: 'cabinets', floor: [[0, 0, WALL_W, DEPTH]] },
   areas: [
     { id: 'cabinets', label: 'Cabinets', blurb: 'Pick the finish and the width.', at: [46, 70], look: [34, 10, 24], mark: [34, 18, 30], things: (t) => t.id === 'base_cab' || t.id === 'cab_door_left' },
-    { id: 'shelves', label: 'Shelves and light', blurb: 'Shelves over the cabinet, with or without a light.', at: [46, 72], look: [34, 6, 52], mark: [34, 8, 50], things: (t) => t.id.startsWith('shelf_') },
+    { id: 'shelves', label: 'Shelves and light', blurb: 'Shelves over the cabinet, with or without a light.', at: [46, 72], look: [34, 6, 52], mark: [34, 8, 50], also: ['photo'], things: (t) => t.id.startsWith('shelf_') },
     { id: 'desk', label: 'Desk', blurb: 'Power at the desk.', at: [80, 70], look: [80, 10, 26], mark: [80, 14, 32], things: (t) => t.id === 'desk' || t.id === 'power_box' || t.id === 'cab_drawer' },
   ],
   views: {
@@ -89,6 +89,8 @@ export default {
       type: 'toggle',
       default: false,
     },
+    // Hangs behind whoever looks at the back wall.
+    { id: 'photo', area: 'desk', label: 'Show the photo on the far wall', type: 'toggle', default: false, viewOnly: true },
   ],
   looks: [
     {
@@ -283,6 +285,8 @@ export default {
         ],
       });
     }
+
+    if (pick.photo) out.push({ id: 'photo', label: 'Photo', group: 'work', movable: false, box: [[50, 95, 50], [70, 96, 64]], prims: [{ t: 'box', a: [50, 95, 50], b: [70, 96, 64], m: 'oak' }] });
 
     if (pick.outlet_box) {
       out.push({
